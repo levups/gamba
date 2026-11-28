@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "gamba"
+require "zlib"
 
 # Fonts may come from users: each table format maps as the OpenType specification says, and a malformed font
 # fails with an error, not exhausting memory or reading past its data.
@@ -135,6 +136,28 @@ class TrueTypeTest < Minitest::Test
     assert_equal [36, 37, 38].map { font.glyph_data(_1) }, (1..3).map { glyf.byteslice(offsets[_1], font.glyph_data([36, 37, 38][_1 - 1]).bytesize) }
   end
 
+  def test_a_woff_font_draws_the_same_document_as_its_ttf
+    Dir.mktmpdir do |directory|
+      woff = File.join(directory, "DejaVuSans.woff")
+      File.binwrite(woff, woff_bytes(File.binread(FONT)))
+      draw = ->(font) { Prawn::Document.new { font(font) && text("Hello alice Ελένη café") }.render }
+
+      assert_equal draw.call(FONT), draw.call(woff)
+    end
+  end
+
+  def test_a_woff_font_that_cannot_be_unpacked_raises
+    woff = woff_bytes(File.binread(FONT))
+    bomb = woff.dup.tap { _1[16, 4] = [Gamba::TrueType::Woff::MAXIMUM_SFNT_SIZE + 1].pack("N") }
+    entry = woff.unpack("@#{44 + 20} a4 N N N")
+    corrupt = woff.dup.tap { _1[entry[1], 4] = "\xFF\xFF\xFF\xFF".b }
+
+    [["wOF2".b + woff.byteslice(4..), /Brotli/], [bomb, /more than/], [corrupt, /inflate|unpacks/], [woff.byteslice(0, 40), /44 bytes/]].each do |bytes, message|
+      error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(bytes) }
+      assert_match message, error.message
+    end
+  end
+
   def test_a_short_post_table_subsets_padded_to_its_header
     font = Gamba::TrueType::File.new(font_with_table("post", Gamba::TrueType::File.new(File.binread(FONT)).table("post").byteslice(0, 16)))
     subset = Gamba::TrueType::Subset.new(font)
@@ -144,6 +167,22 @@ class TrueTypeTest < Minitest::Test
   end
 
   private
+
+  # A WOFF 1.0 file of the font's tables, each compressed with zlib where that makes it smaller.
+  def woff_bytes(font)
+    count = font.unpack1("@4 n")
+    tables = (0...count).map { |index| font.unpack("@#{12 + (index * 16)} a4 N N N").then { |tag, checksum, offset, length| [tag, checksum, font.byteslice(offset, length)] } }
+    directory = +"".b
+    body = +"".b
+    tables.each do |tag, checksum, data|
+      packed = Zlib::Deflate.deflate(data, 9)
+      packed = data if packed.bytesize >= data.bytesize
+      directory << [tag, 44 + (20 * count) + body.bytesize, packed.bytesize, data.bytesize, checksum].pack("a4 N4")
+      body << packed << ("\0" * ((4 - (packed.bytesize % 4)) % 4))
+    end
+    sfnt_size = 12 + (16 * count) + tables.sum { |_tag, _checksum, data| (data.bytesize + 3) & ~3 }
+    ["wOFF", font.unpack1("N"), 44 + directory.bytesize + body.bytesize, count, 0, sfnt_size, 1, 0, 0, 0, 0, 0, 0].pack("a4 N N n n N n n N5") + directory + body
+  end
 
   # A "kern" feature for "latn" with one class pair adjustment: glyphs 36, 37 and 38 are classes 1, 2 and 3
   # before glyph 57, class 1, both in format 1 class definitions.

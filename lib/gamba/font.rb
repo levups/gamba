@@ -127,7 +127,7 @@ module Prawn
       return options.fetch(:format, "ttf") if source.respond_to?(:read)
 
       case source.to_s
-      when /\.ttf$/i then "ttf"
+      when /\.ttf$/i, /\.woff2?$/i then "ttf"
       when /\.otf$/i then "otf"
       when /\.dfont$/i then "dfont"
       when /\.ttc$/i then "ttc"
