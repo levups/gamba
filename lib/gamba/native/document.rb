@@ -12,7 +12,7 @@ module Gamba
 
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
-      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks
+      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
@@ -20,8 +20,19 @@ module Gamba
 
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
+      fallbacks = options.delete(:fallback_fonts)
       @prawn = prawn || Prawn::Document.new(options)
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES)
+      fallback_fonts(*fallbacks) if fallbacks
+    end
+
+    # The families tried, in order, for each character the text's own font lacks: registered with register_font,
+    # before or after this call.
+    def fallback_fonts(*families)
+      raise ArgumentError, "fallback_fonts takes family names, such as \"DejaVu\"" unless families.all? { _1.is_a?(String) && !_1.empty? }
+
+      @prawn.fallback_fonts(families)
+      self
     end
 
     # The Prawn document underneath. Boxes still waiting for the one they are kept with are placed first, so what

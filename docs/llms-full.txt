@@ -525,7 +525,7 @@ end
 document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 ```
 
-A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off.
+A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point.
 
 Layout is described, not computed. A `stack` puts its children one under the other, a `row` side by side; each box is measured before anything is drawn, so a row is as high as its tallest child and what follows starts below it, without a `bounding_box`, a `float` or a `move_down`.
 
