@@ -70,9 +70,11 @@ module Prawn
 
       def normalize_encoding(text)
         text.encode(::Encoding::Windows_1252)
-      rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
+      rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError => error
+        character = error.respond_to?(:error_char) ? error.error_char : nil
+        named = " #{character.inspect} (U+#{format("%04X", character.ord)}) is not one of them." if character&.valid_encoding?
         raise Errors::IncompatibleStringEncoding,
-          "Your document includes text that's not compatible with the Windows-1252 character set.\n" \
+          "Your document includes text that's not compatible with the Windows-1252 character set.#{named}\n" \
           "If you need full UTF-8 support, use external fonts instead of PDF's built-in fonts.\n"
       end
 

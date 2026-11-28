@@ -29,6 +29,7 @@ class Gamba::Document
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped
   def factur_x: (untyped invoice, ?profile: untyped, ?rules: untyped, ?filename: untyped, ?description: untyped) -> untyped
+  def fallback_fonts: (*untyped families) -> untyped
   def footer: (?gap: untyped) ?{ (*untyped) -> untyped } -> untyped
   def grid: (columns: untyped, **untyped options) -> untyped
   def header: (?gap: untyped) ?{ (*untyped) -> untyped } -> untyped
