@@ -48,3 +48,8 @@ namespace :docs do
     ruby "script/llms_docs.rb", "--check"
   end
 end
+
+desc "Write sig/gamba.rbs from the contracts in test/contract"
+task :sig do
+  ruby "script/signatures.rb"
+end
