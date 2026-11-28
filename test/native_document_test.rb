@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "support/pdf_objects"
 require "prawn"
 require "open3"
 require "stringio"
@@ -19,6 +20,21 @@ class NativeDocumentTest < Minitest::Test
     assert_equal "unknown style :headng (did you mean :heading?): defined styles are :heading", style_error.message
     assert_equal 'Helvetca (normal) is not a known font (did you mean "Helvetica"?).', font_error.message
     assert_equal "Zzzz (normal) is not a known font.", assert_raises(Prawn::Errors::UnknownFont) { Prawn::Document.new { font "Zzzz" } }.message
+  end
+
+  def test_fallback_fonts_draw_what_the_text_font_lacks_and_an_error_names_the_character
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    [Gamba.document(fallback_fonts: ["DejaVu"]), Gamba.document.fallback_fonts("DejaVu")].each do |document|
+      document.register_font "DejaVu", normal: FONT
+      document.text "Hello alice Ελένη"
+      objects = PdfObjects.new(document.to_s)
+
+      assert_match(%r{/F1\.0 12 Tf\n\[\(Hello alice \)\] TJ.*/F2\.\d 12 Tf}m, objects.content(objects.pages.first))
+    end
+    error = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document.tap { _1.text "Ελένη" }.to_s }
+    assert_includes error.message, '"Ε" (U+0395) is not one of them.'
+    assert_raises(ArgumentError) { Gamba.document.fallback_fonts(:DejaVu) }
   end
 
   def test_the_block_receives_the_document_and_keeps_its_own_self
