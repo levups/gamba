@@ -220,7 +220,7 @@
     <section id="fonts" aria-labelledby="fonts-title">
       <h2 id="fonts-title">Fonts</h2>
       <div class="prose">
-        <p>Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (<code>.ttf</code>), collections (<code>.ttc</code>) and <code>.dfont</code>, <code>font_families.update</code>, and <code>fallback_fonts</code>. OpenType fonts with CFF outlines (<code>.otf</code>) embed like TrueType ones, and render like the font itself.</p>
+        <p>Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (<code>.ttf</code>), collections (<code>.ttc</code>) and <code>.dfont</code>, <code>font_families.update</code>, and <code>fallback_fonts</code>. OpenType fonts with CFF outlines (<code>.otf</code>) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (<code>.woff</code>) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises.</p>
         <p>A parsed font is shared by every document of the process, and every thread, until its file changes: a server reads <code>Inter.ttf</code> once, not once per PDF.</p>
         <h3 id="features">OpenType features</h3>
         <p>Ligatures and GPOS pair kerning move glyphs away from where Prawn puts them, so they stay off unless asked for, per font:</p>

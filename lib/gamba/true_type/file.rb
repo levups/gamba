@@ -43,6 +43,7 @@ module Gamba
       attr_reader :bytes, :offset
 
       def initialize(bytes, index: 0, resource: false)
+        bytes = Woff.decode(bytes.b) if Woff.woff?(bytes.b)
         @bytes = bytes.b.freeze
         @offset = resource ? resource_offset(index) : 0
         @offset = collection_offset(index) if @bytes.byteslice(@offset, 4) == COLLECTION_TAG
