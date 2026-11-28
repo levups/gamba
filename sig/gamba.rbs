@@ -39,7 +39,7 @@ class Gamba::Document
   def qr_code: (untyped text, ?level: untyped, **untyped options) -> untyped
   def register_font: (untyped family, normal: untyped, ?bold: untyped, ?italic: untyped, ?bold_italic: untyped, ?features: untyped) -> untyped
   def row: (**untyped options) -> untyped
-  def sign: (certificate: untyped, key: untyped, ?chain: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped) -> untyped
+  def sign: (certificate: untyped, key: untyped, ?chain: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
   def spot_color: (untyped name, ?cmyk: untyped, ?rgb: untyped, ?tint: untyped) -> untyped
   def stack: (**untyped options) -> untyped
   def style: (untyped name, **untyped attributes) -> untyped
@@ -249,7 +249,7 @@ class Prawn::Document
   def save_transformation_stack: () -> untyped
   def scale: (untyped factor, ?untyped options) ?{ (*untyped) -> untyped } -> untyped
   def set_font: (untyped font, ?untyped size) -> untyped
-  def sign: (certificate: untyped, key: untyped, ?chain: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped) -> untyped
+  def sign: (certificate: untyped, key: untyped, ?chain: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
   def skip_encoding: () -> untyped
   def soft_mask: () ?{ (*untyped) -> untyped } -> untyped
   def span: (untyped width, ?untyped options) -> untyped
