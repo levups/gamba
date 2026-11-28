@@ -236,7 +236,8 @@ A source given as a Hash takes `pages:` (a Range, an Array or an Integer, from 1
 quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks go under. Bookmarks are carried over,
 and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
 goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
-`name_3`… so both keep their values. Tagged structure is not carried over yet.
+`name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
+file stays tagged; what sat on pages left out goes.
 
 ## Files your users send
 

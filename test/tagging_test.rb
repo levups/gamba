@@ -300,6 +300,25 @@ class TaggingTest < Minitest::Test
     assert_nil document.prawn.default_font_family
   end
 
+  def test_combined_tagged_documents_keep_their_structure_and_drop_what_sat_on_pages_left_out
+    alice = tagged_pages("alice", 2)
+    bob = tagged_pages("bob", 3)
+
+    combined = Gamba.combine([alice, {pdf: bob, pages: [3, 1]}])
+    objects = PdfObjects.new(combined)
+    tree = objects.value(objects.catalog["/StructTreeRoot"])
+    walk = ->(kid) { ((element = objects.value(kid)).is_a?(Hash) && element["/Type"] == "/StructElem") ? [element, *Array(element["/K"]).flat_map { walk.call(_1) }] : [] }
+    elements = tree["/K"].flat_map { walk.call(_1) }
+
+    assert_nil objects.marked_content_problem
+    assert_equal({"/Marked" => true}, objects.catalog["/MarkInfo"])
+    assert_equal 2, tree["/K"].size
+    assert_equal %w[/Document /Document /H1 /H1 /H1 /H1 /P /P /P /P], elements.map { _1["/S"] }.sort
+    assert_equal [0, 1, 2, 3], objects.pages.map { objects.value(_1)["/StructParents"] }
+    headings = elements.select { _1["/S"] == "/H1" }.map { |heading| objects.pages.index(Array(heading["/K"]).find { _1.is_a?(Hash) }&.fetch("/Pg")) }
+    assert_equal [0, 1, 2, 3], headings.sort
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_decorated_stack_within_an_artifact_stays_an_artifact
     document = dejavu(Gamba.document(**TAGGED))
@@ -314,6 +333,16 @@ class TaggingTest < Minitest::Test
   end
 
   private
+
+  def tagged_pages(name, count)
+    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: name}))
+    count.times do |index|
+      document.page_break unless index.zero?
+      document.text "#{name} heading #{index}", role: :h1
+      document.text "#{name} paragraph #{index}"
+    end
+    document.to_s
+  end
 
   def report(**options)
     document = dejavu(Gamba.document(**options))

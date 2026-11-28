@@ -2,8 +2,8 @@
 
 module Gamba
   # Each page keeps its resources and content streams as they were encoded; only the page dictionaries and the
-  # document structure are written anew. Outlines and form fields are carried over, and links land on the copies of
-  # their pages, named destinations included; tagged structure is not.
+  # document structure are written anew. Outlines, form fields and tagged structure are carried over, and links land
+  # on the copies of their pages, named destinations included.
   class Combine
     include PageBoxes
 
@@ -36,6 +36,7 @@ module Gamba
       @shared = {}
       @outline_items = []
       @form = nil
+      @structure = nil
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
@@ -43,6 +44,7 @@ module Gamba
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
+      finish_structure(root) if @structure
       finish_catalog(root)
       PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
     end
@@ -91,7 +93,82 @@ module Gamba
       copies = copy_pages(reader, selected, all_pages, rotate % 360)
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
+      copy_structure(reader, copies)
       reader.version
+    end
+
+    # The source's structure tree under one root shared by all sources, its elements in order after the earlier
+    # sources'; each copied page and annotation gets a new key in the parent tree, and what sits on pages left out goes.
+    def copy_structure(reader, copies)
+      tree_reference = reader.catalog[:StructTreeRoot]
+      tree = reader.resolve(tree_reference)
+      return unless tree.is_a?(Hash)
+
+      @structure ||= {root: reference({}), kids: [], nums: [], role_map: {}, lang: reader.resolve(reader.catalog[:Lang])}
+      @copier.place(tree_reference.number, @structure[:root]) if tree_reference.is_a?(PDF::Core::Reader::Ref)
+      parents = number_tree(reader.resolve(tree[:ParentTree]), {}, 0)
+      copies.each do |page|
+        renumber_parent(page.data, :StructParents, parents)
+        Array(value_of(page.data[:Annots])).each { |annotation| renumber_parent(value_of(annotation), :StructParent, parents) if value_of(annotation).is_a?(Hash) }
+      end
+      kids = Array(reader.resolve(tree[:K])).filter_map { @copier.copy(_1) }
+      role_map = reader.resolve(tree[:RoleMap])
+      @structure[:role_map] = @copier.copy(role_map).merge(@structure[:role_map]) if role_map.is_a?(Hash)
+      @copier.finish
+      @structure[:kids].concat(kids.select { prune_structure(_1, 0) })
+    end
+
+    # Each key of a number tree (ISO 32000-1 §7.9.7) with its value, as the source holds them.
+    def number_tree(node, values, depth)
+      return values unless node.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+
+      Array(@reader.resolve(node[:Nums])).each_slice(2) { |key, value| values[key] = value if key.is_a?(Integer) }
+      Array(@reader.resolve(node[:Kids])).each { number_tree(@reader.resolve(_1), values, depth + 1) }
+      values
+    end
+
+    def renumber_parent(dictionary, key, parents)
+      old = dictionary[key]
+      return unless old.is_a?(Integer)
+
+      new = @structure[:nums].size / 2
+      dictionary[key] = new
+      @structure[:nums] << new << (parents.key?(old) ? @copier.copy(parents[old]) : [])
+    end
+
+    # Whether an element keeps content on the pages copied: its marked content and objects on pages left out go, then
+    # the elements left empty.
+    def prune_structure(element, depth)
+      data = value_of(element)
+      return false unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+      return false if data.key?(:Pg) && data[:Pg].nil?
+
+      kids = data[:K].is_a?(Array) ? data[:K] : [data[:K]]
+      kept = kids.select do |kid|
+        case value_of(kid)
+        when Integer then true
+        when Hash then content_reference?(value_of(kid)) ? !(value_of(kid).key?(:Pg) && value_of(kid)[:Pg].nil?) : prune_structure(kid, depth + 1)
+        else false
+        end
+      end
+      data[:K] = kept
+      !kept.empty?
+    end
+
+    # A marked-content or object reference, as opposed to an element.
+    def content_reference?(dictionary)
+      type = dictionary[:Type]
+      %w[MCR OBJR].include?(type.respond_to?(:value) ? type.value : type.to_s)
+    end
+
+    def finish_structure(root)
+      structure = @structure
+      tree = structure[:root]
+      tree.data = {Type: :StructTreeRoot, K: structure[:kids], ParentTree: reference({Nums: structure[:nums]}), ParentTreeNextKey: structure[:nums].size / 2}
+      tree.data[:RoleMap] = structure[:role_map] unless structure[:role_map].empty?
+      root.data[:StructTreeRoot] = tree
+      root.data[:MarkInfo] = {Marked: true}
+      root.data[:Lang] = structure[:lang] if structure[:lang]
     end
 
     # The source's fields whose widgets sit on the pages copied, after those of the sources before it; a top-level
