@@ -58,6 +58,26 @@ class SigningTest < Minitest::Test
     assert_equal %w[name Signature1], PdfObjects.new(pdf).then { |objects| objects.value(objects.catalog["/AcroForm"])["/Fields"].map { objects.value(_1)["/T"].delete_prefix("u:") } }
   end
 
+  def test_a_visible_signature_shows_its_signer_where_asked_and_still_verifies
+    key, certificate = self_signed("Alice Martin")
+    document = Prawn::Document.new do
+      text "Contract"
+      start_new_page
+    end
+    document.sign(certificate:, key:, reason: "Approval", location: "Paris", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
+    pdf = document.render
+    objects = PdfObjects.new(pdf)
+    widget = objects.value(objects.value(objects.pages.last)["/Annots"].first)
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_equal [360, 90, 560, 140], widget["/Rect"]
+    text = Dir.mktmpdir { |directory| File.binwrite(File.join(directory, "signed.pdf"), pdf) && Open3.capture2("pdftotext", "-f", "2", "-l", "2", File.join(directory, "signed.pdf"), "-").first }
+    ["Signed by Alice Martin", "Reason: Approval", "Location: Paris"].each { assert_includes text, _1 }
+    assert_raises(ArgumentError) { Prawn::Document.new.sign(certificate:, key:, appearance: {page: 1}) }
+    assert_raises(ArgumentError) { Prawn::Document.new.tap { _1.sign(certificate:, key:, appearance: {page: 3, at: [0, 100]}) }.render }
+    assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).sign(certificate:, key:, appearance: {at: [0, 100]}) }
+  end
+
   def test_what_cannot_sign_raises
     key, certificate = self_signed("Alice Martin")
     other_key = OpenSSL::PKey::RSA.new(2048)
