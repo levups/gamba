@@ -91,6 +91,7 @@ module Gamba
     autoload :SimpleSubsets, ::File.expand_path("gamba/true_type/simple_subsets", __dir__)
     autoload :CffSubset, ::File.expand_path("gamba/true_type/cff_subset", __dir__)
     autoload :OpenTypeLayout, ::File.expand_path("gamba/true_type/open_type_layout", __dir__)
+    autoload :Woff, ::File.expand_path("gamba/true_type/woff", __dir__)
   end
 end
 
