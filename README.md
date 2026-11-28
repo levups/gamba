@@ -26,6 +26,9 @@ Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your
 `require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
 without them.
 
+The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
+and its parameters; nothing of them loads with `require "gamba"`.
+
 ## A first document
 
 ```ruby

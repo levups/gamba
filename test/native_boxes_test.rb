@@ -172,7 +172,7 @@ class NativeBoxesTest < Minitest::Test
 
     assert_match(/\Acolumns are missing: name them, /, assert_raises(ArgumentError) { document.table([%w[A B]]) }.message)
     assert_match(/\Aa row is an array: rows are hashes, /, assert_raises(ArgumentError) { document.table([%w[A B]], columns: COLUMNS) }.message)
-    assert_match(/\Aunknown option :titel: accepted options are :title, :width, /, assert_raises(ArgumentError) { document.table(LINES, columns: {sku: {titel: "SKU"}}) }.message)
+    assert_match(/\Aunknown option :titel \(did you mean :title\?\): accepted options are :title, :width, /, assert_raises(ArgumentError) { document.table(LINES, columns: {sku: {titel: "SKU"}}) }.message)
     assert_raises(ArgumentError) { document.table(LINES, cell: {paddin: 2}) }
     assert_raises(ArgumentError) { document.table(LINES, header: {weigth: :bold}) }
     assert_raises(ArgumentError) { document.table(LINES, columns: {}) }
@@ -182,7 +182,7 @@ class NativeBoxesTest < Minitest::Test
   def test_unknown_table_and_image_options_raise
     document = Gamba.document
 
-    assert_match(/\Aunknown option :headr: accepted options are :width, :grow, :keep_with_next, :role, :alt, :lang, :columns, :header, :stripes, :cell\z/, assert_raises(ArgumentError) { document.table(LINES, headr: true) }.message)
+    assert_match(/\Aunknown option :headr \(did you mean :header\?\): accepted options are :width, :grow, :keep_with_next, :role, :alt, :lang, :columns, :header, :stripes, :cell\z/, assert_raises(ArgumentError) { document.table(LINES, headr: true) }.message)
     assert_raises(ArgumentError) { document.image(IMAGE, hight: 40) }
     assert_raises(ArgumentError) { document.image(IMAGE, align: :middle) }
     assert_raises(ArgumentError) { document.image(IMAGE, grow: 1) }

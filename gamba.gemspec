@@ -25,5 +25,5 @@ Gem::Specification.new do |spec|
   spec.add_dependency "css_parser", ">= 1.17.1", "< 4"
   spec.add_dependency "matrix", "~> 0.4"
   spec.add_dependency "rexml", ">= 3.4.2", "< 4"
-  spec.files = Dir["lib/**/*.rb", "data/**/*", "LICENSE", "LICENSE-prawn-svg", "COPYING", "GPLv2", "GPLv3", "README.md", "CHANGELOG.md"]
+  spec.files = Dir["lib/**/*.rb", "sig/**/*.rbs", "data/**/*", "LICENSE", "LICENSE-prawn-svg", "COPYING", "GPLv2", "GPLv3", "README.md", "CHANGELOG.md"]
 end

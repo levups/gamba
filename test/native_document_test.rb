@@ -10,6 +10,17 @@ class NativeDocumentTest < Minitest::Test
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
   BOLD_FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans-Bold.ttf")
 
+  def test_an_unknown_style_or_font_names_the_nearest_one
+    document = Gamba.document
+    document.style :heading, size: 18
+    style_error = assert_raises(ArgumentError) { document.text "Report", style: :headng }
+    font_error = assert_raises(Prawn::Errors::UnknownFont) { Prawn::Document.new { font "Helvetca" } }
+
+    assert_equal "unknown style :headng (did you mean :heading?): defined styles are :heading", style_error.message
+    assert_equal 'Helvetca (normal) is not a known font (did you mean "Helvetica"?).', font_error.message
+    assert_equal "Zzzz (normal) is not a known font.", assert_raises(Prawn::Errors::UnknownFont) { Prawn::Document.new { font "Zzzz" } }.message
+  end
+
   def test_the_block_receives_the_document_and_keeps_its_own_self
     @greeting = "Hello"
     document = Gamba.document { |yielded| yielded.text @greeting }
@@ -18,16 +29,16 @@ class NativeDocumentTest < Minitest::Test
     assert_equal "Hello", glyphs(document.to_s).map(&:first).join
   end
 
-  def test_an_unknown_document_option_raises_with_the_accepted_ones
+  def test_an_unknown_document_option_raises_with_the_nearest_and_the_accepted_ones
     error = assert_raises(ArgumentError) { Gamba.document(page_sise: "A4") }
 
-    assert_equal "unknown option :page_sise: accepted options are #{Gamba::Document::OPTIONS.map(&:inspect).join(", ")}", error.message
+    assert_equal "unknown option :page_sise (did you mean :page_size?): accepted options are #{Gamba::Document::OPTIONS.map(&:inspect).join(", ")}", error.message
   end
 
-  def test_an_unknown_text_attribute_raises_with_the_accepted_ones
-    error = assert_raises(ArgumentError) { Gamba.document.text("Hello", colour: "ff0000", sise: 3) }
+  def test_an_unknown_text_attribute_raises_with_the_nearest_and_the_accepted_ones
+    error = assert_raises(ArgumentError) { Gamba.document.text("Hello", colour: "ff0000", sise: 3, wibble: 1) }
 
-    assert_match(/\Aunknown options :colour, :sise: accepted options are :font, :size, :weight, :italic, :color, :align, :leading, :widows, :orphans, :keep_with_next, :role, :lang\z/, error.message)
+    assert_match(/\Aunknown options :colour \(did you mean :color\?\), :sise \(did you mean :size\?\), :wibble: accepted options are :font, :size, :weight, :italic, :color, :align, :leading, :widows, :orphans, :keep_with_next, :role, :lang\z/, error.message)
   end
 
   def test_an_unknown_style_attribute_raises_when_the_style_is_defined
@@ -39,7 +50,7 @@ class NativeDocumentTest < Minitest::Test
     document.style :title, size: 18
     error = assert_raises(ArgumentError) { document.text "Hello", style: :titel }
 
-    assert_equal "unknown style :titel: defined styles are :title", error.message
+    assert_equal "unknown style :titel (did you mean :title?): defined styles are :title", error.message
   end
 
   def test_an_unknown_weight_raises

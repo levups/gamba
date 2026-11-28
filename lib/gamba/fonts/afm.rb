@@ -27,7 +27,10 @@ module Prawn
 
       def initialize(document, name, options = {})
         name ||= options[:family]
-        raise Errors::UnknownFont, "#{name} (#{options[:style] || "normal"}) is not a known font." unless BUILT_INS.include?(name)
+        unless BUILT_INS.include?(name)
+          suggestion = Gamba::Suggestion.for(name, BUILT_INS + document.font_families.keys)
+          raise Errors::UnknownFont, "#{name} (#{options[:style] || "normal"}) is not a known font#{suggestion}."
+        end
         if document.pdf_a? || document.pdf_ua?
           error, standard = document.pdf_ua? ? [Errors::PdfUaViolation, "PDF/UA"] : [Errors::PdfAViolation, "PDF/A"]
           raise error, "#{standard} embeds every font, which #{name}, a standard PDF font, cannot be: use a TrueType or OpenType font"
