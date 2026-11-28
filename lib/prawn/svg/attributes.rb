@@ -1,4 +1,6 @@
-module Prawn::SVG::Attributes
+module Gamba
+  module Prawn::SVG::Attributes
+  end
 end
 
 %w[transform opacity clip_path mask stroke space].each do |name|

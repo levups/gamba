@@ -9,20 +9,22 @@
 # because we need to know the width of all the things we print.  As of the time of this comment it's the only
 # system that uses DirectRenderBase in prawn-svg.
 #
-class Prawn::SVG::Elements::DirectRenderBase < Prawn::SVG::Elements::Base
-  # Called by Renderer when it finds the svg:render call added below.
-  def render(prawn, renderer)
-  end
+module Gamba
+  class Prawn::SVG::Elements::DirectRenderBase < Prawn::SVG::Elements::Base
+    # Called by Renderer when it finds the svg:render call added below.
+    def render(prawn, renderer)
+    end
 
-  protected
+    protected
 
-  def parse_and_apply
-    parse_standard_attributes
-    parse
-    apply_calls_from_standard_attributes
-    @parent_calls << ["svg:render", [self], [], []] unless computed_properties.display == "none"
-  rescue SkipElementQuietly
-  rescue SkipElementError => e
-    @document.warnings << e.message
+    def parse_and_apply
+      parse_standard_attributes
+      parse
+      apply_calls_from_standard_attributes
+      @parent_calls << ["svg:render", [self], [], []] unless computed_properties.display == "none"
+    rescue SkipElementQuietly
+    rescue SkipElementError => e
+      @document.warnings << e.message
+    end
   end
 end

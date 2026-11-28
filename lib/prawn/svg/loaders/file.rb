@@ -28,91 +28,93 @@ require "addressable/uri"
 # to load text files, it will have to be taught about what kind of file it's expecting to
 # read, and adjust the file read function accordingly.
 #
-module Prawn::SVG::Loaders
-  class File
-    attr_reader :root_path
+module Gamba
+  module Prawn::SVG::Loaders
+    class File
+      attr_reader :root_path
 
-    def initialize(root_path)
-      if root_path.empty?
-        raise ArgumentError,
-          "An empty string is not a valid root path.  Use '.' if you want the current working directory."
+      def initialize(root_path)
+        if root_path.empty?
+          raise ArgumentError,
+            "An empty string is not a valid root path.  Use '.' if you want the current working directory."
+        end
+
+        @root_path = ::File.expand_path(root_path)
+
+        raise ArgumentError, "#{root_path} is not a directory" unless Dir.exist?(@root_path)
       end
 
-      @root_path = ::File.expand_path(root_path)
+      def from_url(url)
+        uri = build_uri(url)
 
-      raise ArgumentError, "#{root_path} is not a directory" unless Dir.exist?(@root_path)
-    end
+        if uri && uri.scheme.nil? && uri.path
+          load_file(uri.path)
 
-    def from_url(url)
-      uri = build_uri(url)
-
-      if uri && uri.scheme.nil? && uri.path
-        load_file(uri.path)
-
-      elsif uri && uri.scheme == "file"
-        assert_valid_file_uri!(uri)
-        path = windows? ? fix_windows_path(uri.path) : uri.path
-        load_file(path)
+        elsif uri && uri.scheme == "file"
+          assert_valid_file_uri!(uri)
+          path = windows? ? fix_windows_path(uri.path) : uri.path
+          load_file(path)
+        end
       end
-    end
 
-    private
+      private
 
-    # Gamba: a regular file only, so that a directory, a FIFO or a device inside the root raises the loader's error,
-    # which skips the element, instead of failing the document or reading without end. Symbolic links inside the
-    # root are followed, as in prawn-svg: deployments link shared directories into it.
-    def load_file(path)
-      path = Addressable::URI.unencode(path)
-      path = build_absolute_and_expand_path(path)
-      assert_valid_path!(path)
-      assert_file_exists!(path)
-      raise Prawn::SVG::UrlLoader::Error, "#{path} is not a regular file" unless ::File.file?(path)
+      # Gamba: a regular file only, so that a directory, a FIFO or a device inside the root raises the loader's error,
+      # which skips the element, instead of failing the document or reading without end. Symbolic links inside the
+      # root are followed, as in prawn-svg: deployments link shared directories into it.
+      def load_file(path)
+        path = Addressable::URI.unencode(path)
+        path = build_absolute_and_expand_path(path)
+        assert_valid_path!(path)
+        assert_file_exists!(path)
+        raise Prawn::SVG::UrlLoader::Error, "#{path} is not a regular file" unless ::File.file?(path)
 
-      ::File.binread(path)
-    rescue SystemCallError, ArgumentError => e
-      raise Prawn::SVG::UrlLoader::Error, "cannot read #{path}: #{e.message}"
-    end
-
-    def build_uri(url)
-      URI(url)
-    rescue URI::InvalidURIError
-    end
-
-    def assert_valid_path!(path)
-      # TODO : case sensitive comparison, but it's going to be a bit of a headache
-      # making it dependent on whether the file system is case sensitive or not.
-      # Leaving it like this until it's a problem for someone.
-
-      unless path.start_with?("#{root_path}#{::File::SEPARATOR}")
-        raise Prawn::SVG::UrlLoader::Error, "file path is not inside the root path of #{root_path}"
+        ::File.binread(path)
+      rescue SystemCallError, ArgumentError => e
+        raise Prawn::SVG::UrlLoader::Error, "cannot read #{path}: #{e.message}"
       end
-    end
 
-    def build_absolute_and_expand_path(path)
-      ::File.expand_path(path, root_path)
-    end
-
-    def assert_valid_file_uri!(uri)
-      unless uri.host.nil? || uri.host.empty?
-        raise Prawn::SVG::UrlLoader::Error,
-          "prawn-svg does not suport file: URLs with a host. Your URL probably doesn't start with three slashes, and it should."
+      def build_uri(url)
+        URI(url)
+      rescue URI::InvalidURIError
       end
-    end
 
-    def assert_file_exists!(path)
-      raise Prawn::SVG::UrlLoader::Error, "File #{path} does not exist" unless ::File.exist?(path)
-    end
+      def assert_valid_path!(path)
+        # TODO : case sensitive comparison, but it's going to be a bit of a headache
+        # making it dependent on whether the file system is case sensitive or not.
+        # Leaving it like this until it's a problem for someone.
 
-    def fix_windows_path(path)
-      if %r{\A/[a-z]:/}i.match?(path)
-        path[1..] # rubocop:disable Performance/ArraySemiInfiniteRangeSlice -- String
-      else
-        path
+        unless path.start_with?("#{root_path}#{::File::SEPARATOR}")
+          raise Prawn::SVG::UrlLoader::Error, "file path is not inside the root path of #{root_path}"
+        end
       end
-    end
 
-    def windows?
-      !!(RbConfig::CONFIG["host_os"] =~ /mswin|msys|mingw|cygwin|bccwin|wince|emc/)
+      def build_absolute_and_expand_path(path)
+        ::File.expand_path(path, root_path)
+      end
+
+      def assert_valid_file_uri!(uri)
+        unless uri.host.nil? || uri.host.empty?
+          raise Prawn::SVG::UrlLoader::Error,
+            "prawn-svg does not suport file: URLs with a host. Your URL probably doesn't start with three slashes, and it should."
+        end
+      end
+
+      def assert_file_exists!(path)
+        raise Prawn::SVG::UrlLoader::Error, "File #{path} does not exist" unless ::File.exist?(path)
+      end
+
+      def fix_windows_path(path)
+        if %r{\A/[a-z]:/}i.match?(path)
+          path[1..] # rubocop:disable Performance/ArraySemiInfiniteRangeSlice -- String
+        else
+          path
+        end
+      end
+
+      def windows?
+        !!(RbConfig::CONFIG["host_os"] =~ /mswin|msys|mingw|cygwin|bccwin|wince|emc/)
+      end
     end
   end
 end

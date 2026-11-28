@@ -47,6 +47,8 @@ require "prawn/svg/link_renderer"
 require "prawn/svg/document"
 require "prawn/svg/state"
 
-module Prawn
-  Svg = SVG # backwards compatibility
+module Gamba
+  module Prawn
+    Svg = SVG # backwards compatibility
+  end
 end

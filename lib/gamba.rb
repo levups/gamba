@@ -7,21 +7,33 @@ end
 
 require_relative "gamba/version"
 
-module Prawn
-  BASEDIR = File.expand_path("..", __dir__)
-  DATADIR = File.join(BASEDIR, "data")
-  FLOAT_PRECISION = 1.0e-9
+# The engine is Gamba's, under the names Prawn's API and pdf-core gave it: Gamba::Prawn and Gamba::PDF are those
+# modules, which every file opens through Gamba, so that none depends on the top-level names (#143).
+module PDF
+end
 
-  class << self
-    attr_accessor :debug
+module Gamba
+  Prawn = ::Prawn
+  PDF = ::PDF
+end
 
-    def verify_options(accepted, actual)
-      return unless debug || $DEBUG
+module Gamba
+  module Prawn
+    BASEDIR = File.expand_path("..", __dir__)
+    DATADIR = File.join(BASEDIR, "data")
+    FLOAT_PRECISION = 1.0e-9
 
-      unknown = actual.keys - Array(accepted)
-      raise Errors::UnknownOption, "\nDetected unknown option(s): #{unknown.inspect}\nAccepted options are: #{Array(accepted).inspect}" unless unknown.empty?
+    class << self
+      attr_accessor :debug
 
-      yield if block_given?
+      def verify_options(accepted, actual)
+        return unless debug || $DEBUG
+
+        unknown = actual.keys - Array(accepted)
+        raise Errors::UnknownOption, "\nDetected unknown option(s): #{unknown.inspect}\nAccepted options are: #{Array(accepted).inspect}" unless unknown.empty?
+
+        yield if block_given?
+      end
     end
   end
 end
@@ -95,14 +107,16 @@ module Gamba
   end
 end
 
-module Prawn
-  module Fonts
-    %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
-    autoload :OTF, ::File.expand_path("gamba/fonts/otf", __dir__)
-  end
+module Gamba
+  module Prawn
+    module Fonts
+      %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
+      autoload :OTF, ::File.expand_path("gamba/fonts/otf", __dir__)
+    end
 
-  class Font
-    %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
+    class Font
+      %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
+    end
   end
 end
 
@@ -158,14 +172,16 @@ module Gamba
   end
 end
 
-module PDF
-  module Core
-    autoload :Reader, ::File.expand_path("gamba/pdf/reader", __dir__)
-    autoload :Decryption, ::File.expand_path("gamba/pdf/decryption", __dir__)
+module Gamba
+  module PDF
+    module Core
+      autoload :Reader, ::File.expand_path("gamba/pdf/reader", __dir__)
+      autoload :Decryption, ::File.expand_path("gamba/pdf/decryption", __dir__)
+    end
   end
 end
 
-Prawn.image_handler.register(Prawn::Images::JPG)
-Prawn.image_handler.register(Prawn::Images::PNG)
+Gamba::Prawn.image_handler.register(Gamba::Prawn::Images::JPG)
+Gamba::Prawn.image_handler.register(Gamba::Prawn::Images::PNG)
 
 require_relative "gamba/railtie" if defined?(Rails::Railtie)
