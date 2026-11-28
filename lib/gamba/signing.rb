@@ -17,7 +17,9 @@ module Gamba
 
     # Signs the document when it is rendered, with certificate (OpenSSL::X509::Certificate) and its private key;
     # chain holds the intermediate certificates to include. reason, location and contact are shown by viewers.
-    def sign(certificate:, key:, chain: [], reason: nil, location: nil, contact: nil, signed_at: Time.now)
+    # appearance: {page:, at: [x, y], width:, height:, size:} shows the signature in a box, at: its top left corner in
+    # points from the page's lower left one: the signer, the time, the reason and the location, in Helvetica.
+    def sign(certificate:, key:, chain: [], reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
       raise ArgumentError, "certificate is #{certificate.class}: give an OpenSSL::X509::Certificate" unless certificate.is_a?(OpenSSL::X509::Certificate)
       raise ArgumentError, "key is #{key.class}: give the certificate's OpenSSL::PKey" unless key.is_a?(OpenSSL::PKey::PKey)
       raise ArgumentError, "key is not the certificate's private key" unless certificate.check_private_key(key)
@@ -26,7 +28,7 @@ module Gamba
       raise ArgumentError, "Gamba does not sign encrypted documents yet: sign it, or encrypt it, not both" if @encryption
       raise tagging_violation, "#{tagging_standard} tags signature fields as Form elements, which Gamba does not do yet" if tagged?
 
-      @signing = {certificate:, key:, chain:, reason:, location:, contact:, signed_at:}
+      @signing = {certificate:, key:, chain:, reason:, location:, contact:, signed_at:, appearance: appearance && signature_box(appearance)}
       self
     end
 
@@ -47,15 +49,47 @@ module Gamba
         value[:Location] = signature_text(signing[:location]) if signing[:location]
         value[:ContactInfo] = signature_text(signing[:contact]) if signing[:contact]
         signature = ref!(value)
-        first_page = pages.first.dictionary
-        widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new("Signature1"), V: signature, Rect: [0, 0, 0, 0],
-          F: SIGNATURE_WIDGET_FLAGS, P: first_page)
+        box = signing[:appearance]
+        raise ArgumentError, "appearance page is #{box[:page]}: the document has #{pages.size}" if box && box[:page] > pages.size
+
+        first_page = pages[(box ? box[:page] : 1) - 1].dictionary
+        widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new("Signature1"), V: signature,
+          Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: first_page)
+        widget.data[:AP] = {N: signature_appearance(box, common_name)} if box
         (first_page.data[:Annots] ||= []) << widget
         form = (@root.data[:AcroForm] ||= ref!(Fields: [])).data
         (form[:Fields] ||= []) << widget
         form[:SigFlags] = SIGNATURES_EXIST_APPEND_ONLY
         signature
       end
+    end
+
+    # The box an appearance option describes, checked when sign is called.
+    def signature_box(appearance)
+      raise ArgumentError, "appearance is #{appearance.inspect}: give {page:, at: [x, y], width:, height:}" unless appearance.is_a?(Hash)
+
+      unknown = appearance.keys - %i[page at width height size]
+      raise ArgumentError, "unknown appearance option#{"s" if unknown.size > 1} #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+      raise Prawn::Errors::PdfAViolation, "PDF/A embeds every font, and a visible signature draws in Helvetica: sign without appearance" if pdf_a?
+
+      page = appearance.fetch(:page, 1)
+      x, y = appearance.fetch(:at) { raise ArgumentError, "appearance needs at: [x, y], its top left corner" }
+      width = appearance.fetch(:width, 180)
+      height = appearance.fetch(:height, 50)
+      unless page.is_a?(Integer) && page.positive? && [x, y, width, height].all?(Numeric) && width.positive? && height.positive?
+        raise ArgumentError, "appearance takes a page from 1, numbers for at:, and a width and height above 0"
+      end
+
+      {page:, rect: [x, y - height, x + width, y], width:, height:, size: appearance.fetch(:size, 8)}
+    end
+
+    # The signer, the time and what viewers show of the signature, one per line in the box.
+    def signature_appearance(box, common_name)
+      signing = @signing
+      lines = ["Signed by #{common_name || signing[:certificate].subject}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      lines << "Reason: #{signing[:reason]}" if signing[:reason]
+      lines << "Location: #{signing[:location]}" if signing[:location]
+      text_field_appearance(lines.join("\n"), box[:width], box[:height], box[:size], multiline: true)
     end
 
     def signature_text(text)
