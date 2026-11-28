@@ -120,7 +120,14 @@ class SigningTest < Minitest::Test
     end
   end
 
+  # The DER signature in its reserved room, as long as its own header says: it may end with a zero byte itself.
   def signature_bytes(pdf)
-    [pdf[%r{/Contents <(\h+)>}, 1]].pack("H*").sub(/\0+\z/, "")
+    room = [pdf[%r{/Contents <(\h+)>}, 1]].pack("H*")
+    first = room.getbyte(1)
+    return room.byteslice(0, 2 + first) if first < 0x80
+
+    count = first & 0x7F
+    length = room.byteslice(2, count).bytes.reduce(0) { |sum, byte| (sum << 8) | byte }
+    room.byteslice(0, 2 + count + length)
   end
 end
