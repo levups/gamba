@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [2.3.0] — 2026-11-28
+
+Invoices write every Factur-X profile and read back, PDFs take form fields and signatures, combine picks pages and keeps bookmarks and forms, and print files get spot colours and a bleed.
+
+**Breaking**
+- Under `pdf_a:`, a CMYK colour, gradient or JPEG raises `Prawn::Errors::PdfAViolation`, and so does a watermark's CMYK `color` when the document is made: Gamba's PDF/A has an sRGB output intent, so these wrote a file veraPDF refuses. Give the colours as RGB, and convert CMYK JPEGs.
+- A `Gamba::Invoice` buyer given a `tax_registration` raises `ArgumentError`: EN 16931 gives one to the seller only (BT-32), and every Factur-X validator refused it.
+
+**New**
+- `to_xml` and `factur_x` write every Factur-X profile, `profile: :minimum`, `:basic_wl`, `:basic`, `:en16931` or `:extended`, each with the part of the invoice its schema holds, all validated by Mustang. ZUGFeRD 2.1 and later is the same format.
+- `Gamba::Invoice.from_xml` reads the XML of a basic, EN 16931 or extended invoice back into an invoice, and raises when the totals it computes differ from those the XML states.
+- Form fields a reader fills in: `text_field` (one line, multiline, password, comb), `check_box`, `radio_buttons` and `choice_field`, each drawn by an appearance of its own so every viewer shows it alike.
+- `Gamba.fill(pdf, "name" => "Alice", flatten: true)` sets the fields of an existing form by name, drawing their appearances anew and dropping its JavaScript, and with `flatten:` draws the values into the pages.
+- `sign(certificate:, key:, chain:, reason:, location:)` signs the document when it is written, a PKCS#7 detached signature that Acrobat and Poppler verify, valid under PDF/A; `appearance:` shows it in a box on a page.
+- `Gamba.combine` takes `{pdf:, pages:, rotate:, outline:}` to pick, reorder and turn pages and group a source's bookmarks under a title; bookmarks and form fields come along, links and named destinations land on the copied pages, and fields named alike are renamed.
+- `Gamba.split(pdf, every: 2)` and `Gamba.page_count(pdf)`.
+- `spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)` paints with a press's ink, and `bleed:` and `crop_marks: true` grow each page around its trimmed size for print.
+- The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own.
+- An unknown option, style or font names the closest valid one: `unknown option :colr (did you mean :color?)`.
+- Lighter files with the same pages: text is written as literal strings instead of hexadecimal, about 6.7% lighter for text-heavy documents, and embedded TrueType subsets use the short glyph offset table.
+
+**Fixed**
+- An encrypted document's encryption dictionary is an object of its own: veraPDF no longer warns on every AES-256 file that it cannot decrypt its strings.
+- A watermark whose font is unknown, or cannot draw its text, raises an error naming the watermark instead of a bare `UnknownFont` or `IncompatibleStringEncoding` from inside `render`.
+- Page numbers and repeaters drawn on a page a block flowed off keep the colour in effect before the block, where a colour set after it leaked onto them.
+- Tagged PDF: an imported page is no longer refused for text spelling `BDC` or for optional-content layers, and is refused for marked content in the forms it draws; a box that cannot fit, rescued, leaves no empty element; a deleted page leaves the structure tree; rendering twice writes the structure tree, metadata, ICC profile and Factur-X attachment once.
+- `save_font` no longer loads the default font family when the text names its own font, and a `:default` style without a font unsets the PDF/A default family.
+
 ## [2.2.0] — 2026-11-27
 
 Encrypted documents open in Preview and Safari, and can use AES-256; a watermark takes one option; invoices write their own Factur-X XML.
@@ -148,7 +176,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/levups/gamba/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/levups/gamba/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/levups/gamba/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/levups/gamba/compare/v2.0.1...v2.0.2
