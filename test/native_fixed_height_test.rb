@@ -174,6 +174,33 @@ class NativeFixedHeightTest < Minitest::Test
     assert_operator glyphs(shrunk.to_s).first[2], :<, 12
   end
 
+  def test_the_errors_of_texts_that_shrink_name_what_does_not_fit
+    filled = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.stack(height: 30) do |stack|
+          stack.text "Alice\nBob\nCarol"
+          stack.text "Dave", overflow: :shrink_to_fit
+        end
+      end
+    end
+    wide = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.row(height: 72) do |row|
+          row.text "W", width: 20, size: 25, overflow: :shrink_to_fit
+          row.text "rest"
+        end
+      end
+    end
+
+    assert_match(/\Aa stack given a height holds \d+\.\d pt more than its 30 pt let in, before its texts that shrink\z/, filled.message)
+    assert_equal "the text \"W\" has a glyph wider than its 20 pt at its own size", wide.message
+  end
+
+  def test_a_line_that_prawn_lets_run_a_hair_past_its_box_fits
+    Gamba.document { _1.row(height: 11.09995) { |row| row.text "Alice", size: 12, overflow: :shrink_to_fit } }.to_s
+    Gamba.document { _1.stack(height: 11.09995) { |stack| stack.text "Alice", size: 12, overflow: :shrink_to_fit } }.to_s
+  end
+
   def test_a_radius_wider_than_half_the_box_is_cut_to_half_its_shorter_side
     wide = Gamba.document(margin: 0) { _1.stack(height: 20, background: "000000", radius: 50) { |stack| stack.text "Alice" } }
     half = Gamba.document(margin: 0) { _1.stack(height: 20, background: "000000", radius: 10) { |stack| stack.text "Alice" } }
@@ -198,7 +225,7 @@ class NativeFixedHeightTest < Minitest::Test
       "height is Infinity: give a height in points, above 0" => -> { _1.stack(height: Float::INFINITY) {} },
       "padding leaves no room in a height of 20 pt: its top and bottom are 20 pt" => -> { _1.stack(height: 20, padding: 10) {} },
       "overflow is :truncate: accepted overflows are :shrink_to_fit" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :truncate } },
-      "min_size is the least size a text shrinks to: give it with overflow: :shrink_to_fit" => -> { _1.stack(height: 10) { |stack| stack.text "A", min_size: 4 } },
+      "min_size is Infinity: give a size in points, above 0" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :shrink_to_fit, min_size: Float::INFINITY } },
       "min_size is 0: give a size in points, above 0" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :shrink_to_fit, min_size: 0 } },
       "#{Gamba::Layout::Text::SHRINKING_NEEDS_A_HEIGHT}, not on the document" => -> { _1.text "A", overflow: :shrink_to_fit },
       Gamba::Layout::Text::SHRINKING_NEEDS_A_HEIGHT => -> { _1.stack { |stack| stack.text "A", overflow: :shrink_to_fit } },

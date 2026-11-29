@@ -5,6 +5,8 @@ module Gamba
   # between them, a row puts them side by side on one page.
   module Layout
     FIT_TOLERANCE_POINTS = Prawn::FLOAT_PRECISION
+    # Prawn's text box lets a line run 0.0001 pt past its height, and a table measures 0.001 pt of slack.
+    FIXED_HEIGHT_TOLERANCE_POINTS = 0.002
     MEASURING_HEIGHT_POINTS = 100_000_000
 
     # The top of the next box on the current page, in absolute coordinates.
@@ -251,8 +253,7 @@ module Gamba
         min_size: nil, bookmarks: nil, **)
         super(**)
         raise ArgumentError, "overflow is #{overflow.inspect}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
-        raise ArgumentError, "min_size is the least size a text shrinks to: give it with overflow: :shrink_to_fit" if min_size && !overflow
-        raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.positive?)
+        raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
 
         @bookmarks = bookmarks if HEADINGS.include?(role)
         @fragments = [color ? {text: string, color:} : {text: string}]
@@ -386,7 +387,12 @@ module Gamba
       def shrunk_box(prawn, width, room)
         (@shrunk_box_by_room ||= {})[[width, room]] ||= with_font(prawn) do
           box = box(prawn, @fragments, [0, 0], width, room, **@shrink_options)
-          box.render(dry_run: true)
+          begin
+            box.render(dry_run: true)
+          rescue Prawn::Errors::CannotFit
+            # Prawn's loop raises, without trying a smaller size, on a glyph wider than the box: its text_box would too.
+            raise Prawn::Errors::CannotFit, "#{description} has a glyph wider than its #{width.round(1)} pt at its own size"
+          end
           unless box.everything_printed?
             raise Prawn::Errors::CannotFit, "#{description} does not fit in #{room.round(1)} pt, even shrunk to its least size"
           end
@@ -771,7 +777,7 @@ module Gamba
 
       def check_fixed_height(content_height)
         overflow = content_height - inner_height(@fixed_height)
-        return if overflow <= FIT_TOLERANCE_POINTS
+        return if overflow <= FIXED_HEIGHT_TOLERANCE_POINTS
 
         raise Prawn::Errors::CannotFit, "#{description} holds #{overflow.round(1)} pt more than its #{@fixed_height} pt let in"
       end
@@ -905,7 +911,10 @@ module Gamba
           else child.height(prawn, child_width)
           end
         end
-        (inner_height(@fixed_height) - taken - (@gap * last_index)) / shrinking.to_f
+        left = inner_height(@fixed_height) - taken - (@gap * last_index)
+        raise Prawn::Errors::CannotFit, "#{description} holds #{(-left).round(1)} pt more than its #{@fixed_height} pt let in, before its texts that shrink" unless left.positive?
+
+        left / shrinking.to_f
       end
 
       def description
