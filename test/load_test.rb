@@ -8,9 +8,10 @@ require "open3"
 class LoadTest < Minitest::Test
   LIB = File.expand_path("../lib", __dir__)
 
+  # What the code prints: warnings a Ruby writes to standard error, TruffleRuby's among them, are not compared.
   def ruby(code)
-    output, status = Open3.capture2e(RbConfig.ruby, "-I", LIB, "-e", code)
-    assert status.success?, output
+    output, errors, status = Open3.capture3(RbConfig.ruby, "-I", LIB, "-e", code)
+    assert status.success?, errors
     output
   end
 
