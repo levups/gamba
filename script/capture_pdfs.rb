@@ -83,8 +83,8 @@ TracePoint.new(:end) do |trace|
   if ["Prawn::Document", "Gamba::Prawn::Document"].include?(name)
     trace.self.prepend(GambaCapture::Render) unless trace.self.ancestors.include?(GambaCapture::Render)
   end
-  if name == "Gamba" && trace.self.respond_to?(:combine) && !trace.self.singleton_class.ancestors.include?(GambaCapture::Assemble)
-    trace.self.singleton_class.prepend(GambaCapture::Assemble)
+  if name == "Gamba" && trace.self.respond_to?(:combine)
+    trace.self.singleton_class.prepend(GambaCapture::Assemble) unless trace.self.singleton_class.ancestors.include?(GambaCapture::Assemble)
   end
   if defined?(Minitest::Test) && trace.self == Minitest::Test && !(Minitest::Test <= GambaCapture::NameTests)
     Minitest::Test.prepend(GambaCapture::NameTests)

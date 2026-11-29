@@ -149,7 +149,7 @@ class TestingTest < Minitest::Test
       File.write(File.join(directory, "post_test.rb"), test_file)
       capture_directory = File.join(directory, "pdfs")
       environment = {"GAMBA_CAPTURE_DIRECTORY" => capture_directory, "RUBYOPT" => "#{ENV["RUBYOPT"]} -r#{File.expand_path("../script/capture_pdfs.rb", __dir__)}"}
-      [*Open3.capture2e(environment, RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", File.join(directory, "post_test.rb")), Dir.children(capture_directory).sort]
+      [*Open3.capture2e(environment, RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", File.join(directory, "post_test.rb")), Dir.glob("*", base: capture_directory).sort]
     end
 
     assert status.success?, output
