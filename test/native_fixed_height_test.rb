@@ -12,28 +12,24 @@ class NativeFixedHeightTest < Minitest::Test
     {brand: "Bob", name: "Cable", mpn: "B-1", url: "https://example.com/p/2"},
     {brand: "Example Corporation International", name: "Turntable", mpn: "EXAMPLECORPORATIONTURNTABLE2026", url: "https://example.com/p/3"}
   ].freeze
+  FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
   MESSAGES = ["Hello Alice, your order left the café this morning.", "Thanks!"].freeze
 
   # A 4x6 in label of a product, as Prawn code draws it in grid zones of bounding boxes, and as boxes of a height.
   def test_a_label_of_boxes_given_a_height_draws_what_prawn_draws_in_bounding_boxes
-    native = Gamba.document(page_size: LABEL_SIZE, margin: 0) do |document|
-      document.style :zone, size: 25, align: :center, overflow: :shrink_to_fit
-      LABELS.each_with_index do |label, index|
-        document.page_break unless index.zero?
-        document.stack(height: 72, valign: :center) { _1.text label[:brand], style: :zone }
-        document.stack(height: 72, valign: :center, background: "000000", border_width: 1, radius: 1.5) do |name|
-          name.text label[:name], style: :zone, color: "FFFFFF"
-        end
-        document.stack(height: 72, valign: :center) { _1.text label[:mpn], style: :zone }
-        document.qr_code label[:url], level: :h, size: 216, align: :center
-      end
-    end
+    native = native_labels
 
     assert_same_pages prawn_labels, native.to_s
     sizes = font_sizes(native.to_s)
 
     assert_operator sizes[["F", 1]], :<, 25, "the long name shrinks"
     assert_equal 25, sizes[["C", 2]], "the short name keeps its size"
+  end
+
+  def test_a_label_in_a_registered_font_without_its_features_draws_what_prawn_draws
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    assert_same_pages prawn_labels(FONT), native_labels(FONT).to_s
   end
 
   # Chat bubbles: a rounded background without a border, as Prawn's fill_rounded_rectangle draws it.
@@ -233,9 +229,27 @@ class NativeFixedHeightTest < Minitest::Test
     end
   end
 
-  def prawn_labels
+  # Kerning and ligatures off, as Prawn draws a font registered without them.
+  def native_labels(font = nil)
+    Gamba.document(page_size: LABEL_SIZE, margin: 0) do |document|
+      document.register_font "Label", normal: font, features: [] if font
+      document.style :zone, size: 25, align: :center, overflow: :shrink_to_fit, font: font && "Label"
+      LABELS.each_with_index do |label, index|
+        document.page_break unless index.zero?
+        document.stack(height: 72, valign: :center) { _1.text label[:brand], style: :zone }
+        document.stack(height: 72, valign: :center, background: "000000", border_width: 1, radius: 1.5) do |name|
+          name.text label[:name], style: :zone, color: "FFFFFF"
+        end
+        document.stack(height: 72, valign: :center) { _1.text label[:mpn], style: :zone }
+        document.qr_code label[:url], level: :h, size: 216, align: :center
+      end
+    end
+  end
+
+  def prawn_labels(font = nil)
     zones = {brand: [[0, 0], [1, 0]], name: [[2, 0], [3, 0]], mpn: [[4, 0], [5, 0]]}
     Prawn::Document.new(page_size: LABEL_SIZE, margin: 0) do |pdf|
+      pdf.font font if font
       LABELS.each_with_index do |label, index|
         pdf.start_new_page unless index.zero?
         pdf.define_grid(columns: 1, rows: 12, gutter: 0)
