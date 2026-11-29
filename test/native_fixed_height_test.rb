@@ -8,11 +8,11 @@ require "open3"
 class NativeFixedHeightTest < Minitest::Test
   LABEL_SIZE = [288, 432].freeze
   LABELS = [
-    {brand: "Alice Audio", name: "Enceinte colonne Alice Évo X N°4 Noyer satiné, la paire, grilles magnétiques", mpn: "AL-EVO-X4-NOY", url: "https://example.com/p/1"},
-    {brand: "Bob", name: "Câble", mpn: "B-1", url: "https://example.com/p/2"},
-    {brand: "Example Corporation International", name: "Platine vinyle", mpn: "EXAMPLECORPORATIONTURNTABLE2026", url: "https://example.com/p/3"}
+    {brand: "Alice Audio", name: "Floorstanding speaker Alice Évo X N°4, satin walnut, the pair, with magnetic grilles", mpn: "AL-EVO-X4-NOY", url: "https://example.com/p/1"},
+    {brand: "Bob", name: "Cable", mpn: "B-1", url: "https://example.com/p/2"},
+    {brand: "Example Corporation International", name: "Turntable", mpn: "EXAMPLECORPORATIONTURNTABLE2026", url: "https://example.com/p/3"}
   ].freeze
-  MESSAGES = ["Bonjour Alice, votre commande est partie ce matin.", "Merci !"].freeze
+  MESSAGES = ["Hello Alice, your order left the café this morning.", "Thanks!"].freeze
 
   # A 4x6 in label of a product, as Prawn code draws it in grid zones of bounding boxes, and as boxes of a height.
   def test_a_label_of_boxes_given_a_height_draws_what_prawn_draws_in_bounding_boxes
@@ -32,7 +32,7 @@ class NativeFixedHeightTest < Minitest::Test
     assert_same_pages prawn_labels, native.to_s
     sizes = font_sizes(native.to_s)
 
-    assert_operator sizes[["E", 1]], :<, 25, "the long name shrinks"
+    assert_operator sizes[["F", 1]], :<, 25, "the long name shrinks"
     assert_equal 25, sizes[["C", 2]], "the short name keeps its size"
   end
 
@@ -70,6 +70,42 @@ class NativeFixedHeightTest < Minitest::Test
         assert_equal pages(prawn), pages(native.to_s), "valign: #{valign.inspect} #{shrinking}"
       end
     end
+  end
+
+  def test_a_text_that_shrinks_is_drawn_where_and_as_large_as_prawn_text_box_draws_it
+    long = "Alice and Bob " * 30
+    %i[top center bottom].each do |valign|
+      prawn = Prawn::Document.new(margin: 0) do
+        text_box long, at: [0, bounds.top], height: 100, size: 20, leading: 2, valign:, overflow: :shrink_to_fit, min_font_size: 3
+      end
+      native = Gamba.document(margin: 0) { _1.stack(height: 100, valign:) { |stack| stack.text long, size: 20, leading: 2, overflow: :shrink_to_fit, min_size: 3 } }
+
+      assert_operator glyphs(native.to_s).first[2], :<, 20
+      assert_equal pages(prawn.render), pages(native.to_s), "valign: #{valign.inspect}"
+    end
+  end
+
+  def test_a_text_that_shrinks_leaves_room_for_the_gap_below_it_and_takes_the_room_the_last_child_does_not_draw
+    long = "Alice " * 40
+    followed = Gamba.document(margin: 0, page_size: [200, 200]) do |yielded|
+      yielded.stack(height: 60) do |stack|
+        stack.text long, overflow: :shrink_to_fit, leading: 4
+        stack.stack(height: 10, background: "000000") {}
+      end
+    end
+    footer_size = lambda do |leading|
+      document = Gamba.document(margin: 0, page_size: [200, 200]) do |yielded|
+        yielded.stack(height: 30) do |stack|
+          stack.text "Alice " * 20, overflow: :shrink_to_fit
+          stack.text "footer", leading:
+        end
+      end
+      glyphs(document.to_s).first[2]
+    end
+    bottom = rectangles(followed.to_s).first
+
+    assert_operator bottom[1], :>=, 200 - 60 - 0.01, "the box below the text stays in the stack"
+    assert_equal footer_size.call(0), footer_size.call(14), "the leading below the footer is not drawn"
   end
 
   def test_other_boxes_are_aligned_by_their_height_and_each_child_of_a_row_on_its_own
@@ -134,8 +170,8 @@ class NativeFixedHeightTest < Minitest::Test
     long = "Alice " * 200
     least = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.stack(height: 20) { |stack| stack.text long, overflow: :shrink_to_fit, min_size: 8 } }.to_s }
 
-    assert_match(/\Aa stack 20 pt high holds \d+\.\d pt more than its height lets in\z/, too_high.message)
-    assert_equal "a row 20 pt high holds 10 pt more than its height lets in", row.message
+    assert_match(/\Aa stack given a height holds \d+\.\d pt more than its 20 pt let in\z/, too_high.message)
+    assert_equal "a row given a height holds 10 pt more than its 20 pt let in", row.message
     assert_equal "the text \"Alice Alice Alice Alice Alice \" does not fit in 20.0 pt, even shrunk to its least size", least.message
     shrunk = Gamba.document { _1.stack(height: 20) { |stack| stack.text "Alice " * 30, overflow: :shrink_to_fit } }
 
@@ -149,11 +185,22 @@ class NativeFixedHeightTest < Minitest::Test
     assert_same_pages half.to_s, wide.to_s
   end
 
+  def test_a_rounded_box_without_height_draws_a_valid_pdf
+    [{background: "000000"}, {border_width: 1}].each do |decoration|
+      document = Gamba.document { _1.stack(radius: 4, **decoration) {} }
+
+      assert_nil Gamba::PdfCheck.invalidity(document.to_s), decoration.inspect
+    end
+  end
+
   def test_wrong_heights_alignments_radii_and_shrinking_texts_raise
     {
       "height is 0: give a height in points, above 0" => -> { _1.stack(height: 0) {} },
       "valign is :middle: accepted alignments are :top, :center, :bottom" => -> { _1.row(valign: :middle) {} },
       "radius is -1: give a radius in points, 0 or more" => -> { _1.grid(columns: 1, radius: -1) {} },
+      "radius is NaN: give a radius in points, 0 or more" => -> { _1.stack(radius: Float::NAN) {} },
+      "height is Infinity: give a height in points, above 0" => -> { _1.stack(height: Float::INFINITY) {} },
+      "padding leaves no room in a height of 20 pt: its top and bottom are 20 pt" => -> { _1.stack(height: 20, padding: 10) {} },
       "overflow is :truncate: accepted overflows are :shrink_to_fit" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :truncate } },
       "min_size is the least size a text shrinks to: give it with overflow: :shrink_to_fit" => -> { _1.stack(height: 10) { |stack| stack.text "A", min_size: 4 } },
       "min_size is 0: give a size in points, above 0" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :shrink_to_fit, min_size: 0 } },

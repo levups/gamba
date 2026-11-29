@@ -206,7 +206,8 @@ module Gamba
 
       private
 
-      # Only a container in a line of a grid is stretched to the line's height.
+      # Only a container in a line of a grid is stretched to the line's height, and only a text that shrinks is
+      # given the room it shrinks in.
       def paint_stretched(prawn, left, top, width, stretched_height)
         stretched_height ? paint(prawn, left, top, width, stretched_height) : paint(prawn, left, top, width)
       end
@@ -274,11 +275,17 @@ module Gamba
         advance(shrunk_box(prawn, width, room))
       end
 
-      # Prawn's text box aligns a text from the top of its first line to the bottom of its last one, and centres
-      # it as if it reached one descender lower.
+      # Prawn's text box aligns a text from the top of its first line to the bottom of its last one, but centres
+      # it from the top of its first line to the baseline of its last.
       def aligned_height(prawn, width, valign, room = nil)
         box = (room && shrinks?) ? shrunk_box(prawn, width, room) : measured_box(prawn, width)
         (valign == :center) ? box.height - box.descender : box.height
+      end
+
+      # The gap below the last line at the text's own size: no less than once it shrinks.
+      def gap_below(prawn, width)
+        box = measured_box(prawn, width)
+        advance(box) - box.height
       end
 
       # The lines wrapped to measure the text are drawn as they are, when Prawn's box can draw them again. A text
@@ -311,7 +318,7 @@ module Gamba
             end
 
             # Measured already, by a box kept with this one: its lines serve again.
-            probe = (fragments.equal?(@fragments) && @measured_width == width) ? @measured_box : laid_out(prawn, fragments, width)
+            probe = fragments.equal?(@fragments) ? measured_box(prawn, width) : laid_out(prawn, fragments, width)
             height = height_for_this_page(probe, cursor)
             if height.zero?
               cursor.next_page
@@ -371,7 +378,7 @@ module Gamba
 
       def measured_box(prawn, width)
         height(prawn, width)
-        (@measured_width == width) ? @measured_box : laid_out(prawn, @fragments, width)
+        (@measured_width == width) ? @measured_box : with_font(prawn) { laid_out(prawn, @fragments, width) }
       end
 
       # The text shrunk by Prawn's own loop until it fits in room; one that still does not at its least size raises,
@@ -649,8 +656,7 @@ module Gamba
 
       OPTIONS = (Node::OPTIONS + %i[height valign gap padding background border_width border_color radius]).freeze
       DEFAULT_BORDER_COLOR = "000000"
-      VERTICAL_ALIGNMENTS = %i[top center bottom].freeze
-      # How far down the room a box's content leaves it is moved, by vertical alignment.
+      # The share of the room left by the content that goes above it, by vertical alignment.
       VERTICAL_SHARES = {top: 0, center: 0.5, bottom: 1}.freeze
       # Without a role, a container only groups its children.
       ROLES = %i[list list_item figure artifact].freeze
@@ -658,15 +664,18 @@ module Gamba
 
       def initialize(styles, height: nil, valign: :top, gap: 0, padding: 0, background: nil, border_width: nil, border_color: nil, radius: nil, **)
         super(**)
-        raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" if height && !(height.is_a?(Numeric) && height.positive?)
-        raise ArgumentError, "valign is #{valign.inspect}: accepted alignments are #{VERTICAL_ALIGNMENTS.map(&:inspect).join(", ")}" unless VERTICAL_ALIGNMENTS.include?(valign)
-        raise ArgumentError, "radius is #{radius.inspect}: give a radius in points, 0 or more" if radius && !(radius.is_a?(Numeric) && !radius.negative?)
+        raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" if height && !(height.is_a?(Numeric) && height.finite? && height.positive?)
+        raise ArgumentError, "valign is #{valign.inspect}: accepted alignments are #{VERTICAL_SHARES.keys.map(&:inspect).join(", ")}" unless VERTICAL_SHARES.key?(valign)
+        raise ArgumentError, "radius is #{radius.inspect}: give a radius in points, 0 or more" if radius && !(radius.is_a?(Numeric) && radius.finite? && !radius.negative?)
 
         @styles = styles
         @fixed_height = height
         @valign = valign
         @gap = gap
         @padding_top, @padding_right, @padding_bottom, @padding_left = edges(padding)
+        if height && @padding_top + @padding_bottom >= height
+          raise ArgumentError, "padding leaves no room in a height of #{height} pt: its top and bottom are #{@padding_top + @padding_bottom} pt"
+        end
         @background = background
         @border_width = border_width || (0.5 if border_color)
         @border_color = border_color || DEFAULT_BORDER_COLOR
@@ -675,10 +684,7 @@ module Gamba
       end
 
       def text(string, style: nil, width: nil, grow: nil, **attributes)
-        node = Text.new(string, width:, grow:, **@styles.text_arguments(style, attributes))
-        raise ArgumentError, Text::SHRINKING_NEEDS_A_HEIGHT if node.shrinks? && !@fixed_height
-
-        add(node)
+        add(Text.new(string, width:, grow:, **@styles.text_arguments(style, attributes)))
       end
 
       # Draws the decoration under what the page's content stream holds from offset on, in the graphic state the
@@ -693,6 +699,8 @@ module Gamba
       private
 
       def add(node)
+        raise ArgumentError, Text::SHRINKING_NEEDS_A_HEIGHT if node.shrinks? && !@fixed_height
+
         @children << node
         self
       end
@@ -707,7 +715,10 @@ module Gamba
         prawn.tag_artifact do
           prawn.save_graphics_state(graphic_state) do
             corner = relative(prawn, left, top)
-            next decorate_rounded(prawn, corner, width, height) if @radius
+            # A radius above half the box's shorter side would cross the opposite corner's curve: it is cut there,
+            # as CSS does. A box with no height has no corner to round: Prawn's path would divide by zero.
+            radius = [@radius, width / 2.0, height / 2.0].min if @radius
+            next decorate_rounded(prawn, corner, width, height, radius) if radius&.positive?
 
             if @background
               prawn.fill_color(@background)
@@ -722,10 +733,8 @@ module Gamba
         end
       end
 
-      # One path filled and stroked, as Prawn's fill_and_stroke_rounded_rectangle draws it. A radius above half the
-      # box's shorter side would cross the opposite corner's curve: it is cut there, as CSS does.
-      def decorate_rounded(prawn, corner, width, height)
-        radius = [@radius, width / 2.0, height / 2.0].min
+      # One path filled and stroked, as Prawn's fill_and_stroke_rounded_rectangle draws it.
+      def decorate_rounded(prawn, corner, width, height, radius)
         prawn.fill_color(@background) if @background
         if @border_width
           prawn.line_width(@border_width)
@@ -751,12 +760,11 @@ module Gamba
         height - @padding_top - @padding_bottom
       end
 
-      # How far below the top padding the content starts: its share of the room it leaves.
       def vertical_offset(box_height, content_height)
         (inner_height(box_height) - content_height) * VERTICAL_SHARES.fetch(@valign)
       end
 
-      # Content is aligned in a box given a height or stretched to a line of a grid.
+      # Content is aligned only in a box given a height or stretched to a line of a grid: elsewhere, it fills it.
       def aligned?(box_height)
         box_height && @valign != :top
       end
@@ -765,7 +773,7 @@ module Gamba
         overflow = content_height - inner_height(@fixed_height)
         return if overflow <= FIT_TOLERANCE_POINTS
 
-        raise Prawn::Errors::CannotFit, "#{description} holds #{overflow.round(1)} pt more than its height lets in"
+        raise Prawn::Errors::CannotFit, "#{description} holds #{overflow.round(1)} pt more than its #{@fixed_height} pt let in"
       end
 
       # CSS's order: one value for the four edges, [vertical, horizontal], or [top, right, bottom, left].
@@ -807,7 +815,7 @@ module Gamba
       # given a height moves as one box. A background or a border is drawn on each page around what it holds of
       # the stack.
       def flow(prawn, cursor, left, width)
-        return super if @keep_together || @fixed_height || (decorated? && cursor.fits?(height(prawn, width)))
+        return super if kept_whole? || (decorated? && cursor.fits?(height(prawn, width)))
         return flow_children(prawn, cursor, left, width) unless decorated?
 
         cursor.next_page unless cursor.at_page_top? || cursor.fits?(first_height(prawn, width) + @padding_bottom)
@@ -819,7 +827,7 @@ module Gamba
 
       # A page can start with the top of this stack's first child, unless the stack is kept together.
       def first_height(prawn, width)
-        return height(prawn, width) if @keep_together || @fixed_height || @children.empty?
+        return height(prawn, width) if kept_whole? || @children.empty?
 
         first = @children.first
         @padding_top + first.first_height(prawn, child_width(first, width))
@@ -860,13 +868,17 @@ module Gamba
       end
 
       def measure(prawn, width)
-        unless @fixed_height
-          return @padding_top + @padding_bottom + (@gap * [@children.size - 1, 0].max) +
-              @children.sum { |child| child.height(prawn, child_width(child, width)) }
+        if @fixed_height
+          check_fixed_height(content_height(prawn, width, :bottom, shrinking_room(prawn, width)))
+          return @fixed_height
         end
 
-        check_fixed_height(content_height(prawn, width, :bottom, shrinking_room(prawn, width)))
-        @fixed_height
+        @padding_top + @padding_bottom + (@gap * [@children.size - 1, 0].max) +
+          @children.sum { |child| child.height(prawn, child_width(child, width)) }
+      end
+
+      def kept_whole?
+        @keep_together || @fixed_height
       end
 
       # From the top of the first child to the bottom of the last, whose aligned height follows the alignment.
@@ -878,17 +890,26 @@ module Gamba
           last.aligned_height(prawn, child_width(last, width), valign, room)
       end
 
-      # The texts that shrink share the height the other children and the gaps leave.
+      # The texts that shrink share what the other children and the gaps leave, counted as content_height counts
+      # them. One followed by another child keeps the gap below its last line at its own size, which shrinking
+      # only narrows.
       def shrinking_room(prawn, width)
         shrinking = @children.count(&:shrinks?)
         return if shrinking.zero?
 
-        others = @children.sum { |child| child.shrinks? ? 0 : child.height(prawn, child_width(child, width)) }
-        (inner_height(@fixed_height) - others - (@gap * (@children.size - 1))) / shrinking.to_f
+        last_index = @children.size - 1
+        taken = @children.each_with_index.sum do |child, index|
+          child_width = child_width(child, width)
+          if child.shrinks? then (index == last_index) ? 0 : child.gap_below(prawn, child_width)
+          elsif index == last_index then child.aligned_height(prawn, child_width, :bottom)
+          else child.height(prawn, child_width)
+          end
+        end
+        (inner_height(@fixed_height) - taken - (@gap * last_index)) / shrinking.to_f
       end
 
       def description
-        @fixed_height ? "a stack #{@fixed_height} pt high" : "a stack kept together"
+        @fixed_height ? "a stack given a height" : "a stack kept together"
       end
 
       def child_width(child, width)
@@ -922,7 +943,7 @@ module Gamba
 
       # Each child is aligned on its own in a row given a height or stretched to a line of a grid.
       def paint_children(prawn, child_left, top, width, box_height)
-        room = shrinking_room
+        room = shrinking_room(prawn, width)
         @children.zip(child_widths(width)) do |child, child_width|
           child_top = top - @padding_top
           child_top -= vertical_offset(box_height, child.aligned_height(prawn, child_width, @valign, room)) if aligned?(box_height)
@@ -934,8 +955,8 @@ module Gamba
       def measure(prawn, width)
         widths = child_widths(width)
         if @fixed_height
-          room = shrinking_room
-          check_fixed_height(@children.each_with_index.map { |child, index| child.aligned_height(prawn, widths[index], :bottom, room) }.max || 0)
+          room = shrinking_room(prawn, width)
+          check_fixed_height(@children.zip(widths).map! { |child, child_width| child.aligned_height(prawn, child_width, :bottom, room) }.max || 0)
           return @fixed_height
         end
 
@@ -948,12 +969,12 @@ module Gamba
       end
 
       # Side by side, each text that shrinks has all the row's height.
-      def shrinking_room
+      def shrinking_room(_prawn, _width)
         inner_height(@fixed_height) if @fixed_height
       end
 
       def description
-        @fixed_height ? "a row #{@fixed_height} pt high" : "a row"
+        @fixed_height ? "a row given a height" : "a row"
       end
 
       # Children told their width take it; the others share what is left by their grow, 1 unless told.
@@ -996,7 +1017,7 @@ module Gamba
       end
 
       def description
-        @fixed_height ? "a grid #{@fixed_height} pt high" : "a grid kept together"
+        @fixed_height ? "a grid given a height" : "a grid kept together"
       end
 
       def grid_gaps(gap)
