@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [3.0.0] — 2026-11-29
+
+`require "gamba"` loads Gamba on its own, with Prawn's names on request, and signatures are PAdES: timestamped, with keys kept in an HSM, on existing and encrypted PDFs.
+
+**Breaking**
+- `require "gamba"` no longer defines `Prawn` or `PDF`: Prawn's API is `Gamba::Prawn` (`Gamba::Prawn::Document`), and Gamba loads beside the prawn gem. Code written for Prawn needs `gem "gamba", require: "gamba/prawn"` in its Gemfile, or `require "gamba/prawn"`, which gives these modules Prawn's names as before. `require "prawn"`, `"prawn/table"`, `"prawn-svg"` and `"pdf/core"` no longer load Gamba: `require "gamba/prawn"` replaces them all, and `require "gamba/measurement_extensions"` replaces `require "prawn/measurement_extensions"`.
+
+**New**
+- `sign` writes a PAdES baseline signature (`ETSI.CAdES.detached`) in place of a PKCS#7 one. `timestamp: "https://tsa.example.com"` adds an RFC 3161 timestamp from that authority, PAdES B-T; a callable in place of the URL carries the request. Nothing leaves the process without it.
+- `sign(certificate:, signer: ->(digest) { hsm.sign(digest) })` signs with a key kept in an HSM or a cloud service, RSA or ECDSA.
+- `Gamba.sign(pdf, certificate:, key:)` signs an existing PDF by appending to it, so signatures already there stay valid.
+- `sign` works with `encrypt_document`, RC4 or AES-256.
+- `Gamba.document(fallback_fonts: ["DejaVu"])` and `document.fallback_fonts` name the families tried for characters a text's font lacks, and a standard font's error names the missing character.
+- WOFF 1.0 web fonts work wherever a TrueType or OpenType font does, drawing the same document as their TTF; WOFF 2 raises saying it needs converting.
+- `Gamba.combine` keeps tagged sources tagged: their structure trees join under one root, in order, and pages left out leave it.
+
+**Fixed**
+- `sign` named its signature field `Signature1` even when the form had a field of that name: it takes the first free name.
+- An SVG's `style` and `transform` attributes, and an image's `svgView` fragment, read in linear time on every Ruby: a crafted one took time quadratic in its length on regular expression engines that backtrack.
+
 ## [2.3.0] — 2026-11-28
 
 Invoices write every Factur-X profile and read back, PDFs take form fields and signatures, combine picks pages and keeps bookmarks and forms, and print files get spot colours and a bleed.
@@ -176,7 +196,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/levups/gamba/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/levups/gamba/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/levups/gamba/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/levups/gamba/compare/v2.0.2...v2.1.0
