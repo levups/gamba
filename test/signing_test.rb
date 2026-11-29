@@ -155,6 +155,25 @@ class SigningTest < Minitest::Test
     assert_equal 0, pdfsig(tampered).scan("Signature is Valid").size
   end
 
+  def test_an_encrypted_document_is_signed_its_signature_in_clear
+    key, certificate = self_signed("Alice Martin")
+    [:rc4_40, :aes_256].each do |algorithm|
+      document = Prawn::Document.new { text "Payslip" }
+      document.encrypt_document(user_password: "alice", owner_password: "owner", algorithm:)
+      document.sign(certificate:, key:, reason: "Approval")
+      pdf = document.render
+      report = Dir.mktmpdir do |directory|
+        File.binwrite(File.join(directory, "signed.pdf"), pdf)
+        Open3.capture2e("pdfsig", "-opw", "owner", File.join(directory, "signed.pdf")).first
+      end
+
+      assert_match(/Signature is Valid/, report, algorithm)
+      assert_match(/Common Name: Alice Martin/, report, algorithm)
+      refute_includes pdf, "Approval"
+      assert_equal "Payslip", pdftotext(pdf, "alice").strip
+    end
+  end
+
   def test_what_cannot_sign_an_existing_pdf_raises
     key, certificate = self_signed("Alice Martin")
     pdf = Gamba.document { |document| document.text "Contract" }.to_s
@@ -177,7 +196,6 @@ class SigningTest < Minitest::Test
     assert_raises(ArgumentError) { document.sign(certificate:) }
     assert_raises(ArgumentError) { document.sign(certificate:, key:, signer: ->(_) {}) }
     assert_raises(ArgumentError) { document.sign(certificate:, signer: "hsm") }
-    assert_raises(ArgumentError) { Prawn::Document.new.tap { _1.encrypt_document }.sign(certificate:, key:) }
   end
 
   private
@@ -227,6 +245,13 @@ class SigningTest < Minitest::Test
     certificate.add_extension(extensions.create_extension("keyUsage", authority ? "keyCertSign" : "digitalSignature,nonRepudiation", true))
     certificate.sign(issuer_key, OpenSSL::Digest.new("SHA256"))
     certificate
+  end
+
+  def pdftotext(pdf, password)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "signed.pdf"), pdf)
+      Open3.capture2("pdftotext", "-upw", password, File.join(directory, "signed.pdf"), "-").first
+    end
   end
 
   def qpdf(pdf, *options)

@@ -26,7 +26,6 @@ module Gamba
     # points from the page's lower left one: the signer, the time, the reason and the location, in Helvetica.
     def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
-      raise ArgumentError, "Gamba does not sign encrypted documents yet: sign it, or encrypt it, not both" if @encryption
       raise tagging_violation, "#{tagging_standard} tags signature fields as Form elements, which Gamba does not do yet" if tagged?
 
       @signing = signing.merge(appearance: appearance && signature_box(appearance))
@@ -105,7 +104,6 @@ module Gamba
 
     # The signature dictionary, its placeholders filled once the file is written, and its field on the first page.
     def prepare_signature
-      raise ArgumentError, "Gamba does not sign encrypted documents yet: sign it, or encrypt it, not both" if @encryption
       raise ArgumentError, "a document to sign needs a page" if pages.empty?
 
       @signature_reference ||= begin

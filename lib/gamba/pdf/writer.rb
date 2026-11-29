@@ -17,8 +17,8 @@ module Gamba
           new(...).call
         end
 
-        # unpacked: objects written in clear, outside the object stream, such as a signature whose bytes are patched
-        # once the file is written.
+        # unpacked: objects written outside the object stream, such as a signature whose bytes are patched once the file
+        # is written.
         def initialize(objects:, root:, info:, version:, trailer: {}, encryption: nil, identified: false, unpacked: [])
           @objects = objects
           @unpacked = unpacked
@@ -63,7 +63,7 @@ module Gamba
           @unpacked.each do |reference|
             packed_objects.delete(reference)
             location_by_identifier[reference.identifier] = [1, output.bytesize]
-            output << "#{reference.identifier} 0 obj\n#{PDF::Core.serialize(reference.data)}\nendobj\n"
+            output << "#{reference.identifier} 0 obj\n#{PDF::Core.serialize(unpacked_data(reference))}\nendobj\n"
           end
 
           object_stream_identifier = objects.size + (@encryption_reference ? 2 : 1)
@@ -102,6 +102,15 @@ module Gamba
           when Time, String then PDF::Core::ByteString.new(encrypt(PDF::Core.string_bytes(value), identifier))
           else value
           end
+        end
+
+        # An unpacked object's strings are encrypted on their own, but a signature's Contents, which ISO 32000-1 §7.6.2
+        # leaves in clear: the signature is patched into it once the file is written.
+        def unpacked_data(reference)
+          return reference.data unless @encryption_key && reference.data.is_a?(Hash)
+
+          encrypted = encrypted_strings(reference.data, reference.identifier)
+          (reference.data[:Type] == :Sig) ? encrypted.merge(Contents: reference.data[:Contents]) : encrypted
         end
 
         def encrypt(bytes, identifier)
