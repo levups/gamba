@@ -132,6 +132,7 @@ module Gamba
   autoload :Combine, ::File.expand_path("gamba/combine", __dir__)
   autoload :Fill, ::File.expand_path("gamba/fill", __dir__)
   autoload :Copier, ::File.expand_path("gamba/copier", __dir__)
+  autoload :IncrementalSignature, ::File.expand_path("gamba/incremental_signature", __dir__)
   autoload :ImportedPage, ::File.expand_path("gamba/imported_page", __dir__)
   autoload :PageBoxes, ::File.expand_path("gamba/page_boxes", __dir__)
   autoload :Document, ::File.expand_path("gamba/native/document", __dir__)
@@ -157,6 +158,12 @@ module Gamba
   # values into the pages and leaves no form.
   def self.fill(pdf, values = {}, flatten: false, **named)
     Fill.new(values.merge(named), flatten:).call([pdf])
+  end
+
+  # A PDF (bytes, or an IO) signed by an incremental update, its bytes kept as they are: a document signed already
+  # keeps its signatures valid. Takes the options of Gamba::Signing#sign but appearance:.
+  def self.sign(pdf, certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now)
+    IncrementalSignature.new(Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)).call(pdf)
   end
 
   # The number of pages of a PDF (bytes, or an IO).

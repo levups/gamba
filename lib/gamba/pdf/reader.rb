@@ -52,7 +52,7 @@ module Gamba
         PREDICTOR_COLORS = 1..32
         STRAY_DELIMITERS = /(?:[\x00\t\n\f\r ]+|%[^\r\n]*|[)>\]{}])*/n
 
-        attr_reader :version
+        attr_reader :version, :trailer
 
         def initialize(bytes)
           @bytes = bytes.b
@@ -77,6 +77,16 @@ module Gamba
           decrypt_from_now_on if @trailer[:Encrypt] && !@decryption
           catalog_version = resolve(catalog[:Version])
           @version = [@version, catalog_version.value.to_f].max if catalog_version.is_a?(Name)
+        end
+
+        # Whether the cross-reference data was rebuilt by scanning the file, which an incremental update cannot build on.
+        def rebuilt?
+          @rebuilt == true
+        end
+
+        # The first object number free for an incremental update: past /Size, and past every object found.
+        def next_object_number
+          [self.class.integer(@trailer[:Size]), (@locations.keys.max || 0) + 1].max
         end
 
         # A count or a size read from the file: anything but an integer reads as the default.

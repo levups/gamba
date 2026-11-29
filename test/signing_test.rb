@@ -122,6 +122,50 @@ class SigningTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba.document.sign(certificate:, key:, timestamp: 42) }
   end
 
+  def test_an_existing_pdf_is_signed_by_appending_to_its_bytes
+    key, certificate = self_signed("Alice Martin")
+    original = Gamba.document { |document| document.text "Contract" }.to_s
+    [original, qpdf(original, "--object-streams=disable")].each do |pdf|
+      signed = Gamba.sign(pdf, certificate:, key:, reason: "Approval")
+      report = pdfsig(signed)
+
+      assert signed.start_with?(pdf)
+      assert_match(/Signature Type: ETSI.CAdES.detached/, report)
+      assert_match(/Total document signed/, report)
+      assert_match(/Signature is Valid/, report)
+      assert_equal 1, Gamba.page_count(signed)
+      assert_match(/No syntax or stream encoding errors/, qpdf_check(signed))
+    end
+  end
+
+  def test_a_signed_pdf_signed_again_keeps_both_signatures_valid
+    alice_key, alice = self_signed("Alice Martin")
+    bob_key, bob = self_signed("Bob Durand")
+    document = Prawn::Document.new { text_field "Signature1", at: [0, 700], width: 100, height: 20 }
+    document.sign(certificate: alice, key: alice_key)
+    signed = Gamba.sign(Gamba.sign(document.render, certificate: bob, key: bob_key), certificate: alice, key: alice_key, timestamp: ->(request) { TimestampAuthority.new.respond(request) })
+    report = pdfsig(signed)
+    objects = PdfObjects.new(signed)
+
+    assert_equal 3, report.scan("Signature is Valid").size
+    assert_equal ["Alice Martin", "Bob Durand", "Alice Martin"], report.scan(/Common Name: (.+)/).flatten
+    assert_equal %w[Signature1 Signature2 Signature3 Signature4], objects.value(objects.catalog["/AcroForm"])["/Fields"].map { objects.value(_1)["/T"].delete_prefix("u:") }
+    tampered = signed.dup
+    tampered[tampered.index("%PDF-") + 7] = "9"
+    assert_equal 0, pdfsig(tampered).scan("Signature is Valid").size
+  end
+
+  def test_what_cannot_sign_an_existing_pdf_raises
+    key, certificate = self_signed("Alice Martin")
+    pdf = Gamba.document { |document| document.text "Contract" }.to_s
+
+    assert_raises(ArgumentError) { Gamba.sign(Prawn::Document.new.tap(&:encrypt_document).render, certificate:, key:) }
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(Prawn::Document.new.tap { _1.encrypt_document(user_password: "alice") }.render, certificate:, key:) }
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.sign(pdf.sub(/startxref\s+\d+/, "startxref\n7"), certificate:, key:) }
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.sign("not a PDF", certificate:, key:) }
+    assert_raises(ArgumentError) { Gamba.sign(pdf, certificate:) }
+  end
+
   def test_what_cannot_sign_raises
     key, certificate = self_signed("Alice Martin")
     other_key = OpenSSL::PKey::RSA.new(2048)
@@ -183,6 +227,21 @@ class SigningTest < Minitest::Test
     certificate.add_extension(extensions.create_extension("keyUsage", authority ? "keyCertSign" : "digitalSignature,nonRepudiation", true))
     certificate.sign(issuer_key, OpenSSL::Digest.new("SHA256"))
     certificate
+  end
+
+  def qpdf(pdf, *options)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "in.pdf"), pdf)
+      system("qpdf", *options, File.join(directory, "in.pdf"), File.join(directory, "out.pdf"), exception: true)
+      File.binread(File.join(directory, "out.pdf"))
+    end
+  end
+
+  def qpdf_check(pdf)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "signed.pdf"), pdf)
+      Open3.capture2e("qpdf", "--check", File.join(directory, "signed.pdf")).first
+    end
   end
 
   def pdfsig(pdf)
