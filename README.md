@@ -193,10 +193,12 @@ check_box "terms", at: [0, 670], checked: true
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
-Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+PAdES signatures over the whole file, which Acrobat and Poppler verify, timestamped by the authority you name, with a
+key from OpenSSL or one kept in an HSM:
 
 ```ruby
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:

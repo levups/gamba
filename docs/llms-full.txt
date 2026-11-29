@@ -193,10 +193,12 @@ check_box "terms", at: [0, 670], checked: true
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
-Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+PAdES signatures over the whole file, which Acrobat and Poppler verify, timestamped by the authority you name, with a
+key from OpenSSL or one kept in an HSM:
 
 ```ruby
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
@@ -821,7 +823,9 @@ Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true,
 
 #### Signatures
 
-`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PKCS#7 detached signature (`adbe.pkcs7.detached`) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A; encrypted and tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PAdES baseline B-B signature (`ETSI.CAdES.detached`, ETSI EN 319 142-1) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A; encrypted and tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+
+A key kept elsewhere, in an HSM or a cloud service, signs through `signer:`, a callable that receives the SHA-256 digest to sign and returns the signature: PKCS#1 v1.5 for RSA, DER for ECDSA. `timestamp: "https://tsa.example.com"` adds an RFC 3161 timestamp of the signature from that authority, which makes it PAdES B-T and proves it existed at that time. A callable in place of the URL receives the request’s DER and returns the response’s, for an authority behind a proxy or a client of your own; Gamba sends nothing out of the process without `timestamp:`.
 
 ```ruby
 key = OpenSSL::PKey.read(File.read("alice.key"))

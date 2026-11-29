@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "openssl"
+require_relative "signing/cms"
+require_relative "signing/timestamp"
 
 module Gamba
   # A digital signature over the whole document (ISO 32000-1 §12.8): a PKCS#7 detached signature of every byte but
@@ -15,20 +17,29 @@ module Gamba
     # Signatures exist, and the file is to be saved by appending to it (ISO 32000-1 table 219).
     SIGNATURES_EXIST_APPEND_ONLY = 3
 
-    # Signs the document when it is rendered, with certificate (OpenSSL::X509::Certificate) and its private key;
-    # chain holds the intermediate certificates to include. reason, location and contact are shown by viewers.
+    # Signs the document when it is rendered, with certificate (OpenSSL::X509::Certificate) and its private key, or a
+    # signer for a key kept elsewhere (an HSM, a cloud service): a callable taking the SHA-256 digest to sign and
+    # returning the signature, PKCS#1 v1.5 for RSA, DER for ECDSA. chain holds the intermediate certificates to include.
+    # timestamp: an RFC 3161 authority's URL, or a callable taking the request's DER and returning the response's,
+    # makes it PAdES B-T: nothing leaves the process without it. reason, location and contact are shown by viewers.
     # appearance: {page:, at: [x, y], width:, height:, size:} shows the signature in a box, at: its top left corner in
     # points from the page's lower left one: the signer, the time, the reason and the location, in Helvetica.
-    def sign(certificate:, key:, chain: [], reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
+    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
       raise ArgumentError, "certificate is #{certificate.class}: give an OpenSSL::X509::Certificate" unless certificate.is_a?(OpenSSL::X509::Certificate)
-      raise ArgumentError, "key is #{key.class}: give the certificate's OpenSSL::PKey" unless key.is_a?(OpenSSL::PKey::PKey)
-      raise ArgumentError, "key is not the certificate's private key" unless certificate.check_private_key(key)
+      raise ArgumentError, "give the certificate's key, or a signer for a key kept elsewhere, not both" unless key.nil? ^ signer.nil?
+      if key
+        raise ArgumentError, "key is #{key.class}: give the certificate's OpenSSL::PKey" unless key.is_a?(OpenSSL::PKey::PKey)
+        raise ArgumentError, "key is not the certificate's private key" unless certificate.check_private_key(key)
+      else
+        raise ArgumentError, "signer is #{signer.class}: give a callable taking the digest and returning the signature" unless signer.respond_to?(:call)
+      end
+      timestamp &&= Timestamp.new(timestamp)
       raise ArgumentError, "chain: give an Array of OpenSSL::X509::Certificates" unless chain.is_a?(Array) && chain.all?(OpenSSL::X509::Certificate)
       raise ArgumentError, "signed_at is #{signed_at.inspect}: give a Time" unless signed_at.is_a?(Time)
       raise ArgumentError, "Gamba does not sign encrypted documents yet: sign it, or encrypt it, not both" if @encryption
       raise tagging_violation, "#{tagging_standard} tags signature fields as Form elements, which Gamba does not do yet" if tagged?
 
-      @signing = {certificate:, key:, chain:, reason:, location:, contact:, signed_at:, appearance: appearance && signature_box(appearance)}
+      @signing = {certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:, appearance: appearance && signature_box(appearance)}
       self
     end
 
@@ -41,7 +52,7 @@ module Gamba
 
       @signature_reference ||= begin
         signing = @signing
-        value = {Type: :Sig, Filter: :"Adobe.PPKLite", SubFilter: :"adbe.pkcs7.detached", ByteRange: BYTE_RANGE_PLACEHOLDER.dup,
+        value = {Type: :Sig, Filter: :"Adobe.PPKLite", SubFilter: :"ETSI.CAdES.detached", ByteRange: BYTE_RANGE_PLACEHOLDER.dup,
                  Contents: PDF::Core::ByteString.new("\0".b * SIGNATURE_BYTES), M: signing[:signed_at]}
         common_name = signing[:certificate].subject.to_a.find { _1.first == "CN" }&.at(1)
         value[:Name] = signature_text(common_name) if common_name
@@ -108,7 +119,8 @@ module Gamba
       pdf[range_at, placeholder.bytesize] = fit_byte_range(byte_range, placeholder.bytesize)
       signed = pdf.byteslice(0, contents_at) + pdf.byteslice(contents_end, pdf.bytesize - contents_end)
       signing = @signing
-      der = OpenSSL::PKCS7.sign(signing[:certificate], signing[:key], signed, signing[:chain], OpenSSL::PKCS7::DETACHED | OpenSSL::PKCS7::BINARY).to_der
+      sign = signing[:signer] || ->(digest) { signing[:key].sign_raw("SHA256", digest) }
+      der = Cms.new(certificate: signing[:certificate], chain: signing[:chain], sign:, timestamp: signing[:timestamp]).call(OpenSSL::Digest.digest("SHA256", signed))
       raise ArgumentError, "the signature takes #{der.bytesize} bytes, more than the #{SIGNATURE_BYTES} reserved: a shorter chain" if der.bytesize > SIGNATURE_BYTES
 
       pdf[contents_at + 1, der.bytesize * 2] = der.unpack1("H*")

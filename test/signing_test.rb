@@ -20,7 +20,7 @@ class SigningTest < Minitest::Test
     report = pdfsig(document.render)
 
     assert_match(/Signer Certificate Common Name: Alice Martin/, report)
-    assert_match(/Signature Type: adbe.pkcs7.detached/, report)
+    assert_match(/Signature Type: ETSI.CAdES.detached/, report)
     assert_match(/Total document signed/, report)
     assert_match(/Signature Validation: Signature is Valid/, report)
   end
@@ -78,6 +78,50 @@ class SigningTest < Minitest::Test
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).sign(certificate:, key:, appearance: {at: [0, 100]}) }
   end
 
+  def test_a_key_kept_elsewhere_signs_through_a_signer
+    key = OpenSSL::PKey::EC.generate("prime256v1")
+    _, authority = self_signed("Example CA", authority: true)
+    certificate = certificate("Alice Martin", key, nil, key)
+    digests = []
+    signer = ->(digest) { digests << digest && key.sign_raw("SHA256", digest) }
+    pdf = Gamba.document { |document| document.text "Contract" }.sign(certificate:, signer:, chain: [authority]).to_s
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_equal [32], digests.map(&:bytesize)
+    assert_equal [certificate, authority].map(&:to_der), OpenSSL::PKCS7.new(signature_bytes(pdf)).certificates.map(&:to_der)
+    assert_raises(ArgumentError) { Gamba.document { _1.text "Contract" }.sign(certificate:, signer: ->(_) { 42 }).to_s }
+  end
+
+  def test_a_timestamp_from_the_authority_makes_it_pades_b_t
+    key, certificate = self_signed("Alice Martin")
+    authority = TimestampAuthority.new
+    requests = []
+    transport = ->(request) { requests << request && authority.respond(request) }
+    pdf = Gamba.document { |document| document.text "Contract" }.sign(certificate:, key:, timestamp: transport).to_s
+    signer_info = OpenSSL::ASN1.decode(signature_bytes(pdf)).value[1].value[0].value[4].value[0]
+    unsigned = signer_info.value.last
+    token = unsigned.value[0].value[1].value[0]
+    # The token's SignedData holds the TSTInfo in its encapsulated content.
+    stamped = OpenSSL::Timestamp::TokenInfo.new(token.value[1].value[0].value[2].value[1].value[0].value)
+    signature = signer_info.value[5].value
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_equal 1, requests.size
+    assert_equal "1.2.840.113549.1.9.16.2.14", unsigned.value[0].value[0].oid
+    assert_equal OpenSSL::Digest.digest("SHA256", signature), stamped.message_imprint
+  end
+
+  def test_a_timestamp_authority_that_refuses_or_stamps_another_digest_raises
+    key, certificate = self_signed("Alice Martin")
+    authority = TimestampAuthority.new
+    other = ->(request) { authority.respond(OpenSSL::Timestamp::Request.new(request).tap { _1.message_imprint = "\0".b * 32 }.to_der) }
+
+    [->(_) { "not a response" }, other, "ftp://tsa.example.com"].each do |timestamp|
+      assert_raises(ArgumentError) { Gamba.document { _1.text "Contract" }.sign(certificate:, key:, timestamp:).to_s }
+    end
+    assert_raises(ArgumentError) { Gamba.document.sign(certificate:, key:, timestamp: 42) }
+  end
+
   def test_what_cannot_sign_raises
     key, certificate = self_signed("Alice Martin")
     other_key = OpenSSL::PKey::RSA.new(2048)
@@ -86,10 +130,39 @@ class SigningTest < Minitest::Test
     assert_raises(ArgumentError) { document.sign(certificate: "alice.pem", key:) }
     assert_raises(ArgumentError) { document.sign(certificate:, key: other_key) }
     assert_raises(ArgumentError) { document.sign(certificate:, key:, chain: ["ca.pem"]) }
+    assert_raises(ArgumentError) { document.sign(certificate:) }
+    assert_raises(ArgumentError) { document.sign(certificate:, key:, signer: ->(_) {}) }
+    assert_raises(ArgumentError) { document.sign(certificate:, signer: "hsm") }
     assert_raises(ArgumentError) { Prawn::Document.new.tap { _1.encrypt_document }.sign(certificate:, key:) }
   end
 
   private
+
+  # An RFC 3161 authority answering in the process, with a certificate for timestamping only.
+  class TimestampAuthority
+    def initialize
+      @key = OpenSSL::PKey::RSA.new(2048)
+      @certificate = OpenSSL::X509::Certificate.new
+      @certificate.version = 2
+      @certificate.serial = 1
+      @certificate.subject = @certificate.issuer = OpenSSL::X509::Name.parse("/CN=Example TSA")
+      @certificate.public_key = @key.public_key
+      @certificate.not_before = Time.now - 60
+      @certificate.not_after = Time.now + 3600
+      extensions = OpenSSL::X509::ExtensionFactory.new(@certificate, @certificate)
+      @certificate.add_extension(extensions.create_extension("extendedKeyUsage", "timeStamping", true))
+      @certificate.sign(@key, OpenSSL::Digest.new("SHA256"))
+    end
+
+    def respond(request)
+      factory = OpenSSL::Timestamp::Factory.new
+      factory.gen_time = Time.now
+      factory.serial_number = 1
+      factory.allowed_digests = ["sha256"]
+      factory.default_policy_id = "1.2.3.4"
+      factory.create_timestamp(@key, @certificate, OpenSSL::Timestamp::Request.new(request)).to_der
+    end
+  end
 
   def self_signed(name, authority: false)
     key = OpenSSL::PKey::RSA.new(2048)

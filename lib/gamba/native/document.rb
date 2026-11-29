@@ -90,8 +90,8 @@ module Gamba
     end
 
     # Signs the document when it is written: see Gamba::Signing#sign.
-    def sign(certificate:, key:, chain: [], reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
-      @prawn.sign(certificate:, key:, chain:, reason:, location:, contact:, signed_at:, appearance:)
+    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
+      @prawn.sign(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:, appearance:)
       self
     end
 
