@@ -116,7 +116,44 @@ class TestingTest < Minitest::Test
     end
 
     assert_equal 1, status.exitstatus
-    assert_match(%r{\Aonly.pdf: missing from .*/gamba\n2 PDFs, 1 differing\n\z}, output)
+    assert_match(%r{\Aonly.pdf: missing from .*/gamba\n2 PDFs, 1 byte-identical, 1 differing\n\z}, output)
+  end
+
+  def test_capture_pdfs_skips_byte_identical_files_without_opening_them
+    encrypted = Prawn::Document.new { encrypt_document(user_password: "alice") }.render
+    output, status = Dir.mktmpdir do |directory|
+      %w[prawn gamba].each do |side|
+        FileUtils.mkdir_p(File.join(directory, side))
+        File.binwrite(File.join(directory, side, "encrypted.pdf"), encrypted)
+      end
+      Open3.capture2e(RbConfig.ruby, File.expand_path("../script/capture_pdfs.rb", __dir__), File.join(directory, "prawn"), File.join(directory, "gamba"))
+    end
+
+    assert_equal [0, "1 PDFs, 1 byte-identical, 0 differing\n"], [status.exitstatus, output]
+  end
+
+  def test_capture_pdfs_writes_what_a_minitest_run_renders_combines_and_fills
+    test_file = <<~RUBY
+      require "minitest/autorun"
+      require "gamba/prawn"
+
+      class PostTest < Minitest::Test
+        def test_export
+          post = Prawn::Document.new { text "Post by alice" }.render
+          Gamba.combine([post, post])
+          Gamba.fill(post)
+        end
+      end
+    RUBY
+    output, status, captured = Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "post_test.rb"), test_file)
+      capture_directory = File.join(directory, "pdfs")
+      environment = {"GAMBA_CAPTURE_DIRECTORY" => capture_directory, "RUBYOPT" => "#{ENV["RUBYOPT"]} -r#{File.expand_path("../script/capture_pdfs.rb", __dir__)}"}
+      [*Open3.capture2e(environment, RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", File.join(directory, "post_test.rb")), Dir.glob("*", base: capture_directory).sort]
+    end
+
+    assert status.success?, output
+    assert_equal %w[PostTest_test_export-1.pdf combine-PostTest_test_export-1.pdf fill-PostTest_test_export-1.pdf], captured
   end
 
   private
