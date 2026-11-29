@@ -6,6 +6,7 @@ require "gamba/svg/version"
 
 require "css_parser"
 
+require "gamba/svg/linear_parsing"
 require "gamba/svg/font_registry"
 require "gamba/svg/font_metrics"
 require "gamba/svg/calculators/arc_to_bezier_curve"

@@ -70,10 +70,8 @@ module Gamba
     private
 
     def parse_css_method_calls(string)
-      string.scan(/\s*(\w+)\(([^)]+)\)\s*/).collect do |call|
-        name, argument_string = call
-        arguments = argument_string.strip.split(/\s*[,\s]\s*/)
-        [name, arguments]
+      Prawn::SVG::LinearParsing.calls(string).map do |name, argument_string|
+        [name, Prawn::SVG::LinearParsing.arguments(argument_string.strip)]
       end
     end
   end

@@ -146,18 +146,16 @@ module Gamba
       end
     end
 
-    SVG_VIEW_PARAM_REGEXP = /(\w+)\(([^)]*)\)/
-
     def parse_svg_view_specification(fragment)
       spec = fragment[8..-2]
       attrs = {}
 
       spec.split(";").each do |part|
-        next unless (match = part.strip.match(SVG_VIEW_PARAM_REGEXP))
+        name, value = Prawn::SVG::LinearParsing.first_call(part.strip)
 
-        case match[1]
-        when "viewBox" then attrs["viewBox"] = match[2]
-        when "preserveAspectRatio" then attrs["preserveAspectRatio"] = match[2]
+        case name
+        when "viewBox" then attrs["viewBox"] = value
+        when "preserveAspectRatio" then attrs["preserveAspectRatio"] = value
         end
       end
 
