@@ -245,14 +245,12 @@ module Gamba
       state.computed_properties.compute_properties(@properties)
     end
 
+    # As css_parser reads them, in linear time: see Prawn::SVG::LinearParsing.
     def parse_css_declarations(declarations)
-      # copied from css_parser
-      declarations
-        .gsub(/(^\s*)|(\s*$)/, "")
+      Prawn::SVG::LinearParsing.strip_lines(declarations)
         .split(/[;$]+/m)
         .each_with_object({}) do |decs, output|
-          if (matches = decs.match(/\s*(.[^:]*)\s*:\s*(.[^;]*)\s*(;|\Z)/i))
-            property, value, = matches.captures
+          if (property, value = Prawn::SVG::LinearParsing.css_declaration(decs))
             output[property.downcase] = value
           end
         end
