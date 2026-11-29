@@ -62,7 +62,7 @@ MODULE_NAME = Module.instance_method(:name)
 
 TracePoint.new(:end) do |trace|
   name = MODULE_NAME.bind_call(trace.self)
-  if name == "Prawn::Document"
+  if ["Prawn::Document", "Gamba::Prawn::Document"].include?(name)
     trace.self.prepend(GambaCapture::Render) unless trace.self.ancestors.include?(GambaCapture::Render)
   end
   if defined?(Minitest::Test) && trace.self == Minitest::Test && !Minitest::Test <= GambaCapture::NameTests

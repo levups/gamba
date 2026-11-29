@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "cgi"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 require_relative "../bench/native_bench"
 
 # Every code sample of docs/migration.html runs as a reader would run it, in a directory holding the files it names.

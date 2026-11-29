@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require_relative "support/pdf_objects"
-require "prawn"
+require "gamba/prawn"
 require_relative "../bench/native_bench"
 
 # Tagged PDF, PDF/UA-1 and PDF/A-3a: a structure tree read back with qpdf, checked by veraPDF when installed

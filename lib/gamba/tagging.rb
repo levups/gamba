@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
-module Prawn
-  module Errors
-    PdfUaViolation = Class.new(StandardError)
+module Gamba
+  module Prawn
+    module Errors
+      PdfUaViolation = Class.new(StandardError)
+    end
   end
 end
 

@@ -16,15 +16,25 @@ website's pages as one Markdown file: <https://levups.github.io/gamba/llms-full.
 
 ## Installation
 
-Gamba needs Ruby 3.3 or later. In your Gemfile, replace `prawn`, `prawn-table` and `prawn-svg` with one line:
+Gamba needs Ruby 3.3 or later. In your Gemfile:
 
 ```ruby
 gem "gamba"
 ```
 
-Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your existing `require "prawn"`,
-`require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
-without them.
+`require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It
+defines no `Prawn` constant, so it loads next to the prawn gem.
+
+To run code written for Prawn, replace `prawn`, `prawn-table` and `prawn-svg` in your Gemfile with one line that
+loads Gamba under Prawn's names:
+
+```ruby
+gem "gamba", require: "gamba/prawn"
+```
+
+Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require "prawn/table"` and
+`require "prawn-svg"`, and `require "gamba/measurement_extensions"` in place of `require "prawn/measurement_extensions"`.
+`pdf.table` and `pdf.svg` need nothing more. `gamba/prawn` refuses to load next to the prawn gem.
 
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
 and its parameters; nothing of them loads with `require "gamba"`.
@@ -45,7 +55,7 @@ This writes `hello.pdf` with a heading, which also makes the PDF's first bookmar
 numbering the pages. The same document with Prawn's API, which Gamba runs as it is:
 
 ```ruby
-require "prawn"
+require "gamba/prawn"
 
 Prawn::Document.generate("hello.pdf") do
   text "Hello, World!"
@@ -57,7 +67,7 @@ Everything else Prawn documents works the same way: fonts, colors, images, colum
 encryption. Prawn's manual applies as it is, and [the guide](https://levups.github.io/gamba/guide.html) covers what
 Gamba adds.
 
-The constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
+With `gamba/prawn`, the constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
 version of the API Gamba reproduces, for code that checks it. Gamba's own version is `Gamba::VERSION`.
 
 ## What Gamba adds
@@ -183,10 +193,13 @@ check_box "terms", at: [0, 670], checked: true
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
-Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+PAdES signatures over the whole file, which Acrobat and Poppler verify, timestamped by the authority you name, with a
+key from OpenSSL or one kept in an HSM:
 
 ```ruby
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
+Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and signatures kept
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
@@ -486,14 +499,16 @@ gem "gamba" # instead of prawn, prawn-table and prawn-svg
 
 Gamba needs Ruby 3.3 or later. It depends on `addressable`, `css_parser`, `matrix` and `rexml`, which only its SVG support loads.
 
-Remove `prawn`, `prawn-table` and `prawn-svg` from the Gemfile: Gamba refuses to load next to the prawn gem, with a `LoadError` saying so, rather than mixing two engines in one process.
+`require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It defines no `Prawn` constant, so it loads next to the prawn gem.
+
+For code written for Prawn, replace `prawn`, `prawn-table` and `prawn-svg` in the Gemfile with `gem "gamba", require: "gamba/prawn"`. `gamba/prawn` refuses to load next to the prawn gem, with a `LoadError` saying so, rather than mixing two engines in one process.
 
 ### Drop-in usage
 
-Code written for Prawn runs as it is. Gamba provides `require "prawn"`, `require "prawn/table"`, `require "prawn-svg"` and `require "prawn/measurement_extensions"`, and the `Prawn` namespace: `Prawn::Document`, `Prawn::Table`, `Prawn::Errors`, `Prawn::SVG`.
+Code written for Prawn runs as it is once `require "gamba/prawn"` takes the place of `require "prawn"`, `require "prawn/table"` and `require "prawn-svg"`, and `require "gamba/measurement_extensions"` that of `require "prawn/measurement_extensions"`. It gives the `Prawn` namespace: `Prawn::Document`, `Prawn::Table`, `Prawn::Errors`, `Prawn::SVG`.
 
 ```ruby
-require "prawn"
+require "gamba/prawn"
 
 Prawn::Document.generate("invoice.pdf", page_size: "A4", info: {Title: "Invoice"}) do
   font "DejaVuSans.ttf"
@@ -809,7 +824,11 @@ Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true,
 
 #### Signatures
 
-`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PKCS#7 detached signature (`adbe.pkcs7.detached`) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A; encrypted and tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PAdES baseline B-B signature (`ETSI.CAdES.detached`, ETSI EN 319 142-1) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A and with `encrypt_document`, RC4 or AES-256, whose signature stays in clear as the standard has it; tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+
+A key kept elsewhere, in an HSM or a cloud service, signs through `signer:`, a callable that receives the SHA-256 digest to sign and returns the signature: PKCS#1 v1.5 for RSA, DER for ECDSA. `timestamp: "https://tsa.example.com"` adds an RFC 3161 timestamp of the signature from that authority, which makes it PAdES B-T and proves it existed at that time. A callable in place of the URL receives the request’s DER and returns the response’s, for an authority behind a proxy or a client of your own; Gamba sends nothing out of the process without `timestamp:`.
+
+`Gamba.sign(pdf, certificate:, key:)` signs a PDF written elsewhere, with the same options but `appearance:`, and returns its bytes. It appends the signature to the file as an incremental update, so the bytes before stay as they are and a signature already there stays valid: a contract signed by one party is signed by the next this way. The signature field takes the first free name, `Signature1`, `Signature2` and so on. An encrypted PDF, or one whose cross-reference data is damaged, raises instead.
 
 ```ruby
 key = OpenSSL::PKey.read(File.read("alice.key"))

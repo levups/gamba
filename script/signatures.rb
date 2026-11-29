@@ -5,8 +5,7 @@
 # signatures give editors and type checkers the methods and how to call them.
 #   bundle exec ruby script/signatures.rb [--check]
 
-require_relative "../lib/gamba"
-require "prawn/table"
+require_relative "../lib/gamba/prawn"
 require "yaml"
 
 ROOT = File.expand_path("..", __dir__)

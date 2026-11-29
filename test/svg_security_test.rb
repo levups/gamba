@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
-require "prawn-svg"
+require "gamba/prawn"
 require "socket"
 require "timeout"
 require "base64"

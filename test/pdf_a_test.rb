@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "open3"
 require "tempfile"
-require "prawn"
+require "gamba/prawn"
 require_relative "support/pdf_objects"
 
 # PDF/A-3b and Factur-X, checked by veraPDF (brew install verapdf) and by Mustang, the Factur-X validator, when

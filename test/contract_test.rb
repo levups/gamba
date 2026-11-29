@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
-require "prawn-svg"
+require "gamba/prawn"
+require "gamba/svg" # loaded on first use otherwise, which TruffleRuby's const_defined? does not trigger
 require "yaml"
 
 # Gamba answers every call Prawn 2.5, prawn-table and prawn-svg accept on the methods of its contract:

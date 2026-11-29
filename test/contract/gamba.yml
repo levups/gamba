@@ -7,6 +7,7 @@ Gamba:
   ".eager_load!": []
   ".fill": [req pdf, opt values, key flatten, keyrest named]
   ".page_count": [req pdf]
+  ".sign": [req pdf, keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at]
   ".split": [req pdf, key every]
 Gamba::Document:
   "#barcode": [req data, keyrest options]
@@ -14,7 +15,7 @@ Gamba::Document:
   "#draw": [req component]
   "#factur_x": [req invoice, key profile, key rules, key filename, key description]
   "#fallback_fonts": [rest families]
-  "#sign": [keyreq certificate, keyreq key, key chain, key reason, key location, key contact, key signed_at, key appearance]
+  "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance]
   "#spot_color": [req name, key cmyk, key rgb, key tint]
   "#page_break": []
   "#prawn": []
@@ -52,7 +53,7 @@ Prawn::Document:
   "#factur_x": [req invoice, key profile, key rules, key filename, key description]
   "#radio_buttons": [req name, keyreq buttons, key size, key selected]
   "#text_field": [req name, keyreq at, keyreq width, keyreq height, key value, key size, key multiline, key password, key comb, key max_length]
-  "#sign": [keyreq certificate, keyreq key, key chain, key reason, key location, key contact, key signed_at, key appearance]
+  "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance]
   "#spot_color": [req name, key cmyk, key rgb, key tint]
 # An invoice as data, for Factur-X: what it computes, and its XML.
 Gamba::Invoice:

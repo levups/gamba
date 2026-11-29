@@ -2,9 +2,11 @@
 
 require "time"
 
-module Prawn
-  module Errors
-    PdfAViolation = Class.new(StandardError)
+module Gamba
+  module Prawn
+    module Errors
+      PdfAViolation = Class.new(StandardError)
+    end
   end
 end
 

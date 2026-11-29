@@ -29,7 +29,7 @@ module Gamba
             response.content_type = Mime[:pdf].to_s
             response.charset = false
           end
-          ::Gamba::Railtie.pdf(result.is_a?(::Gamba::Document) || result.is_a?(::Prawn::Document) ? result : document)
+          ::Gamba::Railtie.pdf(result.is_a?(::Gamba::Document) || result.is_a?(::Gamba::Prawn::Document) ? result : document)
         RUBY
       end
     end

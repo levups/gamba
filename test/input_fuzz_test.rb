@@ -2,10 +2,10 @@
 
 require_relative "test_helper"
 require_relative "support/corrupt_inputs"
-require "prawn"
+require "gamba/prawn"
 require "timeout"
 
-# Images, fonts and PDF pages may come from users: corrupted ones must render or fail with an error Gamba names, never crash
+# Images, fonts and PDFs to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
 # inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
 class InputFuzzTest < Minitest::Test
   SEED = Integer(ENV.fetch("INPUT_FUZZ_SEED", "20261102"))
@@ -17,6 +17,19 @@ class InputFuzzTest < Minitest::Test
     Prawn::Errors::IncompatibleStringEncoding, Prawn::Errors::CannotFit, Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF
   ].freeze
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
+  # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
+  SIGNING_REFUSALS = ["a PDF to sign needs a page", "Gamba does not sign encrypted PDFs yet"].freeze
+  SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
+    certificate = OpenSSL::X509::Certificate.new
+    certificate.version = 2
+    certificate.serial = 1
+    certificate.subject = certificate.issuer = OpenSSL::X509::Name.parse("/CN=Alice Martin")
+    certificate.public_key = key
+    certificate.not_before = Time.now
+    certificate.not_after = Time.now + 3600
+    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    {certificate:, key:}
+  end
 
   def test_corrupted_images_fonts_and_pdfs_fail_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
@@ -53,19 +66,28 @@ class InputFuzzTest < Minitest::Test
     end
   end
 
+  # Drawn, and a PDF also signed: each must succeed or fail cleanly.
   def unclean_failure(path)
-    Timeout.timeout(SECONDS_PER_CASE) do
-      Prawn::Document.new do
-        if path.end_with?(".png", ".jpg")
-          image path, width: 100
-        elsif path.end_with?(".pdf")
-          pdf_page path, width: 100
-        else
-          font path
-          text "Avocado, café €"
-        end
-      end.render
-    end
+    failure = attempt { draw(path) }
+    failure ||= attempt { Gamba.sign(File.binread(path), **SIGNER) } if path.end_with?(".pdf")
+    failure
+  end
+
+  def draw(path)
+    Prawn::Document.new do
+      if path.end_with?(".png", ".jpg")
+        image path, width: 100
+      elsif path.end_with?(".pdf")
+        pdf_page path, width: 100
+      else
+        font path
+        text "Avocado, café €"
+      end
+    end.render
+  end
+
+  def attempt
+    Timeout.timeout(SECONDS_PER_CASE) { yield }
     nil
   rescue *EXPECTED_ERRORS
     nil
@@ -74,6 +96,7 @@ class InputFuzzTest < Minitest::Test
   rescue StandardError, NoMemoryError, SystemStackError => exception
     # Prawn's own error for a JPEG of 2 or 5+ channels, kept as is.
     return if exception.instance_of?(ArgumentError) && exception.message == "JPG uses an unsupported number of channels"
+    return if exception.instance_of?(ArgumentError) && exception.message.start_with?(*SIGNING_REFUSALS)
 
     "#{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"
   end

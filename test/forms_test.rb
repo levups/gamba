@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "json"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Form fields a reader fills in: read back by qpdf as a viewer's form would see them, and drawn by their own
 # appearances, which MuPDF and Poppler both show.

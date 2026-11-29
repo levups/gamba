@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 
 # Blocks saving the graphics state may cross a page break: each page must still open and close as many states as it
 # saves, and a restore matching no save must still raise.

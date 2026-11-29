@@ -1,27 +1,43 @@
 # frozen_string_literal: true
 
-if Gem.loaded_specs.key?("prawn")
-  raise LoadError, "Gamba replaces the prawn gem, which is in your bundle too: remove prawn (and prawn-table, " \
-    "prawn-svg) from your Gemfile"
-end
-
 require_relative "gamba/version"
 
-module Prawn
-  BASEDIR = File.expand_path("..", __dir__)
-  DATADIR = File.join(BASEDIR, "data")
-  FLOAT_PRECISION = 1.0e-9
+# The engine answers Prawn's API under Gamba::Prawn, and pdf-core's under Gamba::PDF. require "gamba/prawn" first
+# gives these modules Prawn's own top-level names, Prawn and PDF, so that Prawn::Document is named as Prawn names it.
+module Gamba
+  if @prawn_names
+    ::Prawn = Module.new unless defined?(::Prawn)
+    ::PDF = Module.new unless defined?(::PDF)
+    Prawn = ::Prawn
+    PDF = ::PDF
+  else
+    module Prawn
+    end
 
-  class << self
-    attr_accessor :debug
+    module PDF
+    end
+  end
+end
 
-    def verify_options(accepted, actual)
-      return unless debug || $DEBUG
+module Gamba
+  module Prawn
+    # Prawn extensions check Prawn::VERSION: we report the version of the API we mirror.
+    VERSION = "2.5.0"
+    BASEDIR = File.expand_path("..", __dir__)
+    DATADIR = File.join(BASEDIR, "data")
+    FLOAT_PRECISION = 1.0e-9
 
-      unknown = actual.keys - Array(accepted)
-      raise Errors::UnknownOption, "\nDetected unknown option(s): #{unknown.inspect}\nAccepted options are: #{Array(accepted).inspect}" unless unknown.empty?
+    class << self
+      attr_accessor :debug
 
-      yield if block_given?
+      def verify_options(accepted, actual)
+        return unless debug || $DEBUG
+
+        unknown = actual.keys - Array(accepted)
+        raise Errors::UnknownOption, "\nDetected unknown option(s): #{unknown.inspect}\nAccepted options are: #{Array(accepted).inspect}" unless unknown.empty?
+
+        yield if block_given?
+      end
     end
   end
 end
@@ -95,14 +111,20 @@ module Gamba
   end
 end
 
-module Prawn
-  module Fonts
-    %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
-    autoload :OTF, ::File.expand_path("gamba/fonts/otf", __dir__)
-  end
+module Gamba
+  module Prawn
+    # prawn-svg's API, loaded on first use.
+    autoload :SVG, ::File.expand_path("gamba/svg", __dir__)
+    autoload :Svg, ::File.expand_path("gamba/svg", __dir__)
 
-  class Font
-    %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
+    module Fonts
+      %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
+      autoload :OTF, ::File.expand_path("gamba/fonts/otf", __dir__)
+    end
+
+    class Font
+      %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
+    end
   end
 end
 
@@ -110,6 +132,7 @@ module Gamba
   autoload :Combine, ::File.expand_path("gamba/combine", __dir__)
   autoload :Fill, ::File.expand_path("gamba/fill", __dir__)
   autoload :Copier, ::File.expand_path("gamba/copier", __dir__)
+  autoload :IncrementalSignature, ::File.expand_path("gamba/incremental_signature", __dir__)
   autoload :ImportedPage, ::File.expand_path("gamba/imported_page", __dir__)
   autoload :PageBoxes, ::File.expand_path("gamba/page_boxes", __dir__)
   autoload :Document, ::File.expand_path("gamba/native/document", __dir__)
@@ -137,6 +160,12 @@ module Gamba
     Fill.new(values.merge(named), flatten:).call([pdf])
   end
 
+  # A PDF (bytes, or an IO) signed by an incremental update, its bytes kept as they are: a document signed already
+  # keeps its signatures valid. Takes the options of Gamba::Signing#sign but appearance:.
+  def self.sign(pdf, certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now)
+    IncrementalSignature.new(Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)).call(pdf)
+  end
+
   # The number of pages of a PDF (bytes, or an IO).
   def self.page_count(pdf)
     PDF::Core::Reader.new(pdf.respond_to?(:read) ? pdf.read : pdf.to_s).pages.size
@@ -154,18 +183,20 @@ module Gamba
   # workers, so they share that memory instead of each loading its own copy.
   def self.eager_load!
     [TrueType::File, TrueType::Subset, Prawn::Fonts::TTF, Combine, ImportedPage, Barcodes::QRCode, PDF::Core::Reader, Document]
-    require "prawn-svg"
+    require "gamba/svg"
   end
 end
 
-module PDF
-  module Core
-    autoload :Reader, ::File.expand_path("gamba/pdf/reader", __dir__)
-    autoload :Decryption, ::File.expand_path("gamba/pdf/decryption", __dir__)
+module Gamba
+  module PDF
+    module Core
+      autoload :Reader, ::File.expand_path("gamba/pdf/reader", __dir__)
+      autoload :Decryption, ::File.expand_path("gamba/pdf/decryption", __dir__)
+    end
   end
 end
 
-Prawn.image_handler.register(Prawn::Images::JPG)
-Prawn.image_handler.register(Prawn::Images::PNG)
+Gamba::Prawn.image_handler.register(Gamba::Prawn::Images::JPG)
+Gamba::Prawn.image_handler.register(Gamba::Prawn::Images::PNG)
 
 require_relative "gamba/railtie" if defined?(Rails::Railtie)

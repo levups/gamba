@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require_relative "support/pdf_objects"
-require "prawn"
+require "gamba/prawn"
 require "open3"
 require "stringio"
 

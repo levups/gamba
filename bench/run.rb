@@ -5,7 +5,12 @@
 
 require "json"
 begin
-  require "prawn"
+  # Gamba gives Prawn's names with gamba/prawn; Prawn, from its own bundle, has no such file.
+  begin
+    require "gamba/prawn"
+  rescue LoadError
+    require "prawn"
+  end
 rescue LoadError => exception
   abort "This engine cannot load: #{exception.message}"
 end
