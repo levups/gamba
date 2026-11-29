@@ -26,6 +26,9 @@ Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your
 `require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
 without them.
 
+The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
+and its parameters; nothing of them loads with `require "gamba"`.
+
 ## A first document
 
 ```ruby
@@ -111,9 +114,9 @@ font "Inter.ttf", features: %i[liga kern]
 ```
 
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
-data as XML inside the PDF). Gamba writes the XML of the EN 16931 profile from a `Gamba::Invoice`, which computes the
-totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your invoicing system
-produced, in any profile.
+data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
+which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your
+invoicing system produced. `Gamba::Invoice.from_xml` reads such XML back.
 
 ```ruby
 invoice = Gamba::Invoice.new(number: "INV-2026-0001", issued_on: Date.new(2026, 11, 12), due_on: Date.new(2026, 12, 12),
@@ -151,6 +154,8 @@ combine_pdf gem for that use:
 
 ```ruby
 Gamba.combine([label, other_label], page_size: [288, 432], orientation: :portrait)
+Gamba.combine([cover, {pdf: report, pages: 2..5, rotate: 90, outline: "Report"}])
+Gamba.split(report, every: 1) # one PDF per page; Gamba.page_count(report) counts them
 ```
 
 Drawing on a page of an existing PDF, such as a letterhead or a pre-printed form, under every page or anywhere at
@@ -167,6 +172,29 @@ once per page size, and tagged documents mark it as an artifact:
 
 ```ruby
 Prawn::Document.new(watermark: {text: "Courtesy translation", opacity: 0.2})
+```
+
+Form fields a reader fills in: text, check boxes, radio buttons and choices, each drawn by an appearance of its own,
+so every viewer shows it the same way:
+
+```ruby
+text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice Martin"
+check_box "terms", at: [0, 670], checked: true
+Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
+```
+
+Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+
+```ruby
+document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+```
+
+Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
+
+```ruby
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
+  fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
+end
 ```
 
 QR codes, DataMatrix and barcodes (Code 128, EAN-13, EAN-8, Code 39, ITF-14) in pure Ruby, drawn as vectors: one
@@ -202,8 +230,14 @@ it cannot repair raises `Prawn::Errors::MalformedPDF`.
 Pages are copied as they were encoded, and resources several files share, like a carrier's fonts and logo, are
 written once. With `page_size`, each page is scaled from its lower left corner to fit, keeping its proportions.
 With `orientation`, a page the other way round turns a quarter counterclockwise, as combine_pdf does. A page's
-`/Rotate` is applied to its content, where combine_pdf left it to the viewer. Outlines, forms and tagged structure
-are not carried over.
+`/Rotate` is applied to its content, where combine_pdf left it to the viewer.
+
+A source given as a Hash takes `pages:` (a Range, an Array or an Integer, from 1, in the order given), `rotate:` (a
+quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks go under. Bookmarks are carried over,
+and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
+goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
+`name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
+file stays tagged; what sat on pages left out goes.
 
 ## Files your users send
 

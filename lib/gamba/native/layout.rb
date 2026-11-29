@@ -938,8 +938,8 @@ module Gamba
         unknown = given.keys - accepted
         return if unknown.empty?
 
-        raise ArgumentError, "unknown option#{"s" if unknown.size > 1} #{unknown.map(&:inspect).join(", ")}: " \
-          "accepted options are #{accepted.map(&:inspect).join(", ")}"
+        named = unknown.map { "#{_1.inspect}#{Gamba::Suggestion.for(_1, accepted)}" }.join(", ")
+        raise ArgumentError, "unknown option#{"s" if unknown.size > 1} #{named}: accepted options are #{accepted.map(&:inspect).join(", ")}"
       end
 
       # Prawn's name for a weight and a slant.
@@ -1045,7 +1045,8 @@ module Gamba
         return {} unless name
 
         @attributes_by_name.fetch(name) do
-          raise ArgumentError, "unknown style #{name.inspect}: defined styles are #{@attributes_by_name.keys.map(&:inspect).join(", ")}"
+          raise ArgumentError, "unknown style #{name.inspect}#{Gamba::Suggestion.for(name, @attributes_by_name.keys)}: " \
+            "defined styles are #{@attributes_by_name.keys.map(&:inspect).join(", ")}"
         end
       end
 

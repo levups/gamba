@@ -49,6 +49,8 @@ require_relative "gamba/text/formatted/wrap"
 require_relative "gamba/text/formatted/box"
 require_relative "gamba/text/box"
 require_relative "gamba/annotations"
+require_relative "gamba/forms"
+require_relative "gamba/signing"
 require_relative "gamba/stamp"
 require_relative "gamba/watermark"
 require_relative "gamba/measurements"
@@ -69,6 +71,7 @@ require_relative "gamba/pdf_a"
 require_relative "gamba/invoice"
 require_relative "gamba/invoice/cross_industry_invoice"
 require_relative "gamba/invoice/rules"
+require_relative "gamba/invoice/xml_reader"
 require_relative "gamba/tagging"
 require_relative "gamba/pdf_a/srgb_profile"
 require_relative "gamba/document/internals"
@@ -88,6 +91,7 @@ module Gamba
     autoload :SimpleSubsets, ::File.expand_path("gamba/true_type/simple_subsets", __dir__)
     autoload :CffSubset, ::File.expand_path("gamba/true_type/cff_subset", __dir__)
     autoload :OpenTypeLayout, ::File.expand_path("gamba/true_type/open_type_layout", __dir__)
+    autoload :Woff, ::File.expand_path("gamba/true_type/woff", __dir__)
   end
 end
 
@@ -104,6 +108,7 @@ end
 
 module Gamba
   autoload :Combine, ::File.expand_path("gamba/combine", __dir__)
+  autoload :Fill, ::File.expand_path("gamba/fill", __dir__)
   autoload :Copier, ::File.expand_path("gamba/copier", __dir__)
   autoload :ImportedPage, ::File.expand_path("gamba/imported_page", __dir__)
   autoload :PageBoxes, ::File.expand_path("gamba/page_boxes", __dir__)
@@ -119,9 +124,30 @@ module Gamba
   end
 
   # The pages of other PDF files, one after the other in a new one:
-  # Gamba.combine([label, label], page_size: [288, 432]). See Gamba::Combine#initialize for the options.
+  # Gamba.combine([label, {pdf: report, pages: 1..3, rotate: 90, outline: "Report"}], page_size: [288, 432]).
+  # See Gamba::Combine#initialize and #call for the options.
   def self.combine(sources, page_size: nil, orientation: nil)
     Combine.new(page_size:, orientation:).call(sources)
+  end
+
+  # A PDF form (bytes, or an IO) with its fields set: Gamba.fill(form, "name" => "Alice", "terms" => true). Fields go by
+  # full name; a check box takes true or false, radio buttons and choices the value to choose. flatten: true draws the
+  # values into the pages and leaves no form.
+  def self.fill(pdf, values = {}, flatten: false, **named)
+    Fill.new(values.merge(named), flatten:).call([pdf])
+  end
+
+  # The number of pages of a PDF (bytes, or an IO).
+  def self.page_count(pdf)
+    PDF::Core::Reader.new(pdf.respond_to?(:read) ? pdf.read : pdf.to_s).pages.size
+  end
+
+  # A PDF in parts of every pages each, the last one shorter: each a PDF of its own, as Gamba.combine writes it.
+  def self.split(pdf, every: 1)
+    raise ArgumentError, "every is #{every.inspect}: give a number of pages, 1 or more" unless every.is_a?(Integer) && every.positive?
+
+    bytes = pdf.respond_to?(:read) ? pdf.read : pdf.to_s
+    (1..page_count(bytes)).each_slice(every).map { |numbers| combine([{pdf: bytes, pages: numbers}]) }
   end
 
   # Loads what Gamba otherwise loads on first use, SVG support included: call it before a server forks its

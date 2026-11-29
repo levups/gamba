@@ -37,3 +37,16 @@ module Prawn
     UnsupportedImageType = Class.new(StandardError)
   end
 end
+
+module Gamba
+  # Error messages name the closest valid name, in the wording Ruby's own errors use.
+  module Suggestion
+    # " (did you mean …?)" for a name close to one of the candidates, or nothing.
+    def self.for(name, candidates)
+      require "did_you_mean"
+      names_by_text = candidates.to_h { [_1.to_s, _1] }
+      closest = DidYouMean::SpellChecker.new(dictionary: names_by_text.keys).correct(name.to_s).first
+      closest ? " (did you mean #{names_by_text.fetch(closest).inspect}?)" : ""
+    end
+  end
+end

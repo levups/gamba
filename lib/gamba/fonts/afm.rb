@@ -27,7 +27,10 @@ module Prawn
 
       def initialize(document, name, options = {})
         name ||= options[:family]
-        raise Errors::UnknownFont, "#{name} (#{options[:style] || "normal"}) is not a known font." unless BUILT_INS.include?(name)
+        unless BUILT_INS.include?(name)
+          suggestion = Gamba::Suggestion.for(name, BUILT_INS + document.font_families.keys)
+          raise Errors::UnknownFont, "#{name} (#{options[:style] || "normal"}) is not a known font#{suggestion}."
+        end
         if document.pdf_a? || document.pdf_ua?
           error, standard = document.pdf_ua? ? [Errors::PdfUaViolation, "PDF/UA"] : [Errors::PdfAViolation, "PDF/A"]
           raise error, "#{standard} embeds every font, which #{name}, a standard PDF font, cannot be: use a TrueType or OpenType font"
@@ -67,9 +70,11 @@ module Prawn
 
       def normalize_encoding(text)
         text.encode(::Encoding::Windows_1252)
-      rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
+      rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError => error
+        character = error.respond_to?(:error_char) ? error.error_char : nil
+        named = " #{character.inspect} (U+#{format("%04X", character.ord)}) is not one of them." if character&.valid_encoding?
         raise Errors::IncompatibleStringEncoding,
-          "Your document includes text that's not compatible with the Windows-1252 character set.\n" \
+          "Your document includes text that's not compatible with the Windows-1252 character set.#{named}\n" \
           "If you need full UTF-8 support, use external fonts instead of PDF's built-in fonts.\n"
       end
 

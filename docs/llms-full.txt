@@ -26,6 +26,9 @@ Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your
 `require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
 without them.
 
+The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
+and its parameters; nothing of them loads with `require "gamba"`.
+
 ## A first document
 
 ```ruby
@@ -111,9 +114,9 @@ font "Inter.ttf", features: %i[liga kern]
 ```
 
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
-data as XML inside the PDF). Gamba writes the XML of the EN 16931 profile from a `Gamba::Invoice`, which computes the
-totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your invoicing system
-produced, in any profile.
+data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
+which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your
+invoicing system produced. `Gamba::Invoice.from_xml` reads such XML back.
 
 ```ruby
 invoice = Gamba::Invoice.new(number: "INV-2026-0001", issued_on: Date.new(2026, 11, 12), due_on: Date.new(2026, 12, 12),
@@ -151,6 +154,8 @@ combine_pdf gem for that use:
 
 ```ruby
 Gamba.combine([label, other_label], page_size: [288, 432], orientation: :portrait)
+Gamba.combine([cover, {pdf: report, pages: 2..5, rotate: 90, outline: "Report"}])
+Gamba.split(report, every: 1) # one PDF per page; Gamba.page_count(report) counts them
 ```
 
 Drawing on a page of an existing PDF, such as a letterhead or a pre-printed form, under every page or anywhere at
@@ -167,6 +172,29 @@ once per page size, and tagged documents mark it as an artifact:
 
 ```ruby
 Prawn::Document.new(watermark: {text: "Courtesy translation", opacity: 0.2})
+```
+
+Form fields a reader fills in: text, check boxes, radio buttons and choices, each drawn by an appearance of its own,
+so every viewer shows it the same way:
+
+```ruby
+text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice Martin"
+check_box "terms", at: [0, 670], checked: true
+Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
+```
+
+Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+
+```ruby
+document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+```
+
+Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
+
+```ruby
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
+  fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
+end
 ```
 
 QR codes, DataMatrix and barcodes (Code 128, EAN-13, EAN-8, Code 39, ITF-14) in pure Ruby, drawn as vectors: one
@@ -202,8 +230,14 @@ it cannot repair raises `Prawn::Errors::MalformedPDF`.
 Pages are copied as they were encoded, and resources several files share, like a carrier's fonts and logo, are
 written once. With `page_size`, each page is scaled from its lower left corner to fit, keeping its proportions.
 With `orientation`, a page the other way round turns a quarter counterclockwise, as combine_pdf does. A page's
-`/Rotate` is applied to its content, where combine_pdf left it to the viewer. Outlines, forms and tagged structure
-are not carried over.
+`/Rotate` is applied to its content, where combine_pdf left it to the viewer.
+
+A source given as a Hash takes `pages:` (a Range, an Array or an Integer, from 1, in the order given), `rotate:` (a
+quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks go under. Bookmarks are carried over,
+and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
+goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
+`name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
+file stays tagged; what sat on pages left out goes.
 
 ## Files your users send
 
@@ -492,7 +526,7 @@ end
 document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 ```
 
-A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off.
+A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point.
 
 Layout is described, not computed. A `stack` puts its children one under the other, a `row` side by side; each box is measured before anything is drawn, so a row is as high as its tallest child and what follows starts below it, without a `bounding_box`, a `float` or a `move_down`.
 
@@ -651,7 +685,7 @@ svg File.read("logo.svg"), width: 120, position: :right
 
 ### Fonts
 
-Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself.
+Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises.
 
 A parsed font is shared by every document of the process, and every thread, until its file changes: a server reads `Inter.ttf` once, not once per PDF.
 
@@ -754,6 +788,54 @@ end
 
 The test suite checks PDF/A documents with veraPDF when it is installed (`brew install verapdf`); CI installs it.
 
+#### Form fields
+
+Fields a reader fills in and sends back, placed like Prawn’s boxes, `at:` being the top left corner in the current bounding box: `text_field` (one line, `multiline: true`, `password: true`, or `comb: true` with `max_length` cells), `check_box`, `radio_buttons` sharing one name, and `choice_field`, a dropdown or, with `list: true`, a list box.
+
+```ruby
+text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice Martin"
+check_box "terms", at: [0, 670], checked: true
+radio_buttons "size", buttons: {"s" => [0, 640], "m" => [20, 640]}, selected: "m"
+choice_field "country", at: [0, 610], width: 120, height: 20, options: %w[France Belgique], value: "France"
+```
+
+Each field draws its value with an appearance of its own, in Helvetica, its check marks and dots as paths, so every viewer shows it the same way without regenerating it. A value Helvetica cannot draw raises `Prawn::Errors::IncompatibleStringEncoding` rather than leave the box empty. PDF/A and tagged documents refuse fields for now, with a named violation.
+
+`Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
+
+```ruby
+Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true, flatten: true)
+```
+
+#### Signatures
+
+`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PKCS#7 detached signature (`adbe.pkcs7.detached`) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A; encrypted and tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+
+```ruby
+key = OpenSSL::PKey.read(File.read("alice.key"))
+certificate = OpenSSL::X509::Certificate.new(File.read("alice.crt"))
+document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+```
+
+#### Spot colours, bleed and crop marks
+
+`spot_color` names an ink a press prints on a plate of its own, such as a brand’s Pantone, with the CMYK (`cmyk:`) or RGB (`rgb:`) colour screens and proofs show for it, and a `tint` from 0 to 1. Give it to `fill_color` and `stroke_color`, or to `color:` and `background:` in Gamba’s own API. Each ink is one Separation colour space; a name keeps the alternate it was first given, and gradients refuse spot colours. Under PDF/A, an ink takes an RGB alternate.
+
+```ruby
+brand = spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0])
+fill_color brand
+fill_rectangle [0, 700], 200, 100
+fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
+```
+
+For a press, `bleed:` (in points, 9 for 3 mm) grows each page beyond its trimmed size, which stays `page_size`, and `crop_marks: true` adds room around the bleed for marks at each corner of the trim, in the registration colour that prints on every plate. The page’s boxes say which is which (`TrimBox`, `BleedBox`, `MediaBox`), and content keeps its coordinates: draw past the edges, below zero or past the width, to fill the bleed. Both are document options, in Gamba’s own API too.
+
+```ruby
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
+  canvas { fill_rectangle [-9, 165], 273, 174 } # the whole card, bleed included
+end
+```
+
 #### Invoices as data
 
 A `Gamba::Invoice` holds what an invoice says, and computes what follows from it. The same object draws the pages and writes the XML, so the two always agree.
@@ -795,7 +877,9 @@ document.factur_x invoice, rules: :fr
 # Gamba::Invoice::RuleViolation: BR-FR-13: the seller needs an electronic_address
 ```
 
-Gamba writes the EN 16931 profile so far, which French and EU rules use for invoices between businesses; the other profiles still take their XML as a String. The test suite checks the invoices it writes with Mustang, against the EN 16931 rules and France’s, and that Mustang reports each rule Gamba checks.
+Each profile writes the part of the invoice its schema holds: `:minimum` the parties and the totals, `:basic_wl` everything but the lines, `:basic` the lines without their description, `:en16931` what French and EU rules use for invoices between businesses, and `:extended` the same with each exemption repeated where it applies. The invoice is checked against the same rules whatever the profile. The test suite checks the invoices it writes in each profile with Mustang, against the profile’s schema and rules, EN 16931’s and France’s, and that Mustang reports each rule Gamba checks.
+
+`Gamba::Invoice.from_xml(xml)` reads the XML of a Factur-X or ZUGFeRD invoice back into an invoice, from the basic, EN 16931 or extended profile: the minimum and basic WL profiles have no lines to compute its totals from. What a `Gamba::Invoice` does not hold is left out, unless it changes what the invoice owes: the totals Gamba computes must be those the XML states, or it raises `ArgumentError`.
 
 #### Tagged PDF and PDF/UA
 

@@ -12,7 +12,7 @@ module Gamba
 
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
-      pdf_a pdf lang background_pdf background_pdf_page watermark
+      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
@@ -20,8 +20,19 @@ module Gamba
 
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
+      fallbacks = options.delete(:fallback_fonts)
       @prawn = prawn || Prawn::Document.new(options)
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES)
+      fallback_fonts(*fallbacks) if fallbacks
+    end
+
+    # The families tried, in order, for each character the text's own font lacks: registered with register_font,
+    # before or after this call.
+    def fallback_fonts(*families)
+      raise ArgumentError, "fallback_fonts takes family names, such as \"DejaVu\"" unless families.all? { _1.is_a?(String) && !_1.empty? }
+
+      @prawn.fallback_fonts(families)
+      self
     end
 
     # The Prawn document underneath. Boxes still waiting for the one they are kept with are placed first, so what
@@ -43,8 +54,13 @@ module Gamba
     def style(name, **attributes)
       @styles.define(name, attributes)
       font = attributes[:font]
-      @prawn.default_font_family = font if font && name == Layout::Styles::DEFAULT_STYLE && (@prawn.pdf_a? || @prawn.pdf_ua?)
+      @prawn.default_font_family = font if name == Layout::Styles::DEFAULT_STYLE && (@prawn.pdf_a? || @prawn.pdf_ua?)
       self
+    end
+
+    # A spot colour for color:, background: and border colours: see Prawn::Graphics::Color#spot_color.
+    def spot_color(name, cmyk: nil, rgb: nil, tint: 1)
+      @prawn.spot_color(name, cmyk:, rgb:, tint:)
     end
 
     def text(string, style: nil, **attributes)
@@ -70,6 +86,12 @@ module Gamba
     # Embeds the invoice's Factur-X XML: a Gamba::Invoice, or the XML as a String. The document is a PDF/A one.
     def factur_x(invoice, profile: :en16931, rules: :en16931, filename: PdfA::FACTUR_X_FILENAME, description: "Factur-X invoice")
       @prawn.factur_x(invoice, profile:, rules:, filename:, description:)
+      self
+    end
+
+    # Signs the document when it is written: see Gamba::Signing#sign.
+    def sign(certificate:, key:, chain: [], reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
+      @prawn.sign(certificate:, key:, chain:, reason:, location:, contact:, signed_at:, appearance:)
       self
     end
 
