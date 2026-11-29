@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gamba Guide</title>
-<meta name="description" content="Write PDFs with Gamba’s own API, stacks, rows, grids, tables, headers and footers, or run Prawn code on it unchanged; with SVG, fonts, barcodes, pages of other PDFs, PDF/UA, PDF/A-3, Factur-X and Rails.">
+<meta name="description" content="Write PDFs with Gamba’s own API, stacks, rows, grids, tables, headers and footers, or run Prawn code on it unchanged; with SVG, fonts, barcodes, pages of other PDFs, combining and splitting PDFs, forms, signatures, print-ready output (spot colours, bleed, crop marks), PDF/UA, PDF/A-3, Factur-X and Rails.">
 <link rel="canonical" href="https://levups.github.io/gamba/guide.html">
 <meta property="og:title" content="Gamba Guide">
-<meta property="og:description" content="Write PDFs with Gamba’s own API, stacks, rows, grids, tables, headers and footers, or run Prawn code on it unchanged; with SVG, fonts, barcodes, pages of other PDFs, PDF/UA, PDF/A-3, Factur-X and Rails.">
+<meta property="og:description" content="Write PDFs with Gamba’s own API, stacks, rows, grids, tables, headers and footers, or run Prawn code on it unchanged; with SVG, fonts, barcodes, pages of other PDFs, combining and splitting PDFs, forms, signatures, print-ready output (spot colours, bleed, crop marks), PDF/UA, PDF/A-3, Factur-X and Rails.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://levups.github.io/gamba/guide.html">
 <meta property="og:site_name" content="Level UP Solutions">
@@ -43,6 +43,7 @@
         <li><a href="#svg">SVG</a></li>
         <li><a href="#fonts">Fonts</a></li>
         <li><a href="#images">Images</a></li>
+        <li><a href="#combining">Combining and splitting PDFs</a></li>
         <li><a href="#barcodes">QR codes, DataMatrix and barcodes</a></li>
         <li><a href="#pdf-a">PDF/A, PDF/UA and Factur-X</a></li>
         <li><a href="#output">Output</a></li>
@@ -242,7 +243,7 @@
   <span class="n">pdf_page</span> <span class="s2">"terms.pdf"</span><span class="p">,</span> <span class="ss">page: </span><span class="mi">2</span><span class="p">,</span> <span class="ss">width: </span><span class="mi">200</span>
   <span class="n">start_new_page</span><span class="p">(</span><span class="ss">background_pdf: </span><span class="kp">false</span><span class="p">)</span>
 <span class="k">end</span></code></pre>
-        <p>The page appears as a viewer shows it, its crop box turned by its <code>/Rotate</code>. It is written once however many pages draw it, and pages of one file share their fonts and images. The reader is the one behind <code>Gamba.combine</code>, with its limits and errors; under <code>pdf_a: true</code>, a page whose fonts are not embedded raises <code>Prawn::Errors::PdfAViolation</code>. Gamba’s own API takes <code>background_pdf</code> and <code>background_pdf_page</code> as document options, and <code>pdf_page</code> as a box sized like an image.</p>
+        <p>The page appears as a viewer shows it, its crop box turned by its <code>/Rotate</code>. It is written once however many pages draw it, and pages of one file share their fonts and images. The reader is the one behind <a href="#combining"><code>Gamba.combine</code></a>, with its limits and errors; under <code>pdf_a: true</code>, a page whose fonts are not embedded raises <code>Prawn::Errors::PdfAViolation</code>. Gamba’s own API takes <code>background_pdf</code> and <code>background_pdf_page</code> as document options, and <code>pdf_page</code> as a box sized like an image.</p>
         <h3 id="encryption">Encryption</h3>
         <p><code>encrypt_document</code> takes Prawn’s options, and <code>algorithm: :aes_256</code> for the standard security handler’s revision 6 (ISO 32000-2 §7.6.4) in place of Prawn’s 40-bit RC4, which anyone can break and which Gamba keeps as the default only because Prawn wrote it. Every reader made since Acrobat X opens it, Preview, Safari, Chrome and Firefox included. Without an owner password, the user password stands for it, and anyone who opens the file may lift its restrictions.</p>
 <pre><code class="language-ruby"><span class="no">Prawn</span><span class="o">::</span><span class="no">Document</span><span class="p">.</span><span class="nf">new</span> <span class="k">do</span>
@@ -257,6 +258,33 @@
   <span class="n">text</span> <span class="s2">"General conditions"</span>
 <span class="k">end</span></code></pre>
         <p>It is drawn when the document renders, so its font may be registered after the document is created, and written once per page size however many pages show it; a font that cannot draw the text raises then, naming the watermark, as fallback fonts do not apply to it. PDF/A refuses a CMYK colour when the document is made, since it paints in the sRGB of its output intent. Tagged documents mark it as a watermark artifact, outside the structure tree. Gamba’s own API takes it as a document option.</p>
+      </div>
+    </section>
+
+    <section id="combining" aria-labelledby="combining-title">
+      <h2 id="combining-title">Combining and splitting PDFs</h2>
+      <div class="prose">
+        <p><code>Gamba.combine</code> merges existing PDFs, such as carrier labels or supplier invoices, one page after another, in place of the combine_pdf gem. It takes a list of sources, each the bytes of a PDF or an IO, and returns the bytes of the merged one. Pages are copied as they were encoded, and resources several files share, like a carrier’s fonts and logo, are written once.</p>
+<pre><code class="language-ruby"><span class="n">labels</span> <span class="o">=</span> <span class="no">Gamba</span><span class="p">.</span><span class="nf">combine</span><span class="p">([</span><span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"label-1.pdf"</span><span class="p">),</span> <span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"label-2.pdf"</span><span class="p">)],</span>
+  <span class="ss">page_size: </span><span class="p">[</span><span class="mi">288</span><span class="p">,</span> <span class="mi">432</span><span class="p">],</span> <span class="ss">orientation: :portrait</span><span class="p">)</span>
+<span class="n">binder</span> <span class="o">=</span> <span class="no">Gamba</span><span class="p">.</span><span class="nf">combine</span><span class="p">([</span><span class="n">cover</span><span class="p">,</span> <span class="p">{</span><span class="ss">pdf: </span><span class="n">report</span><span class="p">,</span> <span class="ss">pages: </span><span class="mi">2</span><span class="o">..</span><span class="mi">5</span><span class="p">,</span> <span class="ss">rotate: </span><span class="mi">90</span><span class="p">,</span> <span class="ss">outline: </span><span class="s2">"Report"</span><span class="p">},</span>
+  <span class="p">{</span><span class="ss">pdf: </span><span class="n">terms</span><span class="p">,</span> <span class="ss">pages: </span><span class="p">[</span><span class="mi">3</span><span class="p">,</span> <span class="mi">1</span><span class="p">]}])</span></code></pre>
+        <p>With <code>page_size</code>, a name such as <code>"A4"</code> or <code>[width, height]</code> in points, each page is scaled from its lower left corner to fit, keeping its proportions. With <code>orientation</code>, <code>:portrait</code> or <code>:landscape</code>, a page the other way round turns a quarter counterclockwise, as combine_pdf does. A page’s <code>/Rotate</code> is applied to its content, where combine_pdf left it to the viewer. A source given as a Hash takes its PDF as <code>pdf:</code>, and these options; an unknown one raises <code>ArgumentError</code>.</p>
+      </div>
+      <table class="options">
+        <thead><tr><th scope="col">Option</th><th scope="col">Values</th></tr></thead>
+        <tbody>
+          <tr><td><code>pages</code></td><td>A Range, an Array or an Integer, counted from 1, in the order given: <code>2..5</code>, <code>[3, 1]</code>; every page by default</td></tr>
+          <tr><td><code>rotate</code></td><td>A clockwise turn in degrees: <code>90</code>, <code>180</code> or <code>270</code></td></tr>
+          <tr><td><code>outline</code></td><td>A title the source’s bookmarks go under</td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed <code>name_2</code>, <code>name_3</code>… Tagged sources keep their structure, under one root in the order of the sources, so PDF/UA files combine into a tagged file; what sat on pages left out goes.</p>
+        <p><code>Gamba.split</code> cuts a PDF into parts of <code>every</code> pages, 1 by default, the last one shorter, each written as <code>Gamba.combine</code> writes it. <code>Gamba.page_count</code> counts the pages of a PDF.</p>
+<pre><code class="language-ruby"><span class="n">parts</span> <span class="o">=</span> <span class="no">Gamba</span><span class="p">.</span><span class="nf">split</span><span class="p">(</span><span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"labels.pdf"</span><span class="p">),</span> <span class="ss">every: </span><span class="mi">2</span><span class="p">)</span>
+<span class="no">Gamba</span><span class="p">.</span><span class="nf">page_count</span><span class="p">(</span><span class="n">parts</span><span class="p">.</span><span class="nf">first</span><span class="p">)</span> <span class="c1"># =&gt; 2</span></code></pre>
+        <p>The reader takes the cross-reference formats PDF writers use, incremental updates included, and files encrypted with an owner password only (RC4, AES-128 and AES-256). A file that needs a password to open raises <code>Prawn::Errors::EncryptedPDF</code>, and a damaged one it cannot repair <code>Prawn::Errors::MalformedPDF</code>. It stops at 64 levels of nested arrays and dictionaries and at 256 MB of decompressed data, and ignores references that lead back to themselves, so a file a user sends cannot loop it or fill memory.</p>
       </div>
     </section>
 
@@ -362,7 +390,7 @@
   <span class="n">document</span><span class="p">.</span><span class="nf">image</span> <span class="s2">"chart.png"</span><span class="p">,</span> <span class="ss">alt: </span><span class="s2">"Sales by month, 2026"</span>
   <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Merci"</span><span class="p">,</span> <span class="ss">lang: </span><span class="s2">"fr"</span>
 <span class="k">end</span></code></pre>
-        <p>What PDF/UA asks for raises <code>Prawn::Errors::PdfUaViolation</code> where it is missing: a document without <code>lang</code> or a title, a font that is not embedded, a figure without <code>alt</code>, a list item outside a list or other boxes in one, a heading that skips a level, and anything drawn through <code>document.prawn</code>, which no reader would see. Under <code>pdf_a: :a</code> alone, which asks for no language, title or heading order, the others raise <code>Prawn::Errors::PdfAViolation</code>. In both, the default style’s font is also the document’s, looked up when first used. Drawing with Prawn’s own calls in a tagged document, and <code>ActualText</code> for ligatures, are still to come.</p>
+        <p>What PDF/UA asks for raises <code>Prawn::Errors::PdfUaViolation</code> where it is missing: a document without <code>lang</code> or a title, a font that is not embedded, a figure without <code>alt</code>, a list item outside a list or other boxes in one, a heading that skips a level, and anything drawn through <code>document.prawn</code>, which no reader would see. Under <code>pdf_a: :a</code> alone, which asks for no language, title or heading order, the others raise <code>Prawn::Errors::PdfAViolation</code>. In both, the default style’s font is also the document’s, looked up when first used. <a href="#combining"><code>Gamba.combine</code></a> keeps the tags of tagged sources, so tagged files merge into a tagged file. Drawing with Prawn’s own calls in a tagged document, and <code>ActualText</code> for ligatures, are still to come.</p>
       </div>
     </section>
 
