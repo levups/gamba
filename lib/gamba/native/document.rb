@@ -64,7 +64,10 @@ module Gamba
     end
 
     def text(string, style: nil, **attributes)
-      add(Layout::Text.new(string, **@styles.text_arguments(style, attributes)))
+      text = Layout::Text.new(string, **@styles.text_arguments(style, attributes))
+      raise ArgumentError, "#{Layout::Text::SHRINKING_NEEDS_A_HEIGHT}, not on the document" if text.shrinks?
+
+      add(text)
     end
 
     # What follows starts at the top of a new page, the boxes waiting for a next one placed first.
