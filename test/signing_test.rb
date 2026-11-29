@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 require_relative "support/pdf_objects"
 
 # Signed documents, verified by Poppler's pdfsig: the whole file but the signature is signed, a changed byte

@@ -4,7 +4,7 @@ require_relative "test_helper"
 require_relative "support/layout_trees"
 require_relative "support/pdf_objects"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Random trees of native boxes from a seed, placed across pages: nothing drawn leaves the margins, no two lines
 # overlap, a stack kept together stays on one page whenever it fits on an empty one, and rendering twice gives the

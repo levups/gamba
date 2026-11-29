@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 
 # Where pages break in Gamba's own API: no paragraph leaves fewer than `orphans` lines at the bottom of a page nor
 # fewer than `widows` at the top of the next, and a box kept with the next one starts the same page as it.

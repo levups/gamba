@@ -58,15 +58,16 @@
 <pre><code class="language-ruby"><span class="c1"># Gemfile</span>
 <span class="n">gem</span> <span class="s2">"gamba"</span> <span class="c1"># instead of prawn, prawn-table and prawn-svg</span></code></pre>
         <p>Gamba needs Ruby 3.3 or later. It depends on <code>addressable</code>, <code>css_parser</code>, <code>matrix</code> and <code>rexml</code>, which only its SVG support loads.</p>
-        <p>Remove <code>prawn</code>, <code>prawn-table</code> and <code>prawn-svg</code> from the Gemfile: Gamba refuses to load next to the prawn gem, with a <code>LoadError</code> saying so, rather than mixing two engines in one process.</p>
+        <p><code>require "gamba"</code> loads Gamba alone, under its own names: <code>Gamba.document</code>, and Prawn's API as <code>Gamba::Prawn</code>. It defines no <code>Prawn</code> constant, so it loads next to the prawn gem.</p>
+        <p>For code written for Prawn, replace <code>prawn</code>, <code>prawn-table</code> and <code>prawn-svg</code> in the Gemfile with <code>gem "gamba", require: "gamba/prawn"</code>. <code>gamba/prawn</code> refuses to load next to the prawn gem, with a <code>LoadError</code> saying so, rather than mixing two engines in one process.</p>
       </div>
     </section>
 
     <section id="usage" aria-labelledby="usage-title">
       <h2 id="usage-title">Drop-in usage</h2>
       <div class="prose">
-        <p>Code written for Prawn runs as it is. Gamba provides <code>require "prawn"</code>, <code>require "prawn/table"</code>, <code>require "prawn-svg"</code> and <code>require "prawn/measurement_extensions"</code>, and the <code>Prawn</code> namespace: <code>Prawn::Document</code>, <code>Prawn::Table</code>, <code>Prawn::Errors</code>, <code>Prawn::SVG</code>.</p>
-<pre><code class="language-ruby"><span class="nb">require</span> <span class="s2">"prawn"</span>
+        <p>Code written for Prawn runs as it is once <code>require "gamba/prawn"</code> takes the place of <code>require "prawn"</code>, <code>require "prawn/table"</code> and <code>require "prawn-svg"</code>, and <code>require "gamba/measurement_extensions"</code> that of <code>require "prawn/measurement_extensions"</code>. It gives the <code>Prawn</code> namespace: <code>Prawn::Document</code>, <code>Prawn::Table</code>, <code>Prawn::Errors</code>, <code>Prawn::SVG</code>.</p>
+<pre><code class="language-ruby"><span class="nb">require</span> <span class="s2">"gamba/prawn"</span>
 
 <span class="no">Prawn</span><span class="o">::</span><span class="no">Document</span><span class="p">.</span><span class="nf">generate</span><span class="p">(</span><span class="s2">"invoice.pdf"</span><span class="p">,</span> <span class="ss">page_size: </span><span class="s2">"A4"</span><span class="p">,</span> <span class="ss">info: </span><span class="p">{</span><span class="no">Title</span><span class="p">:</span> <span class="s2">"Invoice"</span><span class="p">})</span> <span class="k">do</span>
   <span class="n">font</span> <span class="s2">"DejaVuSans.ttf"</span>

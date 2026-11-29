@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Stacks and rows of Gamba's own API: boxes measured, then placed, with pages broken between a stack's children.
 class NativeLayoutTest < Minitest::Test

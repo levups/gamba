@@ -1,6 +1,6 @@
-Prawn::SVG::Percentage = Struct.new(:value)
-
 module Gamba
+  Prawn::SVG::Percentage = Struct.new(:value)
+
   class Prawn::SVG::Percentage
     REGEXP = /\A([+-]?\d*(?:\.\d+)?)%\z/i
 

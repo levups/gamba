@@ -178,7 +178,7 @@ module Gamba
       end
 
       def svg(data, options = {}, &)
-        require "prawn-svg"
+        require "gamba/svg"
         Prawn::SVG::Extension.instance_method(:svg).bind_call(self, data, options, &)
       end
 

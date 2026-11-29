@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 require "yaml"
 
 # Gamba's own API is guarded like Prawn's: test/contract/gamba.yml lists every public method and its signature.

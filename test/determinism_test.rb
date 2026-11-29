@@ -2,12 +2,12 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # The same document gives the same bytes, in one process or in two: golden files and change detection rely on it.
 class DeterminismTest < Minitest::Test
   DOCUMENT = <<~RUBY
-    require "prawn"
+    require "gamba/prawn"
     pdf = Prawn::Document.new
     pdf.font "#{Oracle::ROOT}/corpus/cache/prawn/data/fonts/DejaVuSans.ttf"
     pdf.repeat(:all) { pdf.draw_text "Header", at: [0, 0] }

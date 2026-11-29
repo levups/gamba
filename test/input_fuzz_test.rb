@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require_relative "support/corrupt_inputs"
-require "prawn"
+require "gamba/prawn"
 require "timeout"
 
 # Images, fonts and PDF pages may come from users: corrupted ones must render or fail with an error Gamba names, never crash

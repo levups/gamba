@@ -4,5 +4,5 @@ module Gamba
 end
 
 %w[transform opacity clip_path mask stroke space].each do |name|
-  require "prawn/svg/attributes/#{name}"
+  require "gamba/svg/attributes/#{name}"
 end

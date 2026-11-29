@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require_relative "support/pdf_objects"
-require "prawn"
+require "gamba/prawn"
 
 # Print: spot colours, a Separation colour space per ink named on each page that paints with it, its tint as the
 # operand; and the bleed and crop marks around the trimmed page.

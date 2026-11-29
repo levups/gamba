@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 class WatermarkTest < Minitest::Test
   LETTER = [612, 792].freeze

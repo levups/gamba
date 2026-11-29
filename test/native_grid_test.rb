@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Grids of Gamba's own API: cells in lines of a given number of equal columns, pages broken between lines.
 class NativeGridTest < Minitest::Test

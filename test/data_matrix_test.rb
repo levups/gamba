@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # DataMatrix ECC 200 symbols drawn as vector rectangles, read back by libdmtx from the rendered page.
 class DataMatrixTest < Minitest::Test

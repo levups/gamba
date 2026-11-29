@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "json"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # What each box is to a reader, for tagged PDF: headings, paragraphs, lists, tables, figures with their alternative
 # text, artifacts. Headings already make the PDF's outline, nested by level, each pointing at its first line.

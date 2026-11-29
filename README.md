@@ -16,15 +16,25 @@ website's pages as one Markdown file: <https://levups.github.io/gamba/llms-full.
 
 ## Installation
 
-Gamba needs Ruby 3.3 or later. In your Gemfile, replace `prawn`, `prawn-table` and `prawn-svg` with one line:
+Gamba needs Ruby 3.3 or later. In your Gemfile:
 
 ```ruby
 gem "gamba"
 ```
 
-Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your existing `require "prawn"`,
-`require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
-without them.
+`require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It
+defines no `Prawn` constant, so it loads next to the prawn gem.
+
+To run code written for Prawn, replace `prawn`, `prawn-table` and `prawn-svg` in your Gemfile with one line that
+loads Gamba under Prawn's names:
+
+```ruby
+gem "gamba", require: "gamba/prawn"
+```
+
+Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require "prawn/table"` and
+`require "prawn-svg"`, and `require "gamba/measurement_extensions"` in place of `require "prawn/measurement_extensions"`.
+`pdf.table` and `pdf.svg` need nothing more. `gamba/prawn` refuses to load next to the prawn gem.
 
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
 and its parameters; nothing of them loads with `require "gamba"`.
@@ -45,7 +55,7 @@ This writes `hello.pdf` with a heading, which also makes the PDF's first bookmar
 numbering the pages. The same document with Prawn's API, which Gamba runs as it is:
 
 ```ruby
-require "prawn"
+require "gamba/prawn"
 
 Prawn::Document.generate("hello.pdf") do
   text "Hello, World!"
@@ -57,7 +67,7 @@ Everything else Prawn documents works the same way: fonts, colors, images, colum
 encryption. Prawn's manual applies as it is, and [the guide](https://levups.github.io/gamba/guide.html) covers what
 Gamba adds.
 
-The constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
+With `gamba/prawn`, the constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
 version of the API Gamba reproduces, for code that checks it. Gamba's own version is `Gamba::VERSION`.
 
 ## What Gamba adds

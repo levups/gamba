@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 
 class VersionTest < Minitest::Test
   def test_prawn_version_answers_the_reproduced_api

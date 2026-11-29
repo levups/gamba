@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Tables and images as boxes of Gamba's own API: measured like the others, placed in stacks and rows.
 class NativeBoxesTest < Minitest::Test

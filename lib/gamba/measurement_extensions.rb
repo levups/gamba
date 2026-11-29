@@ -4,7 +4,7 @@ require_relative "measurements"
 
 # 10.mm, 2.cm, 1.in…: lengths in PDF points.
 class Numeric
-  include Prawn::Measurements
+  include Gamba::Prawn::Measurements
 
   def mm
     mm2pt(self)

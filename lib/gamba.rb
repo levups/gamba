@@ -1,24 +1,28 @@
 # frozen_string_literal: true
 
-if Gem.loaded_specs.key?("prawn")
-  raise LoadError, "Gamba replaces the prawn gem, which is in your bundle too: remove prawn (and prawn-table, " \
-    "prawn-svg) from your Gemfile"
-end
-
 require_relative "gamba/version"
 
-# The engine is Gamba's, under the names Prawn's API and pdf-core gave it: Gamba::Prawn and Gamba::PDF are those
-# modules, which every file opens through Gamba, so that none depends on the top-level names (#143).
-module PDF
-end
-
+# The engine answers Prawn's API under Gamba::Prawn, and pdf-core's under Gamba::PDF. require "gamba/prawn" first
+# gives these modules Prawn's own top-level names, Prawn and PDF, so that Prawn::Document is named as Prawn names it.
 module Gamba
-  Prawn = ::Prawn
-  PDF = ::PDF
+  if @prawn_names
+    ::Prawn = Module.new unless defined?(::Prawn)
+    ::PDF = Module.new unless defined?(::PDF)
+    Prawn = ::Prawn
+    PDF = ::PDF
+  else
+    module Prawn
+    end
+
+    module PDF
+    end
+  end
 end
 
 module Gamba
   module Prawn
+    # Prawn extensions check Prawn::VERSION: we report the version of the API we mirror.
+    VERSION = "2.5.0"
     BASEDIR = File.expand_path("..", __dir__)
     DATADIR = File.join(BASEDIR, "data")
     FLOAT_PRECISION = 1.0e-9
@@ -109,6 +113,10 @@ end
 
 module Gamba
   module Prawn
+    # prawn-svg's API, loaded on first use.
+    autoload :SVG, ::File.expand_path("gamba/svg", __dir__)
+    autoload :Svg, ::File.expand_path("gamba/svg", __dir__)
+
     module Fonts
       %i[TTF TTC DFont].each { autoload _1, ::File.expand_path("gamba/fonts/ttf", __dir__) }
       autoload :OTF, ::File.expand_path("gamba/fonts/otf", __dir__)
@@ -168,7 +176,7 @@ module Gamba
   # workers, so they share that memory instead of each loading its own copy.
   def self.eager_load!
     [TrueType::File, TrueType::Subset, Prawn::Fonts::TTF, Combine, ImportedPage, Barcodes::QRCode, PDF::Core::Reader, Document]
-    require "prawn-svg"
+    require "gamba/svg"
   end
 end
 

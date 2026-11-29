@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Linear barcodes drawn as vector bars, read back by zbar from the rendered page.
 class BarcodeTest < Minitest::Test

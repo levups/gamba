@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 require "fileutils"
 require "open3"
 require "rbconfig"
@@ -79,7 +79,7 @@ class TestingTest < Minitest::Test
 
   def test_the_rspec_matchers_pass_fail_and_skip_as_the_assertions_do
     spec = <<~RUBY
-      require "prawn"
+      require "gamba/prawn"
       require "gamba/rspec"
       PDF = Prawn::Document.new { text "Invoice INV-2026-0001" }.render
       RSpec.describe "an invoice" do

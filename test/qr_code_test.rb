@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # QR codes drawn as vector rectangles, read back by zbar from the rendered page: what is encoded must be what a
 # phone reads.

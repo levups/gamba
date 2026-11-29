@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
-require "prawn-svg"
+require "gamba/prawn"
 require "yaml"
 
 # Gamba answers every call Prawn 2.5, prawn-table and prawn-svg accept on the methods of its contract:

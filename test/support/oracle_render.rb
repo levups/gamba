@@ -7,9 +7,14 @@ require "fileutils"
 require "tmpdir"
 
 begin
-  require "prawn"
-  require "prawn/table"
-  require "prawn-svg"
+  # Gamba gives Prawn's names with gamba/prawn; Prawn, from its own bundle, has no such file.
+  begin
+    require "gamba/prawn"
+  rescue LoadError
+    require "prawn"
+    require "prawn/table"
+    require "prawn-svg"
+  end
 rescue LoadError => exception
   abort "This engine cannot load: #{exception.message}"
 end
@@ -395,6 +400,8 @@ def examples_from(path)
     .sub(%r{^require ["']prawn/manual_builder["']$}, "")
     .gsub("Prawn::ManualBuilder::DATADIR", File.join(CACHE_DIRECTORY, "prawn-manual_builder/data").inspect)
     .gsub("Prawn::DATADIR", File.join(CACHE_DIRECTORY, "prawn/data").inspect)
+  # Gamba's measurement extensions are its own file: prawn/measurement_extensions is the prawn gem's.
+  source = source.gsub(%r{require ["']prawn/measurement_extensions["']}, 'require "gamba/measurement_extensions"') if defined?(Gamba)
   path = File.expand_path(path)
   name = path.start_with?(MANUAL_DIRECTORY) ? path.delete_prefix(MANUAL_DIRECTORY).delete_suffix(".rb") : File.basename(path, ".rb")
   # prawn-table's manual: whole scripts calling Example.generate(filename), after requiring their helper.
