@@ -89,7 +89,7 @@ class NativeSpansTest < Minitest::Test
     {
       "the spans are empty: give at least one, a String or a Hash with text:" => [],
       "a span is 12: give a String, or a Hash with text: and the attributes it changes" => ["Lane ", 12],
-      "a span is {size: 20}: give a String, or a Hash with text: and the attributes it changes" => [{size: 20}],
+      "a span is #{{size: 20}.inspect}: give a String, or a Hash with text: and the attributes it changes" => [{size: 20}],
       "unknown option :leading: accepted options are :text, :font, :size, :weight, :italic, :color" => [{text: "A", leading: 2}],
       "weight is :heavy: accepted weights are :normal, :bold" => [{text: "A", weight: :heavy}]
     }.each do |message, spans|
