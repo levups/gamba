@@ -134,6 +134,121 @@ class NativeLayoutTest < Minitest::Test
     assert_equal [0, 6], lines_by_page(document.to_s)
   end
 
+  def test_a_stack_kept_together_higher_than_a_page_opens_the_next_one_and_breaks_there
+    document = Gamba.document do |yielded|
+      yielded.text "before"
+      yielded.stack(keep_together: true) { |stack| 60.times { |index| stack.text "line #{index}" } }
+    end
+    first_page, second_page, third_page = pages(document.to_s)
+
+    assert_equal %w[before], lines(first_page)
+    assert_equal "line 0", lines(second_page).first
+    assert_equal "line 59", lines(third_page).last
+  end
+
+  def test_a_stack_kept_together_higher_than_a_page_starts_at_the_top_of_one_without_leaving_it_empty
+    [0, 20].each do |padding|
+      document = Gamba.document do |yielded|
+        yielded.stack(padding:) { |outer| outer.stack(keep_together: true) { |stack| 60.times { |index| stack.text "line #{index}" } } }
+      end
+
+      assert_equal "line 0", lines(pages(document.to_s).first).first, "padding #{padding}"
+    end
+  end
+
+  # Its top padding and a first child that fits a page but not below that padding would leave the new page empty:
+  # the stack starts where it is, and the child moves to the next page on its own.
+  def test_a_stack_kept_together_higher_than_a_page_does_not_open_one_its_start_would_leave_empty
+    document = Gamba.document do |yielded|
+      yielded.text "before"
+      yielded.stack(keep_together: true, padding: 30) do |outer|
+        outer.stack(keep_together: true) { |inner| 50.times { |index| inner.text "inner #{index}" } }
+        10.times { |index| outer.text "line #{index}" }
+      end
+    end
+    first_page, second_page = pages(document.to_s)
+
+    assert_equal %w[before], lines(first_page)
+    assert_equal "inner 0", lines(second_page).first
+  end
+
+  # A chat transcript: each message a bubble kept whole, indented by a plain stack's padding. One higher than a
+  # page is cut into parts, each with its background and its padding.
+  def test_a_bubble_higher_than_a_page_breaks_with_its_background_drawn_around_each_part
+    document = Gamba.document do |yielded|
+      yielded.stack(gap: 10) do |thread|
+        [2, 70, 2].each_with_index do |count, message|
+          thread.stack(keep_together: true) do |entry|
+            entry.stack(padding: [0, 0, 0, 160]) do |indent|
+              indent.stack(padding: 8, gap: 4, background: "eeeeee", radius: 6) do |bubble|
+                count.times { |index| bubble.text "message #{message} line #{index}" }
+              end
+            end
+          end
+        end
+      end
+    end
+    pdf = document.to_s
+    first_page, second_page = pages(pdf)
+
+    assert_equal ["message 0 line 0", "message 0 line 1"], lines(first_page)
+    assert_equal "message 1 line 0", lines(second_page).first
+    # One rounded background per part: message 0 on page 1, message 1 on pages 2 and 3, message 2 on page 3.
+    assert_equal [1, 1, 2], page_contents(pdf).map { _1.scan(/^h\nf$/).size }
+    assert_nil with_file(pdf) { |path| Oracle.invalidity(path) }
+  end
+
+  def test_a_stack_kept_together_inside_one_higher_than_a_page_still_moves_whole
+    document = Gamba.document do |yielded|
+      yielded.stack(keep_together: true) do |outer|
+        48.times { |index| outer.text "line #{index}" }
+        outer.stack(keep_together: true) { |inner| 6.times { |index| inner.text "kept #{index}" } }
+        20.times { |index| outer.text "after #{index}" }
+      end
+    end
+    first_page, second_page = pages(document.to_s)
+
+    assert_equal "line 47", lines(first_page).last
+    assert_equal ["kept 0", "kept 5"], lines(second_page).values_at(0, 5)
+  end
+
+  # The stack starts right below what is kept with it, which goes to the next page with its first lines when this
+  # one is too short for them: a heading is never left alone.
+  def test_a_heading_kept_with_a_stack_higher_than_a_page_stays_above_it
+    tall = ->(box, **options) { box.stack(keep_together: true, **options) { |stack| 55.times { |index| stack.text "line #{index}" } } }
+    sections = {
+      "kept" => ->(document) { tall.call(document) },
+      "kept with a caption" => ->(document) { tall.call(document, keep_with_next: true) && document.text("Caption") },
+      "decorated" => ->(document) { tall.call(document, padding: 30, background: "eeeeee") },
+      "in a decorated stack" => ->(document) { document.stack(padding: 30, background: "eeeeee") { |section| tall.call(section) } }
+    }
+    sections.each do |name, section|
+      [0, 632, 670, 690].each do |room_taken|
+        document = Gamba.document do |yielded|
+          yielded.text "before"
+          yielded.prawn.move_down room_taken
+          yielded.text "Heading", keep_with_next: true
+          section.call(yielded)
+        end
+        all_lines = pages(document.to_s).map { lines(_1) }
+        heading_page = all_lines.find { _1.include?("Heading") }
+
+        assert_equal "line 0", heading_page[heading_page.index("Heading") + 1], "#{name}, #{room_taken} pt taken"
+        assert all_lines.none?(&:empty?), "#{name}, #{room_taken} pt taken: an empty page"
+      end
+    end
+  end
+
+  def test_a_stack_given_a_height_higher_than_a_page_still_raises
+    [{}, {keep_together: true}].each do |options|
+      error = assert_raises(Prawn::Errors::CannotFit) do
+        Gamba.document { |document| document.stack(height: 1000, **options) { |stack| stack.text "line" } }
+      end
+
+      assert_equal "a stack given a height is 1000 pt high, the page has 720.0 pt: it cannot be split", error.message
+    end
+  end
+
   # Found by the layout fuzzer: the gap below a last line, or the bottom padding of a plain stack inside, reached
   # past the page and took the frame with it. Three lines of 13.872 pt leave 1.5 pt of the last one's gap past the
   # page, and a padding of 30 pt runs past it.
@@ -269,6 +384,10 @@ class NativeLayoutTest < Minitest::Test
 
   def lines_by_page(pdf)
     pages(pdf).map { |page| page.map(&:last).uniq.size }
+  end
+
+  def lines(page)
+    page.chunk_while { |glyph, following| glyph.last == following.last }.map { |line| line.map(&:first).join }
   end
 
   def glyphs(pdf)

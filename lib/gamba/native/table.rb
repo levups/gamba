@@ -48,7 +48,7 @@ module Gamba
       end
 
       # A page can start with the header and the first row.
-      def first_height(prawn, width)
+      def first_height(prawn, width, _page_height)
         return 0 if data.empty?
 
         table(prawn, width).rows(0..[@header ? 1 : 0, data.size - 1].min).height + PAGE_BREAK_SLACK_POINTS
