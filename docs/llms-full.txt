@@ -772,9 +772,11 @@ font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga k
 Lines break at spaces, hyphens and the soft hyphens (U+00AD) a text holds. `hyphenate:` also breaks words where their language allows, with TeX’s hyphenation patterns, which evens the spacing of narrow and justified columns. It moves words from line to line, so Prawn’s API leaves it off unless asked for, per call:
 
 ```ruby
-text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
-text_box "La typographie exige une hyphénation soignée.", at: [0, 200], width: 120, hyphenate: "fr"
-text "Hyphenated in the document’s lang:", hyphenate: true # Prawn::Document.new(lang: "en")
+Prawn::Document.generate("letter.pdf", lang: "en") do
+  text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
+  text_box "La typographie exige une hyphénation soignée.", at: [0, 200], width: 120, hyphenate: "fr"
+  text "Hyphenated in the document’s lang:", hyphenate: true
+end
 ```
 
 Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
