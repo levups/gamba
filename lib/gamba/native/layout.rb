@@ -609,6 +609,152 @@ module Gamba
       end
     end
 
+    # An SVG as a box, sized and aligned as an image is; given both a width and a height, it fits within them.
+    # prawn-svg draws it, loaded on first use, at the size measured here: the SVG's own width and height, or its
+    # viewBox, set its proportions. It fetches nothing from the web or the disk unless told.
+    class Svg < Node
+      DRAWING_OPTIONS = %i[enable_web_requests enable_file_requests_with_root cache_images fallback_font_name color_mode language].freeze
+      OPTIONS = (Image::OPTIONS + %i[warnings] + DRAWING_OPTIONS).freeze
+      WARNINGS = %i[warn raise ignore].freeze
+      ROLES = Image::ROLES
+      DEFAULT_ROLE = :figure
+      KIND = "an SVG"
+      # A String opening with a tag, after a UTF-8 byte order mark and white space, is the SVG itself, not a path.
+      MARKUP = /\A(?:\xEF\xBB\xBF)?\s*</n
+      MARKUP_PROBE_BYTES = 1024
+
+      def initialize(source, height: nil, align: :left, warnings: :warn, **options)
+        raise ArgumentError, "align is #{align.inspect}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        raise ArgumentError, "warnings is #{warnings.inspect}: accepted values are #{WARNINGS.map(&:inspect).join(", ")}" unless WARNINGS.include?(warnings)
+
+        super(**options.slice(*Node::OPTIONS))
+        {width:, height:}.each do |name, size|
+          raise ArgumentError, "#{name} is #{size.inspect}: give a #{name} in points, above 0" if size && !(size.is_a?(Numeric) && size.finite? && size.positive?)
+        end
+        @source = source
+        @height = height
+        @align = align
+        @warnings = warnings
+        @drawing_options = options.slice(*DRAWING_OPTIONS)
+      end
+
+      # The SVG's viewBox, made from its width and height when it has none, is drawn into the size measured.
+      def paint(prawn, left, top, width)
+        svg_width, svg_height = size(prawn, width)
+        offset = {left: 0, center: (width - svg_width) / 2.0, right: width - svg_width}.fetch(@align)
+        view_box = intrinsic.last
+        y = prawn.y
+        drawn = prawn.svg(markup, at: relative(prawn, left + offset, top), **@drawing_options) do |document|
+          sizing = document.sizing
+          sizing.view_box = view_box if view_box
+          sizing.document_width = svg_width
+          sizing.document_height = svg_height
+          document.calculate_sizing
+        end
+        prawn.y = y
+        report(drawn[:warnings])
+      rescue Prawn::Errors::PdfAViolation, Prawn::Errors::PdfUaViolation => exception
+        raise exception.class, "#{description}: #{exception.message}"
+      end
+
+      private
+
+      def measure(prawn, width)
+        size(prawn, width).last
+      end
+
+      def size(_prawn, available_width)
+        natural_width, ratio = intrinsic
+        svg_width = if width && @height then [width, @height * ratio].min
+        elsif @height then @height * ratio
+        else width || natural_width || available_width
+        end
+        svg_width = [svg_width, available_width].min
+        [svg_width, svg_width / ratio]
+      end
+
+      # [its width in points, when it says one, its width over its height, the viewBox to draw it with when it
+      # has none]. A width and a height in absolute units set the proportions; otherwise its viewBox does.
+      def intrinsic
+        @intrinsic ||= begin
+          attributes = root.attributes
+          width, height = %w[width height].map { |name| absolute_length(attributes[name]) }
+          view_box = view_box(attributes["viewBox"])
+          ratio = (width && height) ? width / height : view_box && (view_box[2] / view_box[3])
+          unless ratio
+            raise ArgumentError, "#{description} has no proportions of its own: give it a viewBox, or a width and a height in absolute units"
+          end
+
+          [width || (height && (height * ratio)), ratio, ("0 0 #{width} #{height}" unless view_box)]
+        end
+      end
+
+      # A length that does not depend on what holds the SVG, in points: 120, 120px or 3cm, not 100% nor auto.
+      def absolute_length(value)
+        length = value && Prawn::SVG::Length.parse(value.strip)
+        points = length&.to_pixels(nil, Prawn::SVG::Properties::EM)
+        points if points&.finite? && points.positive?
+      end
+
+      def view_box(value)
+        return unless value
+
+        numbers = value.strip.split(Prawn::SVG::Elements::COMMA_WSP_REGEXP).map { Float(_1, exception: false) }
+        return numbers if numbers.size == 4 && numbers.all? { _1&.finite? } && numbers[2].positive? && numbers[3].positive?
+
+        raise Prawn::SVG::Document::InvalidSVGData, "#{description} has the viewBox #{value.inspect}: give four numbers, a width and a height above 0"
+      end
+
+      def root
+        require "gamba/svg"
+        root = begin
+          Prawn::SVG::Document.parse(markup)
+        rescue REXML::ParseException => exception
+          raise Prawn::SVG::Document::InvalidSVGData, "#{description} is not valid XML: #{exception.message.lines.first.strip}"
+        rescue Prawn::SVG::Document::InvalidSVGData => exception
+          raise exception.class, "#{description}: #{exception.message}"
+        end
+        raise Prawn::SVG::Document::InvalidSVGData, "#{description} holds no element" unless root
+        raise Prawn::SVG::Document::InvalidSVGData, "#{description} is a <#{root.name}>, not an <svg>" unless root.name == "svg"
+
+        root
+      end
+
+      # A path, a Pathname, an IO, anything answering download, as Active Storage attachments do, or the markup.
+      def markup
+        @markup ||= if @source.respond_to?(:download) && !@source.respond_to?(:read)
+          @source.download
+        elsif @source.respond_to?(:read)
+          @source.rewind if @source.respond_to?(:rewind)
+          @source.read
+        elsif @source.is_a?(String) && @source.byteslice(0, MARKUP_PROBE_BYTES).b.match?(MARKUP)
+          @source
+        else
+          path = Pathname.new(@source)
+          raise ArgumentError, "#{path} not found" unless path.file?
+
+          path.binread
+        end
+      end
+
+      def report(warnings)
+        return if warnings.empty? || @warnings == :ignore
+
+        message = "#{description} is drawn without what it could not draw: #{warnings.join("; ")}"
+        raise Prawn::SVG::Document::Error, message if @warnings == :raise
+
+        warn "Gamba: #{message}"
+      end
+
+      def description
+        name = if @source.respond_to?(:to_path) then @source.to_path
+        elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
+        elsif @source.is_a?(String) && !@source.byteslice(0, MARKUP_PROBE_BYTES).b.match?(MARKUP) then @source
+        end
+        name ? "the SVG #{name}" : "an SVG"
+      end
+    end
+
     # What a document and its containers share: the calls that add a box.
     module Builder
       # Rows are hashes, or objects answering the columns' names. The block receives the Prawn::Table before it
@@ -641,6 +787,12 @@ module Gamba
       def pdf_page(source, page: 1, **options)
         Styles.check_options(options, Image::OPTIONS)
         add(PdfPage.new(source, page:, **options))
+      end
+
+      # An SVG (its markup, a path, an IO, or anything answering download) as a box sized like an image.
+      def svg(source, **options)
+        Styles.check_options(options, Svg::OPTIONS)
+        add(Svg.new(source, **options))
       end
 
       def stack(**options)

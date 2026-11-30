@@ -41,6 +41,7 @@ class LayoutFuzzTest < Minitest::Test
       case node
       when Gamba::Layout::Text then node.instance_variable_get(:@fragments).flat_map { _1[:text].split }.uniq
       when Gamba::Layout::Table then node.instance_variable_get(:@rows).flat_map { _1.values.flat_map(&:split) }.uniq
+      when Gamba::Layout::Svg then node.instance_variable_get(:@source).scan(/s\d{4}/)
       when Gamba::Layout::Container then node.instance_variable_get(:@children).flat_map { ids(_1) }.uniq
       else []
       end
@@ -99,11 +100,11 @@ class LayoutFuzzTest < Minitest::Test
 
   private
 
-  # PDF/UA embeds its fonts: DejaVu Sans stands in for Helvetica. Its headings skip no level: all are h1. One
-  # stack in three is an artifact, decorations and all.
+  # PDF/UA embeds its fonts: DejaVu Sans stands in for Helvetica, in texts and SVGs. Its headings skip no level:
+  # all are h1. One stack in three is an artifact, decorations and all.
   def tagged(source)
     stacks = 0
-    source.gsub(/role: :h\d/, "role: :h1").gsub(".stack(") { ((stacks += 1) % 3).zero? ? ".stack(role: :artifact, " : _1 }.sub("Gamba.document(", %{Gamba.document(pdf: :ua, lang: "en", info: {Title: "Tree"}, })
+    source.gsub(/role: :h\d/, "role: :h1").gsub("sans-serif", "DejaVu").gsub(".stack(") { ((stacks += 1) % 3).zero? ? ".stack(role: :artifact, " : _1 }.sub("Gamba.document(", %{Gamba.document(pdf: :ua, lang: "en", info: {Title: "Tree"}, })
       .sub("do |document|\n", %(do |document|\n  document.register_font "DejaVu", normal: "#{TAGGED_FONT_DIRECTORY}/DejaVuSans.ttf", bold: "#{TAGGED_FONT_DIRECTORY}/DejaVuSans-Bold.ttf"\n  document.style :default, font: "DejaVu"\n))
   end
 
@@ -159,25 +160,41 @@ class LayoutFuzzTest < Minitest::Test
 
   # A stroke is centred on its path: half its width may reach past the margins, as Prawn's table borders do.
   def paths(page)
+    to_page = to_page(page)
     page.scan(%r{<(fill|stroke)_path([^>]*)>(.*?)</\1_path>}m).map do |kind, attributes, body|
-      points = body.scan(/x="([-\d.]+)" y="([-\d.]+)"/).map { |x, y| [Float(x), Float(y)] }
+      scale, place = to_page.call(attributes)
+      points = body.scan(/x="([-\d.]+)" y="([-\d.]+)"/).map { |x, y| place.call(Float(x), Float(y)) }
       xs, ys = points.transpose
-      reach = (kind == "stroke") ? Float(attributes[/linewidth="([\d.]+)"/, 1]) / 2 : 0
+      reach = (kind == "stroke") ? Float(attributes[/linewidth="([\d.]+)"/, 1]) * scale / 2 : 0
       [xs.min + reach, ys.min + reach, xs.max - reach, ys.max - reach]
     end
   end
 
   def runs(page)
-    page.scan(%r{<span [^>]*trm="([-\d.]+)[^"]*"[^>]*>(.*?)</span>}m).flat_map do |size, body|
-      size = Float(size)
-      glyphs = body.scan(/unicode="([^"]*)"[^>]*x="([-\d.]+)" y="([-\d.]+)" adv="([-\d.]+)"/)
-      glyphs.chunk { |_, _, y, _| y }.map do |y, line|
-        baseline = Float(y)
-        left = Float(line.first[1])
-        right = Float(line.last[1]) + (Float(line.last[3]) * size)
-        text = line.map { |unicode, *| unicode.gsub("&quot;", '"').gsub("&amp;", "&") }.join
-        [text, [left, baseline - (DESCENDER * size), right, baseline + (ASCENDER * size)]]
+    to_page = to_page(page)
+    page.scan(%r{<(\w+)_text([^>]*)>(.*?)</\1_text>}m).flat_map do |_kind, attributes, spans|
+      scale, place = to_page.call(attributes)
+      spans.scan(%r{<span [^>]*trm="([-\d.]+)[^"]*"[^>]*>(.*?)</span>}m).flat_map do |size, body|
+        size = Float(size) * scale
+        glyphs = body.scan(/unicode="([^"]*)"[^>]*x="([-\d.]+)" y="([-\d.]+)" adv="([-\d.]+)"/)
+        glyphs.chunk { |_, _, y, _| y }.map do |_y, line|
+          left, baseline = place.call(Float(line.first[1]), Float(line.first[2]))
+          right = place.call(Float(line.last[1]), Float(line.last[2])).first + (Float(line.last[3]) * size)
+          text = line.map { |unicode, *| unicode.gsub("&quot;", '"').gsub("&amp;", "&") }.join
+          [text, [left, baseline - (DESCENDER * size), right, baseline + (ASCENDER * size)]]
+        end
       end
+    end
+  end
+
+  # MuPDF writes the points of a path or a text as drawn, with the transform taking them to the page, its y axis
+  # pointing down: [its scale, a function giving a point in points from the bottom left]. Boxes are only scaled and
+  # moved, never turned.
+  def to_page(page)
+    page_height = Float(page[/mediabox="[-\d.]+ [-\d.]+ [-\d.]+ ([-\d.]+)"/, 1])
+    lambda do |attributes|
+      a, b, c, d, e, f = attributes[/transform="([^"]+)"/, 1].split.map { Float(_1) }
+      [a.abs, ->(x, y) { [(a * x) + (c * y) + e, page_height - ((b * x) + (d * y) + f)] }]
     end
   end
 

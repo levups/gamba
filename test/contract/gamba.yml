@@ -21,6 +21,7 @@ Gamba::Document:
   "#prawn": []
   "#row": [keyrest options]
   "#stack": [keyrest options]
+  "#svg": [req source, keyrest options]
   "#footer": [key gap, block block]
   "#grid": [keyreq columns, keyrest options]
   "#header": [key gap, block block]
@@ -44,6 +45,7 @@ Gamba::Layout::Container:
   "#qr_code": [req text, key level, keyrest options]
   "#row": [keyrest options]
   "#stack": [keyrest options]
+  "#svg": [req source, keyrest options]
   "#table": [req rows, keyrest options, block styling]
   "#text": [req string, key style, key width, key grow, keyrest attributes]
 Prawn::Document:

@@ -1,13 +1,16 @@
 # frozen_string_literal: true
 
 # Random documents of native boxes from a seed, as Ruby source: stacks, rows and grids nested a few levels deep,
-# with gaps, paddings, backgrounds, borders and page break rules, holding texts and tables. Every word of a text
-# or a cell is its id, t0001 or c0001, so each line drawn says which box it belongs to: a word broken across lines
-# leaves pieces too short to pass for an id.
+# with gaps, paddings, backgrounds, borders and page break rules, holding texts, tables and SVGs. Every word of a
+# text, a cell or an SVG's label is its id, t0001, c0001 or s0001, so each line drawn says which box it belongs to: a
+# word broken across lines leaves pieces too short to pass for an id.
 class LayoutTrees
   PAGE_SIZES = ["LETTER", "A5", [400, 300]].freeze
   MAX_DEPTH = 3
   FONT_SIZES = [8, 10, 12, 14].freeze
+  # A label filling most of a 100 by 40 viewBox: its glyphs stay within the box at any size.
+  SVG = %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect width="100" height="40" fill="#cccccc"/>) +
+    %(<text x="4" y="28" font-size="20" font-family="sans-serif">%s</text></svg>)
 
   def initialize(seed)
     @random = Random.new(seed)
@@ -29,17 +32,20 @@ class LayoutTrees
     kind = if depth > MAX_DEPTH
       leaf(inline)
     else
-      (inline ? %i[text text stack] : %i[text text text table stack stack row grid]).sample(random: @random)
+      (inline ? %i[text text stack svg] : %i[text text text table svg stack stack row grid]).sample(random: @random)
     end
     indent = "  " * depth
     case kind
     when :text then "#{indent}#{receiver}.text #{words("t", @random.rand(1..(inline ? 12 : 80))).inspect}#{text_options(parent, inline)}\n"
     when :table then "#{indent}#{receiver}.table(#{table_rows.inspect}#{", header: false" if chance(0.3)}#{width_options(parent, inline)})\n"
+    when :svg then "#{indent}#{receiver}.svg(#{format(SVG, words("s", 1)).inspect}, alt: \"Label\"#{svg_options(parent, inline)})\n"
     else container(receiver, depth, parent, kind, indent, inline || %i[row grid].include?(kind))
     end
   end
 
   def leaf(inline)
+    return :svg if chance(0.1)
+
     (inline || chance(0.85)) ? :text : :table
   end
 
@@ -81,6 +87,14 @@ class LayoutTrees
     else
       ""
     end
+  end
+
+  def svg_options(parent, inline)
+    options = +""
+    options << ", height: #{@random.rand(10..(inline ? 60 : 200))}" if chance(0.5)
+    options << ", align: #{%i[center right].sample(random: @random).inspect}" if chance(0.3)
+    options << ", keep_with_next: true" if chance(0.1)
+    options + width_options(parent, inline)
   end
 
   def table_rows

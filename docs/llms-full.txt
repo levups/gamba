@@ -113,8 +113,8 @@ document.table(lines, columns: {sku: {title: "SKU", width: 60}, description: {},
 Pages break where a reader expects them: a paragraph leaves no single line at the bottom or the top of a page
 (`widows` and `orphans`, 2 unless told), and a heading with `keep_with_next: true` moves with what follows it.
 
-Text, styles, components, stacks, rows, grids, tables, images, codes, headers, footers, these page breaks and
-semantic roles are there today; forms, signatures and complex scripts come next
+Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
+and semantic roles are there today; forms, signatures and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
 Ligatures and kerning from OpenType fonts, per font:
@@ -636,7 +636,17 @@ document.table(lines, columns: columns) do |table|
 end
 ```
 
-An image keeps its own size unless told a `width` or a `height`, is never wider than its box, and keeps its proportions; `align` puts it on the left, the centre or the right of its box. The same file placed twice is embedded once. SVG is not a box yet: draw it through `document.prawn`.
+An image keeps its own size unless told a `width` or a `height`, is never wider than its box, and keeps its proportions; `align` puts it on the left, the centre or the right of its box. The same file placed twice is embedded once.
+
+An SVG is a box sized the same way, from its markup, a path, an IO or an Active Storage attachment. Its own `width` and `height` in absolute units, or else its `viewBox`, give its proportions: one with only a `viewBox` takes the width of its box unless told. Given both a `width` and a `height`, it fits within them, as a logo should. prawn-svg draws it, with the options of [its own](https://levups.github.io/gamba/guide.html#svg) that concern the drawing: `enable_web_requests` (off unless told), `enable_file_requests_with_root`, `cache_images`, `fallback_font_name`, `color_mode` and `language`. What prawn-svg cannot draw is left out with a warning, written to standard error, raised as `Prawn::SVG::Document::Error` with `warnings: :raise`, or dropped with `warnings: :ignore`. Markup that is not an SVG, or an SVG with neither a `viewBox` nor a size of its own, raises and says which one and why. Its text uses the document’s fonts by the names in its `font-family`; under PDF/A and PDF/UA, which embed every font, name a family registered with `register_font` there or in `fallback_font_name`.
+
+```ruby
+document.row(gap: 12) do |row|
+  row.svg "logo.svg", width: 120, height: 40, alt: "Example SAS"
+  row.text "Invoice INV-2026-0001", style: :title, align: :right
+end
+document.svg File.read("logo.svg"), height: 20, align: :center, role: :artifact
+```
 
 A header and a footer are declared once, before the body. Each block receives a stack to fill and the page, which answers `number` and `total`; it is run for every page when the document is rendered, once the pages are counted, in place of Prawn’s `repeat` and `number_pages`.
 
@@ -696,13 +706,13 @@ The [migration page](https://levups.github.io/gamba/migration.html) takes one in
 | `table [[…]]`, styled by row and column number | `document.table rows, columns: {…}`, styled by column name |
 | `repeat(:all)`, `number_pages` | `header` and `footer`, with `page.number` and `page.total` |
 | `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
-| `image`, `pdf_page`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document |
+| `image`, `pdf_page`, `svg`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document; `align` for `position`, and `svg` takes a path as well as the markup |
 
-SVG, vector graphics (`stroke`, `fill_rectangle`, `canvas`, `rotate`), text at a fixed position (`text_box`, `draw_text`), inline formatting and links (`formatted_text`, `inline_format`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+Vector graphics (`stroke`, `fill_rectangle`, `canvas`, `rotate`), text at a fixed position (`text_box`, `draw_text`), inline formatting and links (`formatted_text`, `inline_format`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
 
 ```ruby
 Gamba.document(page_size: "A4") do |document|
-  document.prawn.svg File.read("logo.svg"), width: 120, position: :right
+  document.svg "logo.svg", width: 120, align: :right
   document.text "Invoice INV-2026-0001", size: 18, weight: :bold
   document.prawn.formatted_text [{text: "Pay online at "}, {text: "example.com/pay", link: "https://example.com/pay", color: "0000EE"}]
   document.prawn.stroke_horizontal_rule
@@ -723,7 +733,7 @@ end
 
 ### SVG
 
-The API of prawn-svg 0.40.4, built in: `svg data, options` loads SVG support on first use.
+The API of prawn-svg 0.40.4, built in: `svg data, options` loads SVG support on first use. In [Gamba’s own API](https://levups.github.io/gamba/guide.html#native), `svg` is a box, measured and placed like an image.
 
 ```ruby
 svg File.read("logo.svg"), width: 120, position: :right
@@ -1266,7 +1276,7 @@ end.write("totals.pdf")
 
 ### What still goes through Prawn
 
-SVG, vector graphics, text boxes at fixed positions, links and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
+Vector graphics, text boxes at fixed positions, links and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
 
 The [guide](https://levups.github.io/gamba/guide.html#native) describes every native call, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
 
