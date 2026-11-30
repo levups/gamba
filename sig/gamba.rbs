@@ -47,7 +47,7 @@ class Gamba::Document
   def style: (untyped name, **untyped attributes) -> untyped
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
-  def text: (untyped string, ?style: untyped, **untyped attributes) -> untyped
+  def text: (untyped content, ?style: untyped, **untyped attributes) -> untyped
   def to_s: () -> untyped
   def write: (untyped destination) -> untyped
 end
@@ -82,7 +82,7 @@ class Gamba::Layout::Container < ::Gamba::Layout::Node
   def stack: (**untyped options) -> untyped
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
-  def text: (untyped string, ?style: untyped, ?width: untyped, ?grow: untyped, **untyped attributes) -> untyped
+  def text: (untyped content, ?style: untyped, ?width: untyped, ?grow: untyped, **untyped attributes) -> untyped
 end
 
 class Prawn::Document

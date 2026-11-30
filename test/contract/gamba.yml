@@ -31,7 +31,7 @@ Gamba::Document:
   "#register_font": [req family, keyreq normal, key bold, key italic, key bold_italic, key features]
   "#style": [req name, keyrest attributes]
   "#table": [req rows, keyrest options, block styling]
-  "#text": [req string, key style, keyrest attributes]
+  "#text": [req content, key style, keyrest attributes]
   "#to_s": []
   "#write": [req destination]
 # What a stack, a row and a grid answer inside their block; the rest of the class is how they are measured and placed.
@@ -47,7 +47,7 @@ Gamba::Layout::Container:
   "#stack": [keyrest options]
   "#svg": [req source, keyrest options]
   "#table": [req rows, keyrest options, block styling]
-  "#text": [req string, key style, key width, key grow, keyrest attributes]
+  "#text": [req content, key style, key width, key grow, keyrest attributes]
 Prawn::Document:
   "#gamba": []
   "#check_box": [req name, keyreq at, key size, key checked]

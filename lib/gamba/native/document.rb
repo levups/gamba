@@ -63,8 +63,8 @@ module Gamba
       @prawn.spot_color(name, cmyk:, rgb:, tint:)
     end
 
-    def text(string, style: nil, **attributes)
-      add(Layout::Text.new(string, **@styles.text_arguments(style, attributes)))
+    def text(content, style: nil, **attributes)
+      add(Layout::Text.new(**@styles.text_arguments(content, style, attributes)))
     end
 
     # What follows starts at the top of a new page, the boxes waiting for a next one placed first.

@@ -553,6 +553,15 @@ document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 
 A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
 
+A text takes spans in place of a string, for words set apart in one paragraph: each span is a string, or a hash of its `text` and the attributes it changes (`font`, `size`, `weight`, `italic`, `color`), the others coming from the text. They draw what Prawn’s `inline_format` draws from the same words in markup, without a markup to escape. A span given a `size` keeps it when its text shrinks, as in Prawn.
+
+```ruby
+document.text ["Shipped ", {text: "today", weight: :bold}, ", the invoice follows by mail"], size: 12
+document.stack(height: 60, valign: :center, border_width: 1) do |zone|
+  zone.text [{text: "LANE", size: 10}, " ", {text: "12", size: 30, weight: :bold}], align: :center
+end
+```
+
 Layout is described, not computed. A `stack` puts its children one under the other, a `row` side by side; each box is measured before anything is drawn, so a row is as high as its tallest child and what follows starts below it, without a `bounding_box`, a `float` or a `move_down`.
 
 ```ruby
