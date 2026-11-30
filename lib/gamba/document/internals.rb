@@ -131,6 +131,11 @@ module Gamba
 
         private
 
+        # The document's lang:, which text given hyphenate: true is hyphenated in.
+        def language
+          @root.data[:Lang]&.then { String.new(_1) }
+        end
+
         # The states left open on a page by blocks that ended on another one: content drawn there again is drawn outside
         # them, as it would have been had the blocks ended there, in a base state with the settings in effect before them.
         def close_restored_graphics_states

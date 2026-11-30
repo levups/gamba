@@ -137,6 +137,7 @@ module Gamba
   autoload :PageBoxes, ::File.expand_path("gamba/page_boxes", __dir__)
   autoload :Document, ::File.expand_path("gamba/native/document", __dir__)
   autoload :Layout, ::File.expand_path("gamba/native/layout", __dir__)
+  autoload :Hyphenation, ::File.expand_path("gamba/hyphenation", __dir__)
 
   # A document written with Gamba's own API: Gamba.document(page_size: "A4") { |document| document.text "Hello" }.
   # See Gamba::Document::OPTIONS for the options; Prawn's API stays reachable through Gamba::Document#prawn.
@@ -182,7 +183,7 @@ module Gamba
   # Loads what Gamba otherwise loads on first use, SVG support included: call it before a server forks its
   # workers, so they share that memory instead of each loading its own copy.
   def self.eager_load!
-    [TrueType::File, TrueType::Subset, Prawn::Fonts::TTF, Combine, ImportedPage, Barcodes::QRCode, PDF::Core::Reader, Document]
+    [TrueType::File, TrueType::Subset, Prawn::Fonts::TTF, Combine, ImportedPage, Barcodes::QRCode, PDF::Core::Reader, Document, Hyphenation]
     require "gamba/svg"
   end
 end

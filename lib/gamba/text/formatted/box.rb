@@ -10,7 +10,7 @@ module Gamba
 
           VALID_OPTIONS = (Text::VALID_OPTIONS + %i[
             at height width align valign rotate rotate_around overflow min_font_size disable_wrap_by_char leading
-            character_spacing mode single_line document direction fallback_fonts draw_text_callback
+            character_spacing mode single_line document direction fallback_fonts draw_text_callback hyphenate
           ]).freeze
           DEFAULT_MINIMUM_FONT_SIZE = 5
           SHRINK_STEP = 0.5
@@ -39,6 +39,7 @@ module Gamba
             @document = options[:document]
             @direction = options[:direction] || @document.text_direction
             @fallback_fonts = options[:fallback_fonts] || @document.fallback_fonts
+            @hyphenation = hyphenation(options[:hyphenate])
             @at = (options[:at] || [@document.bounds.left, @document.bounds.top]).dup
             @width = options[:width] || (@document.bounds.right - @at[0])
             @height = options[:height] || default_height
@@ -138,6 +139,7 @@ module Gamba
             return unless @inked
 
             fragment.callback_objects.each { |callback| callback.render_behind(fragment) if callback.respond_to?(:render_behind) }
+            map_soft_hyphen(fragment) if @hyphenation
             @document.word_spacing(word_spacing) do
               if @draw_text_callback
                 @draw_text_callback.call(fragment.text, at: [x, y], kerning: @kerning)
@@ -177,6 +179,7 @@ module Gamba
 
           def normalize_encoding
             formatted_text = original_text
+            hyphenate(formatted_text) if @hyphenation
             formatted_text = formatted_text.flat_map { fragments_by_fallback_font(_1) } unless @fallback_fonts.empty?
             formatted_text.each do |hash|
               if hash[:font]
@@ -186,6 +189,34 @@ module Gamba
               end
             end
             formatted_text
+          end
+
+          # hyphenate: names a language, or true for the document's lang:.
+          def hyphenation(language)
+            return unless language
+
+            if language == true
+              language = @document.send(:language)
+              raise ArgumentError, "hyphenate: true hyphenates in the document's lang:, and it has none: give it lang: \"en\", or hyphenate: \"en\"" unless language
+            end
+            Hyphenation.for(language)
+          end
+
+          # A font that cannot draw a soft hyphen would draw an empty box where its words break: their text is left whole.
+          def hyphenate(formatted_text)
+            formatted_text.each do |hash|
+              font = @document.font
+              @document.font(hash[:font]) { font = @document.font } if hash[:font]
+              hash[:text] = @hyphenation.hyphenate(hash[:text]) if font.glyph_present?(SHY)
+            end
+          end
+
+          # A word broken at the end of this fragment's line: a standard font's text extraction reads its soft hyphen
+          # as a hyphen unless the font maps it (Fonts::AFM#map_soft_hyphen).
+          def map_soft_hyphen(fragment)
+            soft_hyphen = fragment.format_state[:normalized_soft_hyphen]
+            font = @document.font
+            font.map_soft_hyphen if soft_hyphen && font.is_a?(Fonts::AFM) && fragment.text.end_with?(soft_hyphen)
           end
 
           def fragments_by_fallback_font(hash)
