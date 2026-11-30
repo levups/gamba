@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [3.1.0] — 2026-11-30
+
+Native boxes take a fixed height, align their content vertically, shrink their text to fit and round their corners, so a label of fixed zones is drawn without Prawn's grid and bounding boxes.
+
+**New**
+- Stacks, rows and grids take `height:` in points, and `valign: :top`, `:center` or `:bottom` places their content within it, a text where Prawn's `text_box valign:` puts it. Content higher than the box raises `CannotFit` saying by how much, and a box given a height never splits across pages.
+- `text "…", overflow: :shrink_to_fit` shrinks a text until it fits the height its box leaves it, by Prawn's steps, down to `min_size:` (5 pt unless told). A text that still does not fit raises `CannotFit`, where Prawn cut it silently.
+- Containers take `radius:`: their background and border get rounded corners, drawn as Prawn's `fill_and_stroke_rounded_rectangle` draws them.
+
 ## [3.0.0] — 2026-11-29
 
 `require "gamba"` loads Gamba on its own, with Prawn's names on request, and signatures are PAdES: timestamped, with keys kept in an HSM, on existing and encrypted PDFs.
@@ -196,7 +205,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/levups/gamba/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/levups/gamba/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/levups/gamba/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/levups/gamba/compare/v2.1.0...v2.2.0
