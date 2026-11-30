@@ -17,7 +17,7 @@
   examples:
     - win_ansi_y_dieresis
   differences:
-    - 'page 1: glyph 0 is ["&#x178;", "Helvetica", 12.0, 568.0, 44.62] instead of ["&#x178;", "Helvetica", 12.0, 570.0, 44.62]'
+    - 'page 1: glyph 0 is ["Ÿ", "Helvetica", 12.0, 568.0, 44.62] instead of ["Ÿ", "Helvetica", 12.0, 570.0, 44.62]'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
 - bug: The faces of one font collection share their width cache, so text in one face is measured with another's widths

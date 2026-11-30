@@ -27,6 +27,15 @@ class TestingTest < Minitest::Test
     assert_pdf_text INVOICE, "Total", page: 2, at: [136, 164.6]
   end
 
+  def test_text_outside_ascii_and_markup_characters_are_found
+    Prawn::Fonts::AFM.hide_m17n_warning = true
+    pdf = Prawn::Document.new { text %(Total: 1 234,00 € & <"VAT">) }.render
+
+    assert_pdf_text pdf, %(Total: 1 234,00 € & <"VAT">)
+  ensure
+    Prawn::Fonts::AFM.hide_m17n_warning = false
+  end
+
   def test_missing_text_fails_saying_what_the_page_reads
     failure = assert_raises(Minitest::Assertion) { assert_pdf_text INVOICE, "Invoice", page: 2 }
     assert_equal "\"Invoice\" is not on page 2: it reads\nTotal 1 234,00", failure.message

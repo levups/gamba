@@ -21,7 +21,7 @@ class InputFuzzTest < Minitest::Test
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
-  SIGNING_REFUSALS = ["a PDF to sign needs a page", "Gamba does not sign encrypted PDFs yet"].freeze
+  SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
   SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2

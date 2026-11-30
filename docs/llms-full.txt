@@ -200,6 +200,7 @@ key from OpenSSL or one kept in an HSM:
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
 document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
 Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and signatures kept
+Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
@@ -512,7 +513,7 @@ require "gamba/prawn"
 
 Prawn::Document.generate("invoice.pdf", page_size: "A4", info: {Title: "Invoice"}) do
   font "DejaVuSans.ttf"
-  text "Invoice INV-2026-0001", size: 14, style: :bold
+  text "Invoice INV-2026-0001", size: 14
   table [%w[SKU Qty Price], %w[A-1 2 $10.00]], header: true
   number_pages "<page>/<total>", at: [bounds.right - 50, 0], width: 50, align: :right
 end
@@ -678,7 +679,36 @@ Prawn::Document.generate("report.pdf") do
 end
 ```
 
-The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API: tables, images, SVG and graphics go through it until the native API covers them. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+
+#### From Prawn code
+
+The [migration page](https://levups.github.io/gamba/migration.html) takes one invoice through three stages, each useful alone: switching the gem, native blocks inside the existing document, then the document written natively, with its size and render time at each. Call by call, Prawn’s API maps to the native one like this:
+
+| Prawn | Native |
+| --- | --- |
+| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `info` and `pdf_a` are the same keywords |
+| `text "…", style: :bold` | `document.text "…", weight: :bold`, and `italic: true` |
+| `font`, `font_size` and `fill_color`, set then reset | A `style`, or the attributes of one `text`; `register_font` for `font_families.update` |
+| `move_down`, `pad`, `indent` | The `gap` and `padding` of a stack |
+| `bounding_box`, `column_box`, `float` | `row` and `grid`, with a child’s `width` and `grow` |
+| `group`, or `start_new_page if cursor < …` | `keep_together: true` and `keep_with_next: true`; `page_break` for `start_new_page` |
+| `table [[…]]`, styled by row and column number | `document.table rows, columns: {…}`, styled by column name |
+| `repeat(:all)`, `number_pages` | `header` and `footer`, with `page.number` and `page.total` |
+| `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
+| `image`, `pdf_page`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document |
+
+SVG, vector graphics (`stroke`, `fill_rectangle`, `canvas`, `rotate`), text at a fixed position (`text_box`, `draw_text`), inline formatting and links (`formatted_text`, `inline_format`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+
+```ruby
+Gamba.document(page_size: "A4") do |document|
+  document.prawn.svg File.read("logo.svg"), width: 120, position: :right
+  document.text "Invoice INV-2026-0001", size: 18, weight: :bold
+  document.prawn.formatted_text [{text: "Pay online at "}, {text: "example.com/pay", link: "https://example.com/pay", color: "0000EE"}]
+  document.prawn.stroke_horizontal_rule
+  document.text "Thank you", align: :center
+end.write("invoice.pdf")
+```
 
 ### Tables
 
@@ -841,12 +871,13 @@ Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true,
 
 A key kept elsewhere, in an HSM or a cloud service, signs through `signer:`, a callable that receives the SHA-256 digest to sign and returns the signature: PKCS#1 v1.5 for RSA, DER for ECDSA. `timestamp: "https://tsa.example.com"` adds an RFC 3161 timestamp of the signature from that authority, which makes it PAdES B-T and proves it existed at that time. A callable in place of the URL receives the request’s DER and returns the response’s, for an authority behind a proxy or a client of your own; Gamba sends nothing out of the process without `timestamp:`.
 
-`Gamba.sign(pdf, certificate:, key:)` signs a PDF written elsewhere, with the same options but `appearance:`, and returns its bytes. It appends the signature to the file as an incremental update, so the bytes before stay as they are and a signature already there stays valid: a contract signed by one party is signed by the next this way. The signature field takes the first free name, `Signature1`, `Signature2` and so on. An encrypted PDF, or one whose cross-reference data is damaged, raises instead.
+`Gamba.sign(pdf, certificate:, key:)` signs a PDF written elsewhere, with the same options, and returns its bytes. It appends the signature to the file as an incremental update, so the bytes before stay as they are and a signature already there stays valid: a contract signed by one party is signed by the next this way. The signature field takes the first free name, `Signature1`, `Signature2` and so on. `appearance:` draws its box on the page it names, the first by default, in points from that page’s lower left corner; a PDF/A file refuses it, as a document does. An encrypted PDF opens with `password:`, its user or owner password, and what the signature appends is encrypted with the file’s own key, its signature in clear; when the file’s permissions forbid adding annotations and filling forms, only the owner password signs it. A PDF whose cross-reference data is damaged raises instead.
 
 ```ruby
 key = OpenSSL::PKey.read(File.read("alice.key"))
 certificate = OpenSSL::X509::Certificate.new(File.read("alice.crt"))
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
 ```
 
 #### Spot colours, bleed and crop marks
