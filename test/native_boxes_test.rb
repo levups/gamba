@@ -210,6 +210,19 @@ class NativeBoxesTest < Minitest::Test
     assert_equal [[100.0, 75.0, 36.0, 289.0], [40.0, 30.0, 166.0, 334.0], [40.0, 30.0, 296.0, 334.0]], placements(document)
   end
 
+  def test_an_image_given_a_width_is_aligned_in_the_whole_width_as_prawns_position_places_it
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(IMAGE)
+
+    %i[center right].each do |align|
+      prawn = Prawn::Document.new { image IMAGE, width: 120, position: align }.render
+      native = Gamba.document { |document| document.image IMAGE, width: 120, align: }
+      stacked = Gamba.document { |document| document.stack { |stack| stack.image IMAGE, width: 120, align: } }
+
+      assert_equal placements(prawn), placements(native), align.inspect
+      assert_equal placements(prawn), placements(stacked), align.inspect
+    end
+  end
+
   def test_what_follows_an_image_starts_below_it_and_an_image_too_high_for_the_page_moves_to_the_next
     skip CORPUS_MISSING_MESSAGE unless File.exist?(IMAGE)
     cursors = []
