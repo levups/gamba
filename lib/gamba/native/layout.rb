@@ -187,11 +187,6 @@ module Gamba
         height(prawn, width)
       end
 
-      # Whether the box starts on a page of its own, unless what is above it there is kept with it.
-      def opens_page?(_prawn, _width, _page_height)
-        false
-      end
-
       # What a container or the document calls: in a tagged document, the box flows or is painted within its
       # structure element (Gamba::Tagging), or as an artifact.
       def flow_tagged(prawn, cursor, left, width)
@@ -830,8 +825,8 @@ module Gamba
       end
 
       # A stack breaks pages between its children, and a text among them between its lines; one given a height, or
-      # kept together and no higher than a page, moves as one box. One kept together and higher than a page opens
-      # one and breaks as if it were not kept. A background or a border is drawn on each page around what it holds
+      # kept together and no higher than a page, moves as one box. One kept together and higher than a page starts
+      # a page, unless it opens this one, and breaks as if it were not kept. A background or a border is drawn on each page around what it holds
       # of the stack.
       def flow(prawn, cursor, left, width)
         return super if moves_whole?(prawn, width, cursor.page_height) || (decorated? && cursor.fits?(height(prawn, width)))
@@ -851,33 +846,23 @@ module Gamba
       def first_height(prawn, width, page_height)
         return height(prawn, width) if @children.empty? || moves_whole?(prawn, width, page_height)
 
+        # A decorated stack keeps its padding clear on every page: its children have that much less of one.
+        page_height -= @padding_top + @padding_bottom if decorated?
         first = @children.first
         @padding_top + first.first_height(prawn, child_width(first, width), page_height)
-      end
-
-      # A stack too high to be kept together opens a page, and so does one that starts with such a stack.
-      def opens_page?(prawn, width, page_height)
-        return true if too_high_to_keep?(prawn, width, page_height)
-        return false if kept_whole? || @children.empty?
-
-        first = @children.first
-        first.opens_page?(prawn, child_width(first, width), page_height)
       end
 
       private
 
       # The first child opens its page when the stack does; another one when it starts the page, or when the child
-      # before is kept with it and opened it.
+      # before is kept with it.
       def flow_children(prawn, cursor, left, width)
         opening = cursor.opening?
         cursor.y -= @padding_top
         @children.each_with_index do |child, index|
-          unless index.zero?
-            cursor.y -= @gap unless cursor.at_page_top?
-            opening &&= @children[index - 1].keep_with_next
-          end
-          keep_with_what_follows(prawn, cursor, width, index, opening)
-          cursor.opening = (opening ||= cursor.at_page_top?)
+          cursor.y -= @gap unless index.zero? || cursor.at_page_top?
+          keep_with_what_follows(prawn, cursor, width, index)
+          cursor.opening = (index.zero? && opening) || (index.positive? && @children[index - 1].keep_with_next)
           child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
         end
         # The bottom padding of a plain stack ends with the page, so that a decorated stack holding it is not drawn
@@ -892,24 +877,17 @@ module Gamba
       end
 
       # Children kept with the next go to the next page together with the start of the one after them, when this
-      # page is too short for all of it and a page is not. Before a box that opens a page, they open the next one
-      # unless they open this one.
-      def keep_with_what_follows(prawn, cursor, width, index, opening)
+      # page is too short for all of it and a page is not.
+      def keep_with_what_follows(prawn, cursor, width, index)
         return if cursor.at_page_top? || (index.positive? && @children[index - 1].keep_with_next)
 
         kept = @children[index..].take_while(&:keep_with_next)
         following = @children[index + kept.size]
         return if kept.empty? || following.nil?
 
-        following_width = child_width(following, width)
         page_height = cursor.page_height
-        if following.opens_page?(prawn, following_width, page_height)
-          cursor.next_page unless opening
-          return
-        end
-
         needed = kept.sum { |child| child.height(prawn, child_width(child, width)) + @gap } +
-          following.first_height(prawn, following_width, page_height)
+          following.first_height(prawn, child_width(following, width), page_height)
         cursor.next_page if !cursor.fits?(needed) && needed <= page_height + FIT_TOLERANCE_POINTS
       end
 

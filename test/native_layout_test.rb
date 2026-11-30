@@ -196,16 +196,30 @@ class NativeLayoutTest < Minitest::Test
     assert_equal ["kept 0", "kept 5"], lines(second_page).values_at(0, 5)
   end
 
-  def test_a_heading_kept_with_a_stack_higher_than_a_page_opens_the_next_one_with_it
-    document = Gamba.document do |yielded|
-      yielded.text "before"
-      yielded.text "Heading", keep_with_next: true
-      yielded.stack(keep_together: true) { |stack| 60.times { |index| stack.text "line #{index}" } }
-    end
-    first_page, second_page = pages(document.to_s)
+  # The stack starts right below what is kept with it, which goes to the next page with its first lines when this
+  # one is too short for them: a heading is never left alone.
+  def test_a_heading_kept_with_a_stack_higher_than_a_page_stays_above_it
+    tall = ->(box, **options) { box.stack(keep_together: true, **options) { |stack| 55.times { |index| stack.text "line #{index}" } } }
+    sections = {
+      "kept" => ->(document) { tall.call(document) },
+      "kept with a caption" => ->(document) { tall.call(document, keep_with_next: true) && document.text("Caption") },
+      "in a decorated stack" => ->(document) { document.stack(padding: 30, background: "eeeeee") { |section| tall.call(section) } }
+    }
+    sections.each do |name, section|
+      [0, 670].each do |room_taken|
+        document = Gamba.document do |yielded|
+          yielded.text "before"
+          yielded.prawn.move_down room_taken
+          yielded.text "Heading", keep_with_next: true
+          section.call(yielded)
+        end
+        all_lines = pages(document.to_s).map { lines(_1) }
+        heading_page = all_lines.find { _1.include?("Heading") }
 
-    assert_equal %w[before], lines(first_page)
-    assert_equal ["Heading", "line 0"], lines(second_page).first(2)
+        assert_equal "line 0", heading_page[heading_page.index("Heading") + 1], "#{name}, #{room_taken} pt taken"
+        assert all_lines.none?(&:empty?), "#{name}, #{room_taken} pt taken: an empty page"
+      end
+    end
   end
 
   def test_a_stack_given_a_height_higher_than_a_page_still_raises
