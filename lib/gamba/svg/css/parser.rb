@@ -11,7 +11,8 @@ module Gamba
       # Each expression runs in linear time: every part after "@import" is optional, so the first attempt matches.
       IMPORT = /@import\s*(?:url\s*)?(?:\()?(?:\s*)["']?([^'"\s)]*)["']?\)?([\w\s,^\]()]*)\)?[;\n]?/
       TOKEN = /\s+|\\{2,}|\\?[{}\s"]|[()]|.[^\s"{}()\\]*/
-      HTML_COMMENT = /<!--|-->/
+      # What hid a stylesheet from browsers without CSS (CSS 2.1 §4.1.1, CDO and CDC), which css_parser removed.
+      COMMENT_MARKERS = ["<!--", "-->"].freeze
       BLANK_LINE = /^\s+$/
       CLOSING_BRACE = /\}\s*$/
       MEDIA = /@media/i
@@ -73,9 +74,25 @@ module Gamba
           position = closing + 2
         end
         uncommented << block[position..]
-        uncommented.gsub!(HTML_COMMENT, "")
-        uncommented.gsub!(BLANK_LINE, "")
-        uncommented
+        without_comment_markers(uncommented).gsub(BLANK_LINE, "")
+      end
+
+      # gsub(/<!--|-->/, "") searching strings instead: from left to right, the first marker found goes and the
+      # search goes on after it. A marker's next place is searched again only once passed, so the text is read once
+      # for each marker.
+      def without_comment_markers(text)
+        kept = +""
+        position = 0
+        found = COMMENT_MARKERS.to_h { [_1, text.index(_1)] }
+        loop do
+          found.each { |marker, index| found[marker] = text.index(marker, position) if index && index < position }
+          marker, index = found.select { |_marker, index| index }.min_by(&:last)
+          break unless index
+
+          kept << text[position...index]
+          position = index + marker.size
+        end
+        kept << text[position..]
       end
 
       # css_parser's state machine, without the media queries it kept: prawn-svg asked for the rules of every medium.
