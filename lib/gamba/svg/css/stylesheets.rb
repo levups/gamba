@@ -1,66 +1,27 @@
 module Gamba
   module Prawn::SVG::CSS
     class Stylesheets
-      attr_reader :css_parser, :root, :media, :font_face_rules
+      attr_reader :root, :font_face_rules
 
-      def initialize(css_parser, root, media = :all, url_loader: nil, warnings: [])
-        @css_parser = css_parser
+      def initialize(root, url_loader: nil, warnings: [])
         @root = root
-        @media = media
-        @warnings = warnings
+        @parser = Prawn::SVG::CSS::Parser.new(url_loader:, warnings:)
         @font_face_rules = []
-
-        @has_url_loader = !url_loader.nil?
-        install_url_loader_on_css_parser(url_loader) if url_loader
       end
 
       def load
-        load_style_elements
-        xpath_styles = gather_xpath_styles
-        associate_xpath_styles_with_elements(xpath_styles)
+        REXML::XPath.match(root, "//style").each { |source| @parser.add_block!(source.texts.map(&:value).join) }
+        associate_xpath_styles_with_elements(gather_xpath_styles)
       end
 
       private
-
-      def install_url_loader_on_css_parser(url_loader)
-        warnings = @warnings
-
-        css_parser.define_singleton_method(:load_uri!) do |uri, options = {}, _deprecated = nil|
-          uri = Addressable::URI.parse(uri) unless uri.respond_to?(:scheme)
-          import_url = uri.to_s
-
-          begin
-            return unless circular_reference_check(import_url)
-
-            src = url_loader.load(import_url)
-            add_block!(src, options) if src
-          rescue CssParser::CircularReferenceError
-            # Silently ignore circular @import references
-          rescue Prawn::SVG::UrlLoader::Error => e
-            warnings << "Failed to load @import CSS from #{import_url}: #{e.message}"
-          end
-        end
-      end
-
-      def load_style_elements
-        REXML::XPath.match(root, "//style").each do |source|
-          data = source.texts.map(&:value).join
-
-          if @has_url_loader
-            css_parser.add_block!(data, base_uri: "")
-          else
-            css_parser.add_block!(data)
-          end
-        end
-      end
 
       def gather_xpath_styles
         xpath_styles = []
         order = 0
 
-        css_parser.each_rule_set(media) do |rule_set, _|
-          declarations = []
-          rule_set.each_declaration { |*data| declarations << data }
+        @parser.rule_sets.each do |rule_set|
+          declarations = rule_set.declarations
 
           rule_set.selectors.each do |selector_text|
             if selector_text.strip == "@font-face"
@@ -105,6 +66,10 @@ module Gamba
           elements = found.keys
         end
         elements
+      rescue REXML::ParseException
+        # Gamba: a selector XPath cannot write, such as an element named "1", matches nothing; prawn-svg let
+        # REXML's error fail the document.
+        []
       end
 
       # Gamba: an XPath 1.0 literal has no escape, so a value holding both quotes is a concat() of pieces that do not;

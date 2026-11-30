@@ -1,10 +1,9 @@
 require "matrix"
+require "forwardable"
 require "rexml/document"
 
 require "gamba"
 require "gamba/svg/version"
-
-require "css_parser"
 
 require "gamba/svg/linear_parsing"
 require "gamba/svg/font_registry"
@@ -32,6 +31,7 @@ require "gamba/svg/elements"
 require "gamba/svg/extension"
 require "gamba/svg/renderer"
 require "gamba/svg/interface"
+require "gamba/svg/css/parser"
 require "gamba/svg/css/font_face_parser"
 require "gamba/svg/css/font_parser"
 require "gamba/svg/css/font_family_parser"

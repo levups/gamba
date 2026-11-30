@@ -116,6 +116,18 @@
   prawn_raises: NoMethodError
   examples:
     - table_without_cells
+- bug: An SVG stylesheet importing a URL Addressable cannot write back, such as ./alice:sheet.css, raises Addressable::URI::InvalidURIError
+  proof: 'prawn-svg documents an @import it cannot load as a warning, and draws the rest of the SVG; css_parser joins the path with Addressable, which raises on a relative path whose first segment holds a colon once it has removed its leading dot. Gamba joins the path the same way and hands the URL to the loaders, which load it or warn'
+  prawn_issue:
+  prawn_raises: Addressable::URI::InvalidURIError
+  examples:
+    - svg_css_import_of_malformed_url
+- bug: An SVG stylesheet selector naming an element XPath cannot name, such as 1, raises REXML::ParseException
+  proof: 'CSS 2.1 §4.1.7: "When a user agent cannot parse the selector [...], it must ignore the selector and the following declaration block", and §4.1.3: an identifier, which names an element, cannot start with a digit; prawn-svg turns the selector into the XPath //1, which REXML refuses. Gamba matches nothing with it and applies the other rules'
+  prawn_issue:
+  prawn_raises: REXML::ParseException
+  examples:
+    - svg_css_selector_xpath_cannot_write
 - bug: A date in a time zone with minutes, such as India's +05:30, is written with :00 minutes, half an hour off
   proof: 'ISO 32000-1 §7.9.4: a date string ends with the offset from UT as O HH '' mm, "mm shall be the absolute value of the offset from UT in minutes"; Prawn chops the minutes of %z and writes ''00'''
   prawn_issue:
