@@ -103,6 +103,8 @@ module Gamba
 
     # A font as a document uses it: metrics scaled to the document's current size, and its PDF resource.
     class Font
+      TO_UNICODE_ENTRIES_PER_BLOCK = 100
+
       attr_reader :name, :family, :options
 
       def self.load(document, source, options = {})
@@ -206,6 +208,27 @@ module Gamba
         font_count = @document.font_registry.size + 1
         font_count += 1 until @document.page.fonts.keys.none? { _1.to_s.start_with?("F#{font_count}.") }
         :"F#{font_count}"
+      end
+
+      def to_unicode_cmap(codes_by_cid, code_bytes: 2)
+        entries = codes_by_cid.map { |cid, codes| format("<%0*X> <%s>", code_bytes * 2, cid, Array(codes).pack("U*").encode(::Encoding::UTF_16BE).unpack1("H*").upcase) }
+        blocks = entries.each_slice(TO_UNICODE_ENTRIES_PER_BLOCK).map { |block_entries| "#{block_entries.size} beginbfchar\n#{block_entries.join("\n")}\nendbfchar" }
+        <<~CMAP
+          /CIDInit /ProcSet findresource begin
+          12 dict begin
+          begincmap
+          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+          /CMapName /Adobe-Identity-UCS def
+          /CMapType 2 def
+          1 begincodespacerange
+          #{(code_bytes == 1) ? "<00> <FF>" : "<0000> <FFFF>"}
+          endcodespacerange
+          #{blocks.join("\n")}
+          endcmap
+          CMapName currentdict /CMap defineresource pop
+          end
+          end
+        CMAP
       end
     end
 

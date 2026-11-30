@@ -38,7 +38,6 @@ module Gamba
         # OS/2 sFamilyClass high bytes of serif and script families.
         SERIF_FAMILY_CLASSES = [1, 2, 3, 4, 5, 7].freeze
         SCRIPT_FAMILY_CLASS = 10
-        TO_UNICODE_ENTRIES_PER_BLOCK = 100
 
         attr_reader :ttf
 
@@ -364,27 +363,6 @@ module Gamba
 
         def subset_tag_for(glyphs)
           Digest::MD5.digest(glyphs.pack("n*")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
-        end
-
-        def to_unicode_cmap(codes_by_cid, code_bytes: 2)
-          entries = codes_by_cid.map { |cid, codes| format("<%0*X> <%s>", code_bytes * 2, cid, Array(codes).pack("U*").encode(::Encoding::UTF_16BE).unpack1("H*").upcase) }
-          blocks = entries.each_slice(TO_UNICODE_ENTRIES_PER_BLOCK).map { |block_entries| "#{block_entries.size} beginbfchar\n#{block_entries.join("\n")}\nendbfchar" }
-          <<~CMAP
-            /CIDInit /ProcSet findresource begin
-            12 dict begin
-            begincmap
-            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-            /CMapName /Adobe-Identity-UCS def
-            /CMapType 2 def
-            1 begincodespacerange
-            #{(code_bytes == 1) ? "<00> <FF>" : "<0000> <FFFF>"}
-            endcodespacerange
-            #{blocks.join("\n")}
-            endcmap
-            CMapName currentdict /CMap defineresource pop
-            end
-            end
-          CMAP
         end
       end
 

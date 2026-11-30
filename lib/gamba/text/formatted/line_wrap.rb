@@ -100,13 +100,23 @@ module Gamba
             end
 
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
+            if @hyphenated
+              @word_start_width = @accumulated_width
+              @word_prefix = +""
+            end
             # Words are read one at a time: a line stops long before the end of its paragraph.
             scanner = StringScanner.new(fragment)
             while (segment = scanner.scan(breaks.scan_pattern))
-              segment_width = (segment == breaks.zero_width_space) ? 0 : @document.width_of(segment, @width_options)
-              if @accumulated_width + segment_width <= @width
-                @accumulated_width += segment_width
-                @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
+              if @hyphenated
+                fits = syllable_fits?(segment, breaks)
+              else
+                segment_width = (segment == breaks.zero_width_space) ? 0 : @document.width_of(segment, @width_options)
+                if (fits = @accumulated_width + segment_width <= @width)
+                  @accumulated_width += segment_width
+                  @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
+                end
+              end
+              if fits
                 @fragment_output << segment
               else
                 @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
@@ -116,6 +126,27 @@ module Gamba
               end
             end
             fragment_finished(fragment)
+            true
+          end
+
+          # Text a box hyphenates: kerning joins the syllables a soft hyphen ends, so each is measured with those of
+          # its word before it, and with its hyphen for the line to end there. Measured alone, they let lines overflow.
+          def syllable_fits?(segment, breaks)
+            return @accumulated_width <= @width if segment == breaks.zero_width_space
+
+            word = @word_prefix + segment
+            word_width = @document.width_of(word, @width_options)
+            return false unless @word_start_width + word_width <= @width
+
+            soft_hyphen = breaks.soft_hyphen
+            if soft_hyphen && segment.end_with?(soft_hyphen)
+              @word_prefix = word.delete_suffix(soft_hyphen)
+              @accumulated_width = @word_start_width + @document.width_of(@word_prefix, @width_options)
+            else
+              @accumulated_width = @word_start_width + word_width
+              @word_start_width = @accumulated_width
+              @word_prefix = +""
+            end
             true
           end
 
@@ -129,6 +160,7 @@ module Gamba
             @width_options = {kerning: options[:kerning]}
             @width = options[:width]
             @disable_wrap_by_char = options[:disable_wrap_by_char]
+            @hyphenated = options[:hyphenated]
             @accumulated_width = 0
             @line_empty = true
             @line_contains_more_than_one_word = false

@@ -262,10 +262,13 @@ module Gamba
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
       def initialize(string, font:, font_options:, color:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
-        min_size: nil, bookmarks: nil, **)
+        min_size: nil, bookmarks: nil, hyphenate: nil, **)
         super(**)
         raise ArgumentError, "overflow is #{overflow.inspect}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
+        unless [nil, true, false].include?(hyphenate) || Hyphenation.supports?(hyphenate)
+          raise ArgumentError, "hyphenate is #{hyphenate.inspect}: give true, false, or a language among #{Hyphenation.languages.map(&:inspect).join(", ")}"
+        end
 
         @bookmarks = bookmarks if HEADINGS.include?(role)
         @fragments = [color ? {text: string, color:} : {text: string}]
@@ -275,6 +278,7 @@ module Gamba
         @widows = lines_option(:widows, widows)
         @orphans = lines_option(:orphans, orphans)
         @shrink_options = {overflow:, min_font_size: min_size}.compact if overflow
+        @hyphenate = hyphenate
       end
 
       def shrinks?
@@ -454,7 +458,21 @@ module Gamba
       end
 
       def box(prawn, fragments, at, width, height, **shrink_options)
-        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, **@text_options, **shrink_options})
+        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn), **@text_options,
+          **shrink_options})
+      end
+
+      # A text is hyphenated in its own language, or else the document's, unless hyphenate: false. Without
+      # hyphenate: true, a language no patterns ship for leaves it whole.
+      def hyphenation_language(prawn)
+        return @hyphenate if @hyphenate.is_a?(String) || @hyphenate == false
+
+        language = lang || prawn.send(:language)
+        return language if Hyphenation.supports?(language)
+        return unless @hyphenate
+
+        raise ArgumentError, "hyphenate: true hyphenates #{description} in its lang:, or the document's, and " \
+          "#{language ? "no patterns ship for #{language.inspect}" : "neither has one"}: give one among #{Hyphenation.languages.map(&:inspect).join(", ")}"
       end
 
       # What Prawn's text moves the cursor by: the lines, and the gap that separates the last one from what follows.
@@ -1155,9 +1173,9 @@ module Gamba
 
     # Named text attributes, and what they come to for Prawn once a call's own are added.
     class Styles
-      TEXT_ATTRIBUTES = %i[font size weight italic color align leading widows orphans keep_with_next role lang overflow min_size].freeze
+      TEXT_ATTRIBUTES = %i[font size weight italic color align leading widows orphans keep_with_next role lang overflow min_size hyphenate].freeze
       # Attributes of the paragraph's place on the page, not of its glyphs: the layout reads them, Prawn does not.
-      LAYOUT_ATTRIBUTES = %i[widows orphans keep_with_next role lang overflow min_size].freeze
+      LAYOUT_ATTRIBUTES = %i[widows orphans keep_with_next role lang overflow min_size hyphenate].freeze
       FONT_STYLES = %i[normal bold italic bold_italic].freeze
       DEFAULT_STYLE = :default
 

@@ -108,9 +108,10 @@
         <p>What would move pixels away from Prawn’s stays off unless asked for:</p>
         <ul>
           <li>OpenType ligatures and GPOS pair kerning, per font: <code>font "Inter.ttf", features: %i[liga kern]</code>;</li>
+          <li>hyphenation, per call: <code>text "…", hyphenate: "en"</code>;</li>
           <li>PDF/A-3b and Factur-X: <code>Prawn::Document.new(pdf_a: true)</code>, then <code>factur_x</code>.</li>
         </ul>
-        <p><a href="guide.html#features">OpenType features</a> · <a href="guide.html#pdf-a">PDF/A and Factur-X</a></p>
+        <p><a href="guide.html#features">OpenType features</a> · <a href="guide.html#hyphenation">Hyphenation</a> · <a href="guide.html#pdf-a">PDF/A and Factur-X</a></p>
       </div>
     </section>
 

@@ -123,6 +123,14 @@ Ligatures and kerning from OpenType fonts, per font:
 font "Inter.ttf", features: %i[liga kern]
 ```
 
+Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
+and in Gamba's for every text whose language, its `lang` or the document's, has patterns (`hyphenate: false` keeps
+its words whole):
+
+```ruby
+text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
+```
+
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
 data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
 which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your
@@ -462,9 +470,10 @@ The pages are the same; the bytes are not. Gamba writes at least PDF 1.5, with c
 What would move pixels away from Prawn’s stays off unless asked for:
 
 - OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
+- hyphenation, per call: `text "…", hyphenate: "en"`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
-[OpenType features](https://levups.github.io/gamba/guide.html#features) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
+[OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
 
 ### Loading and versions
 
@@ -542,7 +551,7 @@ end
 document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 ```
 
-A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point.
+A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
 
 Layout is described, not computed. A `stack` puts its children one under the other, a `row` side by side; each box is measured before anything is drawn, so a row is as high as its tallest child and what follows starts below it, without a `bounding_box`, a `float` or a `move_down`.
 
@@ -757,6 +766,22 @@ font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga k
 ```
 
 `liga` applies the font’s standard ligatures (GSUB); `kern` applies its GPOS pair kerning.
+
+#### Hyphenation
+
+Lines break at spaces, hyphens and the soft hyphens (U+00AD) a text holds. `hyphenate:` also breaks words where their language allows, with TeX’s hyphenation patterns, which evens the spacing of narrow and justified columns. It moves words from line to line, so Prawn’s API leaves it off unless asked for, per call:
+
+```ruby
+Prawn::Document.generate("letter.pdf", lang: "en") do
+  text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
+  text_box "La typographie exige une hyphénation soignée.", at: [0, 200], width: 120, hyphenate: "fr"
+  text "Hyphenated in the document’s lang:", hyphenate: true
+end
+```
+
+Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
+
+Gamba’s own API hyphenates every text in its language, its `lang:` or else the document’s, when patterns ship for it: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text has no language with patterns. Tables do not hyphenate their cells yet.
 
 ### Images
 

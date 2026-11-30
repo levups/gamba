@@ -11,6 +11,11 @@ module Gamba
         ].freeze
         METRICS_BY_PATH = {}
         METRICS_LOCK = Mutex.new
+        # The character each byte of WinAnsiEncoding stands for, the bytes it leaves undefined left out.
+        WIN_ANSI_CODES_BY_BYTE = [*32..126, *128..255].filter_map do |byte|
+          character = byte.chr.force_encoding(::Encoding::Windows_1252).encode(::Encoding::UTF_8, undef: :replace, replace: "")
+          [byte, character.ord] unless character.empty?
+        end.to_h.freeze
 
         Metrics = Data.define(:width_by_byte, :kerning_by_byte_pair, :attributes)
 
@@ -97,12 +102,28 @@ module Gamba
           false
         end
 
+        # WinAnsiEncoding draws a soft hyphen as a hyphen, which text extraction then reads as one. A text box that
+        # hyphenates gives the font a ToUnicode map, which Prawn's standard fonts never have, to keep the soft
+        # hyphens apart (ISO 32000-1 §14.8.2.2.3).
+        def map_soft_hyphen
+          return if symbolic? || @soft_hyphen_mapped
+
+          @soft_hyphen_mapped = true
+          @references.each_value { add_to_unicode(_1) }
+        end
+
         private
 
         def register(_subset)
           dictionary = {Type: :Font, Subtype: :Type1, BaseFont: name.to_sym}
           dictionary[:Encoding] = :WinAnsiEncoding unless symbolic?
-          @document.ref!(dictionary)
+          reference = @document.ref!(dictionary)
+          add_to_unicode(reference) if @soft_hyphen_mapped
+          reference
+        end
+
+        def add_to_unicode(reference)
+          reference.data[:ToUnicode] = @document.ref!({}, to_unicode_cmap(WIN_ANSI_CODES_BY_BYTE, code_bytes: 1))
         end
 
         def symbolic?
