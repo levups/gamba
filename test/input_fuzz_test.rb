@@ -18,7 +18,7 @@ class InputFuzzTest < Minitest::Test
   ].freeze
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
-  SIGNING_REFUSALS = ["a PDF to sign needs a page", "Gamba does not sign encrypted PDFs yet"].freeze
+  SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
   SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2

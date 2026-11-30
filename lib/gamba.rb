@@ -162,9 +162,15 @@ module Gamba
   end
 
   # A PDF (bytes, or an IO) signed by an incremental update, its bytes kept as they are: a document signed already
-  # keeps its signatures valid. Takes the options of Gamba::Signing#sign but appearance:.
-  def self.sign(pdf, certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now)
-    IncrementalSignature.new(Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)).call(pdf)
+  # keeps its signatures valid. Takes the options of Gamba::Signing#sign; appearance: places the box on a page of the
+  # PDF, in points from its lower left corner. An encrypted PDF opens with password:, its user or owner one, and its
+  # appended objects are encrypted with its key: the owner password signs whatever the file's permissions say.
+  def self.sign(pdf, certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now,
+    appearance: nil, password: "")
+    raise ArgumentError, "password is #{password.class}: give a String" unless password.is_a?(String)
+
+    signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
+    IncrementalSignature.new(signing, appearance: appearance && Signing.box(appearance), password:).call(pdf)
   end
 
   # The number of pages of a PDF (bytes, or an IO).

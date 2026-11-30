@@ -208,6 +208,7 @@ key from OpenSSL or one kept in an HSM:
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
 document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
 Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and signatures kept
+Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:

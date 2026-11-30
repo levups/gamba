@@ -21,7 +21,7 @@ module Gamba
   def self.eager_load!: () -> untyped
   def self.fill: (untyped pdf, ?untyped values, ?flatten: untyped, **untyped named) -> untyped
   def self.page_count: (untyped pdf) -> untyped
-  def self.sign: (untyped pdf, certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped) -> untyped
+  def self.sign: (untyped pdf, certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped, ?password: untyped) -> untyped
   def self.split: (untyped pdf, ?every: untyped) -> untyped
 end
 
