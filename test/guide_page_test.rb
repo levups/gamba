@@ -102,11 +102,12 @@ class GuidePageTest < Minitest::Test
   end
 
   def check_pdf(pdf, sample)
+    previous_password = Gamba::PdfCheck.password
     Gamba::PdfCheck.password = sample[/user_password: "([^"]*)"/, 1]
     assert_valid_pdf pdf
     sample.scan(/\btext "([^"#]+)"/).each { |(string)| assert_pdf_text pdf, string }
   ensure
-    Gamba::PdfCheck.password = nil
+    Gamba::PdfCheck.password = previous_password
   end
 
   def in_directory(&)
