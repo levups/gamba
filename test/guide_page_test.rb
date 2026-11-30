@@ -168,8 +168,19 @@ class GuidePageTest < Minitest::Test
       ],
       columns: {sku: {title: "SKU"}, description: {}, quantity: {title: "Qty", align: :right}, total: {align: :right}},
       pdf: invoice_pdf,
-      expected_pdf: invoice_pdf
+      expected_pdf: invoice_pdf,
+      payslip_pdf:
     }
+  end
+
+  # Two pages, encrypted: its owner password is the one the signing sample gives.
+  def payslip_pdf
+    Prawn::Document.new do
+      text "Payslip"
+      start_new_page
+      text "Signatures"
+      encrypt_document(user_password: "alice", owner_password: "owner")
+    end.render
   end
 
   def invoice_without_seller_electronic_address
