@@ -576,9 +576,22 @@ document.grid(columns: 3, gap: [16, 12]) do |grid|
 end
 ```
 
-Every container takes `gap`, `padding` (one number, `[vertical, horizontal]` or `[top, right, bottom, left]`), `background`, `border_width` and `border_color`.
+Every container takes `gap`, `padding` (one number, `[vertical, horizontal]` or `[top, right, bottom, left]`), `background`, `border_width`, `border_color` and `radius`, which rounds the corners of the background and the border as Prawn’s `fill_and_stroke_rounded_rectangle` does, cut to half the box’s shorter side.
 
-A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` move whole to the next page when the rest of this one is too short; one that is higher than a page raises `Prawn::Errors::CannotFit`, saying which box and by how much.
+A container given a `height` in points keeps it whatever it holds and raises `Prawn::Errors::CannotFit` when its content is higher, saying by how much. In a line of a grid, such a cell keeps its own height instead of stretching to the line’s. `valign` (`:top` unless told, `:center` or `:bottom`) moves the content down the room it leaves, in a box given a height or a cell stretched to its line; a row aligns each child on its own. A text is aligned the way Prawn’s `text_box` aligns one with `valign:`, from the top of its first line to the bottom of its last, but centred from the top of its first line to the baseline of its last; other boxes by their height. A text with `overflow: :shrink_to_fit` shrinks until it fits the height its box leaves it, through Prawn’s own text box, half a point at a time down to `min_size` (5 unless told), so it comes out as Prawn draws it; one that still does not fit raises instead of being cut. Texts that shrink share equally what the other children leave, and only live in a stack or a row given a height. A shipping label of fixed zones:
+
+```ruby
+Gamba.document(page_size: [288, 432], margin: 0) do |document|
+  document.style :zone, size: 25, align: :center, overflow: :shrink_to_fit
+  document.stack(height: 72, valign: :center) { |zone| zone.text product.brand, style: :zone }
+  document.stack(height: 72, valign: :center, background: "000000", border_width: 1, radius: 1.5) do |zone|
+    zone.text product.name, style: :zone, color: "FFFFFF"
+  end
+  document.qr_code product.url, level: :h, size: 216, align: :center
+end
+```
+
+A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` or a `height` move whole to the next page when the rest of this one is too short; one that is higher than a page raises `Prawn::Errors::CannotFit`, saying which box and by how much.
 
 Pages break where a reader expects them. A paragraph never leaves fewer than `orphans` lines at the bottom of a page, nor fewer than `widows` at the top of the next: 2 each unless told, 1 to break anywhere. A paragraph too short to keep both moves whole to the next page; one that starts a page fills it whatever its rules.
 

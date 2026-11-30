@@ -122,6 +122,7 @@ module Gamba
     # kept with the next waits for it, and they are placed together.
     def add(box)
       raise ArgumentError, "grow shares the width of a row: it means nothing on the document" if box.grow
+      raise ArgumentError, "#{Layout::Text::SHRINKING_NEEDS_A_HEIGHT}, not on the document" if box.shrinks?
 
       if @kept.nil? && !box.keep_with_next
         place(box)
