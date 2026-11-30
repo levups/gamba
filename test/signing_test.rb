@@ -174,15 +174,75 @@ class SigningTest < Minitest::Test
     end
   end
 
+  def test_an_existing_pdf_is_signed_visibly_on_the_page_asked_and_signed_again
+    alice_key, alice = self_signed("Alice Martin")
+    bob_key, bob = self_signed("Bob Durand")
+    original = Prawn::Document.new do
+      text "Contract"
+      start_new_page
+    end.render
+    signed = Gamba.sign(original, certificate: alice, key: alice_key, reason: "Approval", location: "Paris", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
+    signed = Gamba.sign(signed, certificate: bob, key: bob_key, appearance: {at: [36, 140]})
+    signed = Gamba.sign(signed, certificate: alice, key: alice_key)
+    objects = PdfObjects.new(signed)
+    widgets = objects.pages.map { |page| Array(objects.value(page)["/Annots"]).map { objects.value(_1) } }
+
+    assert signed.start_with?(original)
+    assert_equal 3, pdfsig(signed).scan("Signature is Valid").size
+    assert_match(/No syntax or stream encoding errors/, qpdf_check(signed))
+    assert_equal [[36, 90, 216, 140], [0, 0, 0, 0]], widgets.first.map { _1["/Rect"] }
+    assert_equal [[360, 90, 560, 140]], widgets.last.map { _1["/Rect"] }
+    assert_includes pdftotext(signed, "", page: 1), "Signed by Bob Durand"
+    ["Signed by Alice Martin", "Reason: Approval", "Location: Paris"].each { assert_includes pdftotext(signed, "", page: 2), _1 }
+    assert_raises(ArgumentError) { Gamba.sign(original, certificate: alice, key: alice_key, appearance: {page: 3, at: [0, 100]}) }
+    assert_raises(ArgumentError) { Gamba.sign(original, certificate: alice, key: alice_key, appearance: {at: [0, 100], color: "red"}) }
+  end
+
+  def test_an_existing_encrypted_pdf_is_signed_with_its_key_its_signature_in_clear
+    key, certificate = self_signed("Alice Martin")
+    original = Gamba.document { |document| document.text "Payslip" }.to_s
+    sources = %i[rc4_40 aes_256].to_h do |algorithm|
+      [algorithm, Prawn::Document.new { text "Payslip" }.tap { _1.encrypt_document(user_password: "alice", owner_password: "owner", algorithm:) }.render]
+    end
+    sources[:rc4_128] = qpdf(original, "--allow-weak-crypto", "--encrypt", "alice", "owner", "128", "--use-aes=n", "--")
+    sources[:aes_128] = qpdf(original, "--encrypt", "alice", "owner", "128", "--use-aes=y", "--")
+    sources[:aes_256_object_streams] = qpdf(original, "--object-streams=generate", "--encrypt", "alice", "owner", "256", "--")
+    sources.each do |name, source|
+      signed = Gamba.sign(source, certificate:, key:, password: "alice", reason: "Approval", appearance: {at: [36, 140]})
+      signed = Gamba.sign(signed, certificate:, key:, password: "owner", reason: "Second")
+      report = pdfsig(signed, "-opw", "owner")
+
+      assert signed.start_with?(source), name
+      assert_equal 2, report.scan("Signature is Valid").size, "#{name}: #{report}"
+      assert_match(/No syntax or stream encoding errors/, qpdf_check(signed, "--password=alice"), name)
+      refute_includes signed, "Approval", name
+      assert_includes pdftotext(signed, "alice"), "Reason: Approval", name
+      assert_includes qpdf(signed, "--password=alice", "--decrypt", "--qdf", "--object-streams=disable"), "/Reason (Second)", name
+    end
+  end
+
+  def test_an_encrypted_pdf_whose_permissions_forbid_annotating_signs_only_with_its_owner_password
+    key, certificate = self_signed("Alice Martin")
+    locked = Prawn::Document.new { text "Payslip" }
+    locked.encrypt_document(user_password: "alice", owner_password: "owner", algorithm: :aes_256, permissions: {modify_annotations: false})
+    pdf = locked.render
+
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(pdf, certificate:, key:, password: "alice") }
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(pdf, certificate:, key:, password: "mallory") }
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(pdf, certificate:, key:) }
+    assert_match(/Signature is Valid/, pdfsig(Gamba.sign(pdf, certificate:, key:, password: "owner"), "-opw", "owner"))
+  end
+
   def test_what_cannot_sign_an_existing_pdf_raises
     key, certificate = self_signed("Alice Martin")
     pdf = Gamba.document { |document| document.text "Contract" }.to_s
 
-    assert_raises(ArgumentError) { Gamba.sign(Prawn::Document.new.tap(&:encrypt_document).render, certificate:, key:) }
+    assert_match(/Signature is Valid/, pdfsig(Gamba.sign(Prawn::Document.new.tap(&:encrypt_document).render, certificate:, key:)))
     assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(Prawn::Document.new.tap { _1.encrypt_document(user_password: "alice") }.render, certificate:, key:) }
     assert_raises(Prawn::Errors::MalformedPDF) { Gamba.sign(pdf.sub(/startxref\s+\d+/, "startxref\n7"), certificate:, key:) }
     assert_raises(Prawn::Errors::MalformedPDF) { Gamba.sign("not a PDF", certificate:, key:) }
     assert_raises(ArgumentError) { Gamba.sign(pdf, certificate:) }
+    assert_raises(ArgumentError) { Gamba.sign(pdf, certificate:, key:, password: nil) }
   end
 
   def test_what_cannot_sign_raises
@@ -247,10 +307,11 @@ class SigningTest < Minitest::Test
     certificate
   end
 
-  def pdftotext(pdf, password)
+  def pdftotext(pdf, password, page: nil)
     Dir.mktmpdir do |directory|
       File.binwrite(File.join(directory, "signed.pdf"), pdf)
-      Open3.capture2("pdftotext", "-upw", password, File.join(directory, "signed.pdf"), "-").first
+      pages = page ? ["-f", page.to_s, "-l", page.to_s] : []
+      Open3.capture2("pdftotext", "-upw", password, *pages, File.join(directory, "signed.pdf"), "-").first
     end
   end
 
@@ -262,18 +323,18 @@ class SigningTest < Minitest::Test
     end
   end
 
-  def qpdf_check(pdf)
+  def qpdf_check(pdf, *options)
     Dir.mktmpdir do |directory|
       File.binwrite(File.join(directory, "signed.pdf"), pdf)
-      Open3.capture2e("qpdf", "--check", File.join(directory, "signed.pdf")).first
+      Open3.capture2e("qpdf", *options, "--check", File.join(directory, "signed.pdf")).first
     end
   end
 
-  def pdfsig(pdf)
+  def pdfsig(pdf, *options)
     Dir.mktmpdir do |directory|
       path = File.join(directory, "signed.pdf")
       File.binwrite(path, pdf)
-      Open3.capture2e("pdfsig", path).first
+      Open3.capture2e("pdfsig", *options, path).first
     end
   end
 

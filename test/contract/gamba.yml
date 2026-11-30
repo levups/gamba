@@ -7,7 +7,7 @@ Gamba:
   ".eager_load!": []
   ".fill": [req pdf, opt values, key flatten, keyrest named]
   ".page_count": [req pdf]
-  ".sign": [req pdf, keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at]
+  ".sign": [req pdf, keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance, key password]
   ".split": [req pdf, key every]
 Gamba::Document:
   "#barcode": [req data, keyrest options]

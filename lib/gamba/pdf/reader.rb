@@ -52,10 +52,11 @@ module Gamba
         PREDICTOR_COLORS = 1..32
         STRAY_DELIMITERS = /(?:[\x00\t\n\f\r ]+|%[^\r\n]*|[)>\]{}])*/n
 
-        attr_reader :version, :trailer
+        attr_reader :version, :trailer, :decryption
 
-        def initialize(bytes)
+        def initialize(bytes, password: "")
           @bytes = bytes.b
+          @password = password
           @scanner = StringScanner.new(@bytes)
           @objects = {}
           @object_streams = {}
@@ -157,7 +158,7 @@ module Gamba
           raise Prawn::Errors::MalformedPDF, "The /Encrypt entry is not a dictionary" unless encryption.is_a?(Hash)
 
           @decryption = Decryption.new(encryption, Array(resolve(@trailer[:ID])).first.to_s.b,
-            (@trailer[:Encrypt].number if @trailer[:Encrypt].is_a?(Ref)))
+            (@trailer[:Encrypt].number if @trailer[:Encrypt].is_a?(Ref)), @password)
           @objects.clear
           @object_streams.clear
         end

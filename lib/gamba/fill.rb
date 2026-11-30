@@ -15,7 +15,7 @@ module Gamba
     MAX_FIELD_DEPTH = 32
     DEFAULT_SIZE = 10
 
-    # Draws field appearances with Gamba::Forms, its objects written by the fill.
+    # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
     class Appearances
       include Gamba::Forms
 

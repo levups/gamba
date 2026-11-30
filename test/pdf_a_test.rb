@@ -37,9 +37,13 @@ class PdfATest < Minitest::Test
       font "#{data}/fonts/DejaVuSans.ttf"
       text "Signed"
     end
+    unsigned = document.render
     document.sign(certificate:, key:)
 
+    assert_raises(Prawn::Errors::PdfAViolation) { Gamba.sign(unsigned, certificate:, key:, appearance: {at: [36, 140]}) }
     assert_valid_pdf_a document.render
+    assert_valid_pdf_a Gamba.sign(unsigned, certificate:, key:)
+    assert_valid_pdf_a Gamba.sign(document.render, certificate:, key:)
   end
 
   def test_images_transparency_gradients_and_links_stay_valid_pdf_a_3b
