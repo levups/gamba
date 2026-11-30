@@ -187,6 +187,11 @@ module Gamba
         height(prawn, width)
       end
 
+      # Whether the box is kept together but higher than a page, so that it breaks after all.
+      def too_high_to_keep?(_prawn, _width, _page_height)
+        false
+      end
+
       # What a container or the document calls: in a tagged document, the box flows or is painted within its
       # structure element (Gamba::Tagging), or as an artifact.
       def flow_tagged(prawn, cursor, left, width)
@@ -826,15 +831,18 @@ module Gamba
 
       # A stack breaks pages between its children, and a text among them between its lines; one given a height, or
       # kept together and no higher than a page, moves as one box. One kept together and higher than a page starts
-      # a page, unless it opens this one, and breaks as if it were not kept. A background or a border is drawn on each page around what it holds
-      # of the stack.
+      # a page, unless it opens this one or its start would not fit one anyway, and breaks as if it were not kept.
+      # A background or a border is drawn on each page around what it holds of the stack.
       def flow(prawn, cursor, left, width)
-        return super if moves_whole?(prawn, width, cursor.page_height) || (decorated? && cursor.fits?(height(prawn, width)))
+        page_height = cursor.page_height
+        return super if moves_whole?(prawn, width, page_height) || (decorated? && cursor.fits?(height(prawn, width)))
 
-        cursor.next_page if too_high_to_keep?(prawn, width, cursor.page_height) && !cursor.opening?
+        first_part = first_height(prawn, width, page_height)
+        if too_high_to_keep?(prawn, width, page_height) && !cursor.opening? && first_part <= page_height + FIT_TOLERANCE_POINTS
+          cursor.next_page
+        end
         return flow_children(prawn, cursor, left, width) unless decorated?
 
-        first_part = first_height(prawn, width, cursor.page_height) + @padding_bottom
         cursor.next_page unless cursor.at_page_top? || cursor.fits?(first_part)
         bounds = DecoratedBounds.new(prawn, self, left, width, @padding_top, @padding_bottom)
         bounds.start_part(cursor.y)
@@ -842,14 +850,22 @@ module Gamba
         bounds.end_part(cursor.y)
       end
 
-      # A page can start with the top of this stack's first child, unless the stack moves as one box.
+      # A page can start with the top of this stack's first child, unless the stack moves as one box. A decorated
+      # stack keeps its padding clear on every page: its bottom padding comes with that start, and its children
+      # have that much less of a page.
       def first_height(prawn, width, page_height)
         return height(prawn, width) if @children.empty? || moves_whole?(prawn, width, page_height)
 
-        # A decorated stack keeps its padding clear on every page: its children have that much less of one.
-        page_height -= @padding_top + @padding_bottom if decorated?
         first = @children.first
-        @padding_top + first.first_height(prawn, child_width(first, width), page_height)
+        return @padding_top + first.first_height(prawn, child_width(first, width), page_height) unless decorated?
+
+        inner_page_height = page_height - @padding_top - @padding_bottom
+        @padding_top + first.first_height(prawn, child_width(first, width), inner_page_height) + @padding_bottom
+      end
+
+      # A stack given a height never breaks: higher than a page, it raises.
+      def too_high_to_keep?(prawn, width, page_height)
+        @keep_together && !@fixed_height && height(prawn, width) > page_height + FIT_TOLERANCE_POINTS
       end
 
       private
@@ -877,15 +893,18 @@ module Gamba
       end
 
       # Children kept with the next go to the next page together with the start of the one after them, when this
-      # page is too short for all of it and a page is not.
+      # page is too short for all of it and a page is not. One kept but higher than a page ends the chain: only its
+      # start goes with them.
       def keep_with_what_follows(prawn, cursor, width, index)
         return if cursor.at_page_top? || (index.positive? && @children[index - 1].keep_with_next)
 
-        kept = @children[index..].take_while(&:keep_with_next)
+        page_height = cursor.page_height
+        kept = @children[index..].take_while do |child|
+          child.keep_with_next && !child.too_high_to_keep?(prawn, child_width(child, width), page_height)
+        end
         following = @children[index + kept.size]
         return if kept.empty? || following.nil?
 
-        page_height = cursor.page_height
         needed = kept.sum { |child| child.height(prawn, child_width(child, width)) + @gap } +
           following.first_height(prawn, child_width(following, width), page_height)
         cursor.next_page if !cursor.fits?(needed) && needed <= page_height + FIT_TOLERANCE_POINTS
@@ -907,11 +926,6 @@ module Gamba
 
       def moves_whole?(prawn, width, page_height)
         kept_whole? && !too_high_to_keep?(prawn, width, page_height)
-      end
-
-      # A stack given a height never breaks: higher than a page, it raises.
-      def too_high_to_keep?(prawn, width, page_height)
-        @keep_together && !@fixed_height && height(prawn, width) > page_height + FIT_TOLERANCE_POINTS
       end
 
       # From the top of the first child to the bottom of the last, whose aligned height follows the alignment.

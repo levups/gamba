@@ -156,6 +156,22 @@ class NativeLayoutTest < Minitest::Test
     end
   end
 
+  # Its top padding and a first child that fits a page but not below that padding would leave the new page empty:
+  # the stack starts where it is, and the child moves to the next page on its own.
+  def test_a_stack_kept_together_higher_than_a_page_does_not_open_one_its_start_would_leave_empty
+    document = Gamba.document do |yielded|
+      yielded.text "before"
+      yielded.stack(keep_together: true, padding: 30) do |outer|
+        outer.stack(keep_together: true) { |inner| 50.times { |index| inner.text "inner #{index}" } }
+        10.times { |index| outer.text "line #{index}" }
+      end
+    end
+    first_page, second_page = pages(document.to_s)
+
+    assert_equal %w[before], lines(first_page)
+    assert_equal "inner 0", lines(second_page).first
+  end
+
   # A chat transcript: each message a bubble kept whole, indented by a plain stack's padding. One higher than a
   # page is cut into parts, each with its background and its padding.
   def test_a_bubble_higher_than_a_page_breaks_with_its_background_drawn_around_each_part
@@ -203,10 +219,11 @@ class NativeLayoutTest < Minitest::Test
     sections = {
       "kept" => ->(document) { tall.call(document) },
       "kept with a caption" => ->(document) { tall.call(document, keep_with_next: true) && document.text("Caption") },
+      "decorated" => ->(document) { tall.call(document, padding: 30, background: "eeeeee") },
       "in a decorated stack" => ->(document) { document.stack(padding: 30, background: "eeeeee") { |section| tall.call(section) } }
     }
     sections.each do |name, section|
-      [0, 670].each do |room_taken|
+      [0, 632, 670, 690].each do |room_taken|
         document = Gamba.document do |yielded|
           yielded.text "before"
           yielded.prawn.move_down room_taken
