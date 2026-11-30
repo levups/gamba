@@ -512,7 +512,7 @@ require "gamba/prawn"
 
 Prawn::Document.generate("invoice.pdf", page_size: "A4", info: {Title: "Invoice"}) do
   font "DejaVuSans.ttf"
-  text "Invoice INV-2026-0001", size: 14, style: :bold
+  text "Invoice INV-2026-0001", size: 14
   table [%w[SKU Qty Price], %w[A-1 2 $10.00]], header: true
   number_pages "<page>/<total>", at: [bounds.right - 50, 0], width: 50, align: :right
 end
@@ -678,7 +678,36 @@ Prawn::Document.generate("report.pdf") do
 end
 ```
 
-The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API: tables, images, SVG and graphics go through it until the native API covers them. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+
+#### From Prawn code
+
+The [migration page](https://levups.github.io/gamba/migration.html) takes one invoice through three stages, each useful alone: switching the gem, native blocks inside the existing document, then the document written natively, with its size and render time at each. Call by call, Prawn’s API maps to the native one like this:
+
+| Prawn | Native |
+| --- | --- |
+| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `info` and `pdf_a` are the same keywords |
+| `text "…", style: :bold` | `document.text "…", weight: :bold`, and `italic: true` |
+| `font`, `font_size` and `fill_color`, set then reset | A `style`, or the attributes of one `text`; `register_font` for `font_families.update` |
+| `move_down`, `pad`, `indent` | The `gap` and `padding` of a stack |
+| `bounding_box`, `column_box`, `float` | `row` and `grid`, with a child’s `width` and `grow` |
+| `group`, or `start_new_page if cursor < …` | `keep_together: true` and `keep_with_next: true`; `page_break` for `start_new_page` |
+| `table [[…]]`, styled by row and column number | `document.table rows, columns: {…}`, styled by column name |
+| `repeat(:all)`, `number_pages` | `header` and `footer`, with `page.number` and `page.total` |
+| `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
+| `image`, `pdf_page`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document |
+
+SVG, vector graphics (`stroke`, `fill_rectangle`, `canvas`, `rotate`), text at a fixed position (`text_box`, `draw_text`), inline formatting and links (`formatted_text`, `inline_format`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+
+```ruby
+Gamba.document(page_size: "A4") do |document|
+  document.prawn.svg File.read("logo.svg"), width: 120, position: :right
+  document.text "Invoice INV-2026-0001", size: 18, weight: :bold
+  document.prawn.formatted_text [{text: "Pay online at "}, {text: "example.com/pay", link: "https://example.com/pay", color: "0000EE"}]
+  document.prawn.stroke_horizontal_rule
+  document.text "Thank you", align: :center
+end.write("invoice.pdf")
+```
 
 ### Tables
 
