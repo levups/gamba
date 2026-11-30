@@ -2,8 +2,24 @@
 
 ## [Unreleased]
 
+## [3.3.0] — 2026-11-30
+
+SVGs are boxes of Gamba's own API, texts take spans of their own style, words break at line ends in six languages, and `Gamba.sign` signs existing PDFs visibly and encrypted ones with their password.
+
 **New**
+- `svg` places an SVG as a box of Gamba's own API, on the document and in stacks, rows, grids, headers and footers: from markup, a path, an IO or an Active Storage attachment, sized like an image (`width:` or `height:` keeps its proportions, both fit it within them) and aligned with `align:`. Web requests stay off unless `enable_web_requests: true`, and `warnings: :raise` or `:ignore` replaces the warning on what it could not draw.
+- `hyphenate: "en"` breaks words at the end of lines with TeX's hyphenation patterns, for English, French, German, Spanish, Italian and Dutch, on `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of`; `hyphenate: true` takes the document's `lang:`. A broken word ends with a soft hyphen, so copied text gives back the whole word. Prawn's API leaves it off unless asked.
+- `Gamba.sign` takes `appearance:` to show the signature in a box on the page it names, as a document's `sign` does.
+- `Gamba.sign(pdf, password:)` signs an encrypted PDF with its user or owner password, RC4 or AES; what it appends is encrypted with the file's own key.
 - `text` takes spans in place of a string, `["Lane ", {text: "12", size: 20, weight: :bold}]`: each span is a string, or a hash of its text and the `font`, `size`, `weight`, `italic` or `color` it changes, and they draw what Prawn's `inline_format` draws from the same words in markup. A span can drop its text's bold or italic, and one given a size keeps it when its text shrinks, as in Prawn.
+
+**Changed**
+- Gamba's own API hyphenates a text whose `lang:`, or the document's, has patterns: native documents that set `lang:` may break lines differently. `hyphenate: false` keeps a text's words whole.
+- SVG stylesheets are read by Gamba itself: the gem no longer depends on `css_parser` and `addressable`, and loads 24 fewer files.
+
+**Fixed**
+- An SVG stylesheet whose `@import` path holds a colon no longer raises `Addressable::URI::InvalidURIError`, and a selector such as `1` no longer raises `REXML::ParseException`: the import goes to the loaders, which warn, and the selector matches nothing.
+- `assert_pdf_text` finds text holding `€`, any other character outside ASCII, `&`, `<` or `"`, which it never matched.
 
 ## [3.2.0] — 2026-11-30
 
@@ -218,7 +234,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/levups/gamba/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/levups/gamba/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/levups/gamba/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/levups/gamba/compare/v2.3.0...v3.0.0
