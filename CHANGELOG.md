@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**New**
+- `text` takes spans in place of a string, `["Lane ", {text: "12", size: 20, weight: :bold}]`: each span is a string, or a hash of its text and the `font`, `size`, `weight`, `italic` or `color` it changes, and they draw what Prawn's `inline_format` draws from the same words in markup. A span can drop its text's bold or italic, and one given a size keeps it when its text shrinks, as in Prawn.
+
 ## [3.2.0] — 2026-11-30
 
 A stack kept together that is taller than a page splits across pages instead of failing the document.
