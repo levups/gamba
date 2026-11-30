@@ -261,14 +261,14 @@ module Gamba
       OVERFLOWS = %i[shrink_to_fit].freeze
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
-      def initialize(string, font:, font_options:, color:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
+      def initialize(fragments:, font:, font_options:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
         min_size: nil, bookmarks: nil, **)
         super(**)
         raise ArgumentError, "overflow is #{overflow.inspect}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
 
         @bookmarks = bookmarks if HEADINGS.include?(role)
-        @fragments = [color ? {text: string, color:} : {text: string}]
+        @fragments = fragments
         @font = font
         @font_options = font_options
         @text_options = text_options
@@ -441,7 +441,7 @@ module Gamba
       end
 
       def description
-        "the text #{@fragments.first[:text][0, 30].inspect}"
+        "the text #{@fragments.sum("") { _1[:text] }[0, 30].inspect}"
       end
 
       # Prawn's font answers the font, not what its block returns.
@@ -701,8 +701,8 @@ module Gamba
         @children = []
       end
 
-      def text(string, style: nil, width: nil, grow: nil, **attributes)
-        add(Text.new(string, width:, grow:, **@styles.text_arguments(style, attributes)))
+      def text(content, style: nil, width: nil, grow: nil, **attributes)
+        add(Text.new(width:, grow:, **@styles.text_arguments(content, style, attributes)))
       end
 
       # Draws the decoration under what the page's content stream holds from offset on, in the graphic state the
@@ -1158,6 +1158,10 @@ module Gamba
       TEXT_ATTRIBUTES = %i[font size weight italic color align leading widows orphans keep_with_next role lang overflow min_size].freeze
       # Attributes of the paragraph's place on the page, not of its glyphs: the layout reads them, Prawn does not.
       LAYOUT_ATTRIBUTES = %i[widows orphans keep_with_next role lang overflow min_size].freeze
+      # What a span of a text can change: its glyphs, not its lines.
+      SPAN_ATTRIBUTES = %i[text font size weight italic color].freeze
+      # Prawn's styles of a fragment, by the face they draw it in.
+      FRAGMENT_STYLES = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       FONT_STYLES = %i[normal bold italic bold_italic].freeze
       DEFAULT_STYLE = :default
 
@@ -1199,8 +1203,9 @@ module Gamba
         @attributes_by_name.fetch(DEFAULT_STYLE, {}).slice(:font, :size, :color)
       end
 
-      # The font to set around the text, if any, and the options of the Prawn call.
-      def text_arguments(style, attributes)
+      # The font to set around the text, if any, its fragments and the options of the Prawn call. The content is a
+      # string, or an array of spans: strings, or hashes of a text and the attributes it changes.
+      def text_arguments(content, style, attributes)
         self.class.check_options(attributes, TEXT_ATTRIBUTES)
         attributes = {**@attributes_by_name.fetch(DEFAULT_STYLE, {}), **named(style), **attributes}
         layout = attributes.slice(*LAYOUT_ATTRIBUTES)
@@ -1209,8 +1214,13 @@ module Gamba
         font_options = single_face?(font) ? {features: @default_font_features} : {}
         color = attributes.delete(:color)
         text_options = text_options(attributes)
-        check_face(font, text_options[:style])
-        {font:, font_options:, color:, text_options:, bookmarks: @bookmarks, **layout}
+        fragments = if content.is_a?(Array)
+          span_fragments(content, font, color, text_options.delete(:style))
+        else
+          check_face(font, text_options[:style])
+          [{text: content, color:}.compact]
+        end
+        {fragments:, font:, font_options:, text_options:, bookmarks: @bookmarks, **layout}
       end
 
       # A font given by its file, or by the name of one standard face (Courier-Bold), rather than a family.
@@ -1274,6 +1284,27 @@ module Gamba
         @attributes_by_name.fetch(name) do
           raise ArgumentError, "unknown style #{name.inspect}#{Gamba::Suggestion.for(name, @attributes_by_name.keys)}: " \
             "defined styles are #{@attributes_by_name.keys.map(&:inspect).join(", ")}"
+        end
+      end
+
+      # Prawn's fragments, each with its weight and slant written out, the text's unless the span gives its own: a
+      # fragment without them would take the text's style from the box, and a span could not drop the text's bold.
+      # A span given a size keeps it when the text shrinks, as a fragment does in Prawn.
+      def span_fragments(spans, font, color, text_font_style)
+        raise ArgumentError, "the spans are empty: give at least one, a String or a Hash with text:" if spans.empty?
+
+        text_bold = text_font_style.to_s.include?("bold")
+        text_italic = text_font_style.to_s.include?("italic")
+        spans.map do |span|
+          span = {text: span} if span.is_a?(String)
+          unless span.is_a?(Hash) && span[:text].is_a?(String)
+            raise ArgumentError, "a span is #{span.inspect}: give a String, or a Hash with text: and the attributes it changes"
+          end
+
+          self.class.check_options(span, SPAN_ATTRIBUTES)
+          font_style = self.class.font_style(span.fetch(:weight) { text_bold ? :bold : :normal }, span.fetch(:italic, text_italic))
+          check_face(span[:font] || font, font_style)
+          {text: span[:text], font: span[:font]&.to_s, size: span[:size], color: span[:color] || color, styles: FRAGMENT_STYLES.fetch(font_style)}.compact
         end
       end
 
