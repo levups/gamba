@@ -39,7 +39,7 @@ module Gamba
         @opening || at_page_top?
       end
 
-      # What a box has from the top of a page: a stack kept together and higher is split.
+      # What a box has from the top of a page.
       def page_height
         bounds = @prawn.bounds
         @page_top - (bounds.stretchy? ? @prawn.margin_box.absolute_bottom : bounds.absolute_bottom)
@@ -183,7 +183,7 @@ module Gamba
       end
 
       # The least of this box that can start a page of page_height: all of it, unless it can be split.
-      def first_height(prawn, width, _page_height = nil)
+      def first_height(prawn, width, _page_height)
         height(prawn, width)
       end
 
@@ -360,7 +360,7 @@ module Gamba
       end
 
       # A page can start with this paragraph's first `orphans` lines, or with all of it when it is shorter.
-      def first_height(prawn, width, _page_height = nil)
+      def first_height(prawn, width, _page_height)
         height(prawn, width)
         bottoms = @measured_box.line_bottoms
         return height(prawn, width) if bottoms.size <= @orphans
@@ -834,11 +834,9 @@ module Gamba
       # one and breaks as if it were not kept. A background or a border is drawn on each page around what it holds
       # of the stack.
       def flow(prawn, cursor, left, width)
-        if too_high_to_keep?(prawn, width, cursor.page_height)
-          cursor.next_page unless cursor.opening?
-        elsif kept_whole? || (decorated? && cursor.fits?(height(prawn, width)))
-          return super
-        end
+        return super if moves_whole?(prawn, width, cursor.page_height) || (decorated? && cursor.fits?(height(prawn, width)))
+
+        cursor.next_page if too_high_to_keep?(prawn, width, cursor.page_height) && !cursor.opening?
         return flow_children(prawn, cursor, left, width) unless decorated?
 
         first_part = first_height(prawn, width, cursor.page_height) + @padding_bottom
@@ -850,8 +848,8 @@ module Gamba
       end
 
       # A page can start with the top of this stack's first child, unless the stack moves as one box.
-      def first_height(prawn, width, page_height = nil)
-        return height(prawn, width) if @children.empty? || (kept_whole? && !too_high_to_keep?(prawn, width, page_height))
+      def first_height(prawn, width, page_height)
+        return height(prawn, width) if @children.empty? || moves_whole?(prawn, width, page_height)
 
         first = @children.first
         @padding_top + first.first_height(prawn, child_width(first, width), page_height)
@@ -929,9 +927,13 @@ module Gamba
         @keep_together || @fixed_height
       end
 
+      def moves_whole?(prawn, width, page_height)
+        kept_whole? && !too_high_to_keep?(prawn, width, page_height)
+      end
+
       # A stack given a height never breaks: higher than a page, it raises.
       def too_high_to_keep?(prawn, width, page_height)
-        @keep_together && !@fixed_height && page_height && height(prawn, width) > page_height + FIT_TOLERANCE_POINTS
+        @keep_together && !@fixed_height && height(prawn, width) > page_height + FIT_TOLERANCE_POINTS
       end
 
       # From the top of the first child to the bottom of the last, whose aligned height follows the alignment.

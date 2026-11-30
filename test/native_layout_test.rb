@@ -172,14 +172,14 @@ class NativeLayoutTest < Minitest::Test
         end
       end
     end
-    contents = page_contents(document.to_s)
-
-    first_page, second_page = pages(document.to_s)
+    pdf = document.to_s
+    first_page, second_page = pages(pdf)
 
     assert_equal ["message 0 line 0", "message 0 line 1"], lines(first_page)
     assert_equal "message 1 line 0", lines(second_page).first
-    assert_equal [1, 1, 2], contents.map { _1.scan(/^h\nf$/).size }
-    assert_nil with_file(document.to_s) { |path| Oracle.invalidity(path) }
+    # One rounded background per part: message 0 on page 1, message 1 on pages 2 and 3, message 2 on page 3.
+    assert_equal [1, 1, 2], page_contents(pdf).map { _1.scan(/^h\nf$/).size }
+    assert_nil with_file(pdf) { |path| Oracle.invalidity(path) }
   end
 
   def test_a_stack_kept_together_inside_one_higher_than_a_page_still_moves_whole
