@@ -123,6 +123,14 @@ Ligatures and kerning from OpenType fonts, per font:
 font "Inter.ttf", features: %i[liga kern]
 ```
 
+Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
+and in Gamba's for every text whose language, its `lang` or the document's, has patterns (`hyphenate: false` keeps
+its words whole):
+
+```ruby
+text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
+```
+
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
 data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
 which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your

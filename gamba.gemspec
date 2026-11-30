@@ -20,10 +20,7 @@ Gem::Specification.new do |spec|
   }
   spec.licenses = %w[Nonstandard GPL-2.0-only GPL-3.0-only MIT]
   spec.required_ruby_version = ">= 3.3"
-  # css_parser joins @import paths with addressable, which before 2.9.1 took quadratic time on dot segments.
-  spec.add_dependency "addressable", ">= 2.9.1", "< 3"
-  spec.add_dependency "css_parser", ">= 1.17.1", "< 4"
   spec.add_dependency "matrix", "~> 0.4"
   spec.add_dependency "rexml", ">= 3.4.2", "< 4"
-  spec.files = Dir["lib/**/*.rb", "sig/**/*.rbs", "data/**/*", "LICENSE", "LICENSE-prawn-svg", "COPYING", "GPLv2", "GPLv3", "README.md", "CHANGELOG.md"]
+  spec.files = Dir["lib/**/*.rb", "sig/**/*.rbs", "data/**/*", "LICENSE", "LICENSE-prawn-svg", "LICENSE-css_parser", "COPYING", "GPLv2", "GPLv3", "README.md", "CHANGELOG.md"]
 end
