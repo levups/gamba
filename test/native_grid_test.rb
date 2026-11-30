@@ -92,6 +92,15 @@ class NativeGridTest < Minitest::Test
     assert_equal [0, 2], lines_by_page(kept.to_s)
   end
 
+  def test_a_grid_kept_together_higher_than_a_page_opens_the_next_one_and_breaks_between_its_lines
+    document = Gamba.document do |yielded|
+      yielded.text "before"
+      yielded.grid(columns: 2, background: "eeeeee", keep_together: true) { |grid| 120.times { |index| grid.text "cell #{index}" } }
+    end
+
+    assert_equal [1, 51, 9], lines_by_page(document.to_s)
+  end
+
   def test_a_grid_is_a_box_like_the_others
     document = Gamba.document(margin: 50, page_size: [600, 400]) do |yielded|
       yielded.row(gap: 20) do |row|

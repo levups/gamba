@@ -12,6 +12,7 @@ module Gamba
     # The top of the next box on the current page, in absolute coordinates.
     class Cursor
       attr_accessor :y
+      attr_writer :opening
 
       def initialize(prawn)
         @prawn = prawn
@@ -32,7 +33,13 @@ module Gamba
         y == @page_top
       end
 
-      # What a box has from the top of a page: more cannot be kept together.
+      # Whether the next box opens its page: above it are only the top padding of the stacks holding it and the
+      # boxes kept with it.
+      def opening?
+        @opening || at_page_top?
+      end
+
+      # What a box has from the top of a page: a stack kept together and higher is split.
       def page_height
         bounds = @prawn.bounds
         @page_top - (bounds.stretchy? ? @prawn.margin_box.absolute_bottom : bounds.absolute_bottom)
@@ -175,9 +182,14 @@ module Gamba
         false
       end
 
-      # The least of this box that can start a page: all of it, unless it can be split.
-      def first_height(prawn, width)
+      # The least of this box that can start a page of page_height: all of it, unless it can be split.
+      def first_height(prawn, width, _page_height = nil)
         height(prawn, width)
+      end
+
+      # Whether the box starts on a page of its own, unless what is above it there is kept with it.
+      def opens_page?(_prawn, _width, _page_height)
+        false
       end
 
       # What a container or the document calls: in a tagged document, the box flows or is painted within its
@@ -348,7 +360,7 @@ module Gamba
       end
 
       # A page can start with this paragraph's first `orphans` lines, or with all of it when it is shorter.
-      def first_height(prawn, width)
+      def first_height(prawn, width, _page_height = nil)
         height(prawn, width)
         bottoms = @measured_box.line_bottoms
         return height(prawn, width) if bottoms.size <= @orphans
@@ -817,35 +829,57 @@ module Gamba
         end
       end
 
-      # A stack breaks pages between its children, and a text among them between its lines; one kept together or
-      # given a height moves as one box. A background or a border is drawn on each page around what it holds of
-      # the stack.
+      # A stack breaks pages between its children, and a text among them between its lines; one given a height, or
+      # kept together and no higher than a page, moves as one box. One kept together and higher than a page opens
+      # one and breaks as if it were not kept. A background or a border is drawn on each page around what it holds
+      # of the stack.
       def flow(prawn, cursor, left, width)
-        return super if kept_whole? || (decorated? && cursor.fits?(height(prawn, width)))
+        if too_high_to_keep?(prawn, width, cursor.page_height)
+          cursor.next_page unless cursor.opening?
+        elsif kept_whole? || (decorated? && cursor.fits?(height(prawn, width)))
+          return super
+        end
         return flow_children(prawn, cursor, left, width) unless decorated?
 
-        cursor.next_page unless cursor.at_page_top? || cursor.fits?(first_height(prawn, width) + @padding_bottom)
+        first_part = first_height(prawn, width, cursor.page_height) + @padding_bottom
+        cursor.next_page unless cursor.at_page_top? || cursor.fits?(first_part)
         bounds = DecoratedBounds.new(prawn, self, left, width, @padding_top, @padding_bottom)
         bounds.start_part(cursor.y)
         cursor.within(bounds) { flow_children(prawn, cursor, left, width) }
         bounds.end_part(cursor.y)
       end
 
-      # A page can start with the top of this stack's first child, unless the stack is kept together.
-      def first_height(prawn, width)
-        return height(prawn, width) if kept_whole? || @children.empty?
+      # A page can start with the top of this stack's first child, unless the stack moves as one box.
+      def first_height(prawn, width, page_height = nil)
+        return height(prawn, width) if @children.empty? || (kept_whole? && !too_high_to_keep?(prawn, width, page_height))
 
         first = @children.first
-        @padding_top + first.first_height(prawn, child_width(first, width))
+        @padding_top + first.first_height(prawn, child_width(first, width), page_height)
+      end
+
+      # A stack too high to be kept together opens a page, and so does one that starts with such a stack.
+      def opens_page?(prawn, width, page_height)
+        return true if too_high_to_keep?(prawn, width, page_height)
+        return false if kept_whole? || @children.empty?
+
+        first = @children.first
+        first.opens_page?(prawn, child_width(first, width), page_height)
       end
 
       private
 
+      # The first child opens its page when the stack does; another one when it starts the page, or when the child
+      # before is kept with it and opened it.
       def flow_children(prawn, cursor, left, width)
+        opening = cursor.opening?
         cursor.y -= @padding_top
         @children.each_with_index do |child, index|
-          cursor.y -= @gap unless index.zero? || cursor.at_page_top?
-          keep_with_what_follows(prawn, cursor, width, index)
+          unless index.zero?
+            cursor.y -= @gap unless cursor.at_page_top?
+            opening &&= @children[index - 1].keep_with_next
+          end
+          keep_with_what_follows(prawn, cursor, width, index, opening)
+          cursor.opening = (opening ||= cursor.at_page_top?)
           child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
         end
         # The bottom padding of a plain stack ends with the page, so that a decorated stack holding it is not drawn
@@ -860,17 +894,25 @@ module Gamba
       end
 
       # Children kept with the next go to the next page together with the start of the one after them, when this
-      # page is too short for all of it and a page is not.
-      def keep_with_what_follows(prawn, cursor, width, index)
+      # page is too short for all of it and a page is not. Before a box that opens a page, they open the next one
+      # unless they open this one.
+      def keep_with_what_follows(prawn, cursor, width, index, opening)
         return if cursor.at_page_top? || (index.positive? && @children[index - 1].keep_with_next)
 
         kept = @children[index..].take_while(&:keep_with_next)
         following = @children[index + kept.size]
         return if kept.empty? || following.nil?
 
+        following_width = child_width(following, width)
+        page_height = cursor.page_height
+        if following.opens_page?(prawn, following_width, page_height)
+          cursor.next_page unless opening
+          return
+        end
+
         needed = kept.sum { |child| child.height(prawn, child_width(child, width)) + @gap } +
-          following.first_height(prawn, child_width(following, width))
-        cursor.next_page if !cursor.fits?(needed) && needed <= cursor.page_height + FIT_TOLERANCE_POINTS
+          following.first_height(prawn, following_width, page_height)
+        cursor.next_page if !cursor.fits?(needed) && needed <= page_height + FIT_TOLERANCE_POINTS
       end
 
       def measure(prawn, width)
@@ -885,6 +927,11 @@ module Gamba
 
       def kept_whole?
         @keep_together || @fixed_height
+      end
+
+      # A stack given a height never breaks: higher than a page, it raises.
+      def too_high_to_keep?(prawn, width, page_height)
+        @keep_together && !@fixed_height && page_height && height(prawn, width) > page_height + FIT_TOLERANCE_POINTS
       end
 
       # From the top of the first child to the bottom of the last, whose aligned height follows the alignment.
@@ -918,7 +965,7 @@ module Gamba
       end
 
       def description
-        @fixed_height ? "a stack given a height" : "a stack kept together"
+        "a stack given a height"
       end
 
       def child_width(child, width)
@@ -1026,7 +1073,7 @@ module Gamba
       end
 
       def description
-        @fixed_height ? "a grid given a height" : "a grid kept together"
+        "a grid given a height"
       end
 
       def grid_gaps(gap)
