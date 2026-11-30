@@ -18,6 +18,9 @@ module Gamba
     POSITION_PRECISION_DIGITS = 2
     # Same character, font and size, at most this far apart: positions round to 0.01 on either side of a boundary.
     POSITION_TOLERANCE = 0.0101
+    # MuPDF's stext writes a character outside ASCII as a numeric reference, and &, <, > and " by name.
+    XML_ENTITY = /&(?:#x(\h+)|#(\d+)|(amp|lt|gt|quot|apos));/
+    CHARACTER_BY_ENTITY = {"amp" => "&", "lt" => "<", "gt" => ">", "quot" => '"', "apos" => "'"}.freeze
     RENDERERS = {"MuPDF" => :rasterize, "Poppler" => :rasterize_with_poppler}.freeze
     QPDF_WARNINGS_EXIT_STATUS = 3
     TOOLS = {
@@ -179,10 +182,21 @@ module Gamba
               font = [value_by_name.fetch("name").sub(/\A[A-Z]{6}\+/, ""), value_by_name.fetch("size").to_f.round(POSITION_PRECISION_DIGITS)]
             else
               position = value_by_name.fetch_values("x", "y").map { _1.to_f.round(POSITION_PRECISION_DIGITS) }
-              glyphs << [value_by_name.fetch("c"), *font, *position]
+              glyphs << [unescape(value_by_name.fetch("c")), *font, *position]
             end
           end
           Page.new(size: page[/width="[^"]*" height="[^"]*"/], glyphs:)
+        end
+      end
+
+      def unescape(character)
+        character.gsub(XML_ENTITY) do
+          hexadecimal, decimal, name = Regexp.last_match.captures
+          if name
+            CHARACTER_BY_ENTITY.fetch(name)
+          else
+            (hexadecimal&.hex || decimal.to_i).chr(Encoding::UTF_8)
+          end
         end
       end
 
