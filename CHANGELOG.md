@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [3.2.0] — 2026-11-30
+
+A stack kept together that is taller than a page splits across pages instead of failing the document.
+
+**Changed**
+- A `keep_together: true` stack taller than an empty page no longer raises `CannotFit`: it behaves like CSS's `break-inside: avoid`, kept whole whenever it fits, otherwise starting on a new page and breaking there, its background, border and radius drawn around each part. Boxes kept with it by `keep_with_next:` stay right above its first lines. A stack or grid given a `height:` still never breaks, and a row never breaks: indent such a stack with a plain stack's padding instead.
+
+**Fixed**
+- A heading kept with a stack that has a background or a border counts that stack's bottom padding, so it no longer stays alone at the bottom of a page when only that padding is missing.
+
 ## [3.1.0] — 2026-11-30
 
 Native boxes take a fixed height, align their content vertically, shrink their text to fit and round their corners, so a label of fixed zones is drawn without Prawn's grid and bounding boxes.
@@ -205,7 +215,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/levups/gamba/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/levups/gamba/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/levups/gamba/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/levups/gamba/compare/v2.2.0...v2.3.0
