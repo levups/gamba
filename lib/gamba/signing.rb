@@ -28,7 +28,10 @@ module Gamba
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
       raise tagging_violation, "#{tagging_standard} tags signature fields as Form elements, which Gamba does not do yet" if tagged?
 
-      @signing = signing.merge(appearance: appearance && signature_box(appearance))
+      box = appearance && Signing.box(appearance)
+      raise Prawn::Errors::PdfAViolation, "PDF/A embeds every font, and a visible signature draws in Helvetica: sign without appearance" if box && pdf_a?
+
+      @signing = signing.merge(appearance: box)
       self
     end
 
@@ -57,6 +60,32 @@ module Gamba
       value[:Location] = text(signing[:location]) if signing[:location]
       value[:ContactInfo] = text(signing[:contact]) if signing[:contact]
       value
+    end
+
+    # The box an appearance option describes: its page, its rectangle in the page's default space and its text size.
+    def self.box(appearance)
+      raise ArgumentError, "appearance is #{appearance.inspect}: give {page:, at: [x, y], width:, height:}" unless appearance.is_a?(Hash)
+
+      unknown = appearance.keys - %i[page at width height size]
+      raise ArgumentError, "unknown appearance option#{"s" if unknown.size > 1} #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+
+      page = appearance.fetch(:page, 1)
+      x, y = appearance.fetch(:at) { raise ArgumentError, "appearance needs at: [x, y], its top left corner" }
+      width = appearance.fetch(:width, 180)
+      height = appearance.fetch(:height, 50)
+      unless page.is_a?(Integer) && page.positive? && [x, y, width, height].all?(Numeric) && width.positive? && height.positive?
+        raise ArgumentError, "appearance takes a page from 1, numbers for at:, and a width and height above 0"
+      end
+
+      {page:, rect: [x, y - height, x + width, y], width:, height:, size: appearance.fetch(:size, 8)}
+    end
+
+    # The signer, the time and what viewers show of the signature, one per line in the box.
+    def self.appearance_text(signing)
+      lines = ["Signed by #{common_name(signing[:certificate]) || signing[:certificate].subject}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      lines << "Reason: #{signing[:reason]}" if signing[:reason]
+      lines << "Location: #{signing[:location]}" if signing[:location]
+      lines.join("\n")
     end
 
     def self.common_name(certificate)
@@ -108,7 +137,6 @@ module Gamba
 
       @signature_reference ||= begin
         signing = @signing
-        common_name = Signing.common_name(signing[:certificate])
         signature = ref!(Signing.dictionary(signing))
         box = signing[:appearance]
         raise ArgumentError, "appearance page is #{box[:page]}: the document has #{pages.size}" if box && box[:page] > pages.size
@@ -116,7 +144,7 @@ module Gamba
         first_page = pages[(box ? box[:page] : 1) - 1].dictionary
         widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(signature_field_name), V: signature,
           Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: first_page)
-        widget.data[:AP] = {N: signature_appearance(box, common_name)} if box
+        widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
         (first_page.data[:Annots] ||= []) << widget
         form = (@root.data[:AcroForm] ||= ref!(Fields: [])).data
         (form[:Fields] ||= []) << widget
@@ -130,34 +158,6 @@ module Gamba
       fields = @root.data[:AcroForm]&.data&.fetch(:Fields, nil) || []
       names = fields.map { (_1.is_a?(PDF::Core::Reference) ? _1.data : _1)[:T].to_s }
       Signing.free_field_name(names)
-    end
-
-    # The box an appearance option describes, checked when sign is called.
-    def signature_box(appearance)
-      raise ArgumentError, "appearance is #{appearance.inspect}: give {page:, at: [x, y], width:, height:}" unless appearance.is_a?(Hash)
-
-      unknown = appearance.keys - %i[page at width height size]
-      raise ArgumentError, "unknown appearance option#{"s" if unknown.size > 1} #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
-      raise Prawn::Errors::PdfAViolation, "PDF/A embeds every font, and a visible signature draws in Helvetica: sign without appearance" if pdf_a?
-
-      page = appearance.fetch(:page, 1)
-      x, y = appearance.fetch(:at) { raise ArgumentError, "appearance needs at: [x, y], its top left corner" }
-      width = appearance.fetch(:width, 180)
-      height = appearance.fetch(:height, 50)
-      unless page.is_a?(Integer) && page.positive? && [x, y, width, height].all?(Numeric) && width.positive? && height.positive?
-        raise ArgumentError, "appearance takes a page from 1, numbers for at:, and a width and height above 0"
-      end
-
-      {page:, rect: [x, y - height, x + width, y], width:, height:, size: appearance.fetch(:size, 8)}
-    end
-
-    # The signer, the time and what viewers show of the signature, one per line in the box.
-    def signature_appearance(box, common_name)
-      signing = @signing
-      lines = ["Signed by #{common_name || signing[:certificate].subject}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
-      lines << "Reason: #{signing[:reason]}" if signing[:reason]
-      lines << "Location: #{signing[:location]}" if signing[:location]
-      text_field_appearance(lines.join("\n"), box[:width], box[:height], box[:size], multiline: true)
     end
 
     # The byte range around the signature's hexadecimal string, then the signature of those bytes in its place.

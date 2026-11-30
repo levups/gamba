@@ -3,7 +3,8 @@
 module Gamba
   # Signs a PDF written elsewhere by an incremental update (ISO 32000-1 §7.5.6): its bytes stay as they are, a
   # signature already there among them, and the signature, its field, the page holding it and the form are appended
-  # after them with a cross-reference section of their own, a table or a stream as the file's last one is.
+  # after them with a cross-reference section of their own, a table or a stream as the file's last one is. An
+  # encrypted file's appended objects are encrypted with its key, the signature's Contents left in clear (§7.6.2).
   class IncrementalSignature
     # A reference to an object of the source, written with its generation.
     class SourceReference < PDF::Core::Reference
@@ -17,33 +18,65 @@ module Gamba
       end
     end
 
-    def initialize(signing)
+    # The signature options of Signing.options, the appearance's box of Signing.box or nil, and the password that
+    # opens an encrypted PDF.
+    def initialize(signing, appearance: nil, password: "")
       @signing = signing
+      @box = appearance
+      @password = password
     end
 
     def call(pdf)
       bytes = (pdf.respond_to?(:read) ? pdf.read : pdf.to_s).b
-      @reader = PDF::Core::Reader.new(bytes)
-      raise ArgumentError, "Gamba does not sign encrypted PDFs yet: sign it before encrypting it" if @reader.trailer[:Encrypt]
+      @reader = PDF::Core::Reader.new(bytes, password: @password)
+      @decryption = @reader.decryption
+      raise Prawn::Errors::EncryptedPDF, "this PDF's permissions forbid adding a signature: give its owner password" if @decryption && !@decryption.permits_signing?
 
-      page_reference, = @reader.pages.first || raise(ArgumentError, "a PDF to sign needs a page")
+      pages = @reader.pages
+      raise ArgumentError, "a PDF to sign needs a page" if pages.empty?
+
+      raise Prawn::Errors::PdfAViolation, "PDF/A embeds every font, and a visible signature draws in Helvetica: sign without appearance" if @box && pdf_a?
+
+      page_number = @box ? @box[:page] : 1
+      raise ArgumentError, "appearance page is #{page_number}: the PDF has #{pages.size}" if page_number > pages.size
+
+      page_reference, = pages[page_number - 1]
       raise Prawn::Errors::MalformedPDF, "the PDF's pages are not objects of their own" unless page_reference.is_a?(PDF::Core::Reader::Ref)
 
       @next_number = @reader.next_object_number
       @written = {}
-      signature_number = append(Signing.dictionary(@signing))
-      widget = {Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(field_name), V: reference(signature_number),
-                Rect: [0, 0, 0, 0], F: Signing::SIGNATURE_WIDGET_FLAGS, P: SourceReference.new(page_reference)}
+      @signature_number = append(Signing.dictionary(@signing))
+      widget = {Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(field_name), V: reference(@signature_number),
+                Rect: @box ? @box[:rect] : [0, 0, 0, 0], F: Signing::SIGNATURE_WIDGET_FLAGS, P: SourceReference.new(page_reference)}
+      widget[:AP] = {N: appearance} if @box
       widget_reference = reference(append(widget))
       add_annotation(page_reference, widget_reference)
       add_field(widget_reference)
       raise Prawn::Errors::MalformedPDF, "the PDF's cross-reference data is damaged: repair it before signing" if @reader.rebuilt?
 
       update = write_update(bytes)
-      Signing.fill(update, signature_number, @signing, from: bytes.bytesize)
+      Signing.fill(update, @signature_number, @signing, from: bytes.bytesize)
     end
 
     private
+
+    # The signer, the time, the reason and the location in a form drawn as Gamba draws a document's.
+    def appearance
+      drawing = Fill::Appearances.new do |dictionary, content|
+        reference(append(content ? PDF::Core::Reader::Stream.new(dictionary:, data: content) : dictionary))
+      end
+      drawing.text(Signing.appearance_text(@signing), @box[:width], @box[:height], @box[:size], multiline: true, cells: nil)
+    end
+
+    # Whether the XMP metadata declares a PDF/A part.
+    def pdf_a?
+      metadata = @reader.resolve(@reader.catalog[:Metadata])
+      metadata.is_a?(PDF::Core::Reader::Stream) && @reader.decoded(metadata).include?("pdfaid:part")
+    rescue PDF::Core::Reader::LimitExceeded
+      raise
+    rescue Prawn::Errors::MalformedPDF # metadata in a filter the reader does not decode: no PDF/A declaration read
+      false
+    end
 
     # A free field name: Signature1, or the first one after the fields the form has.
     def field_name
@@ -135,11 +168,28 @@ module Gamba
       offsets = {}
       @written.sort.each do |number, (generation, value)|
         offsets[number] = [update.bytesize, generation]
-        update << "#{number} #{generation} obj\n#{serialize(value)}\nendobj\n"
+        update << "#{number} #{generation} obj\n" << object_body(number, generation, value) << "\nendobj\n"
       end
-      trailer = @reader.trailer.slice(:Root, :Info, :ID).merge(Size: @next_number, Prev: last_cross_reference_offset(bytes))
+      trailer = @reader.trailer.slice(:Root, :Info, :ID, :Encrypt).merge(Size: @next_number, Prev: last_cross_reference_offset(bytes))
       cross_reference_stream?(bytes) ? write_cross_reference_stream(update, offsets, trailer) : write_cross_reference_table(update, offsets, trailer)
       update
+    end
+
+    # A stream compressed, then encrypted with its strings when the file is; the signature's Contents in clear.
+    def object_body(number, generation, value)
+      if value.is_a?(PDF::Core::Reader::Stream)
+        data = Zlib::Deflate.deflate(value.data)
+        dictionary = value.dictionary.merge(Filter: :FlateDecode)
+        if @decryption
+          data = @decryption.encrypt_stream(data, number, generation)
+          dictionary = @decryption.encrypt_strings(dictionary, number, generation)
+        end
+        return "#{serialize(dictionary.merge(Length: data.bytesize))}\nstream\n".b << data << "\nendstream"
+      end
+      return serialize(value) unless @decryption
+
+      encrypted = @decryption.encrypt_strings(value, number, generation)
+      serialize((number == @signature_number) ? encrypted.merge(Contents: value[:Contents]) : encrypted)
     end
 
     def last_cross_reference_offset(bytes)
