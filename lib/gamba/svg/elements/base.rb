@@ -245,7 +245,7 @@ module Gamba
       state.computed_properties.compute_properties(@properties)
     end
 
-    # As css_parser reads them, in linear time: see Prawn::SVG::LinearParsing.
+    # As css_parser read them for prawn-svg, in linear time: see Prawn::SVG::LinearParsing.
     def parse_css_declarations(declarations)
       Prawn::SVG::LinearParsing.strip_lines(declarations)
         .split(/[;$]+/m)
