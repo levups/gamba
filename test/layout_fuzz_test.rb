@@ -39,7 +39,7 @@ class LayoutFuzzTest < Minitest::Test
 
     def self.ids(node)
       case node
-      when Gamba::Layout::Text then node.instance_variable_get(:@fragments).flat_map { _1[:text].split }.uniq
+      when Gamba::Layout::Text then node.instance_variable_get(:@fragments).flat_map { _1[:text].scan(/\b[tc]\d{4}\b/) }.uniq
       when Gamba::Layout::Table then node.instance_variable_get(:@rows).flat_map { _1.values.flat_map(&:split) }.uniq
       when Gamba::Layout::Svg then node.instance_variable_get(:@source).scan(/s\d{4}/)
       when Gamba::Layout::Container then node.instance_variable_get(:@children).flat_map { ids(_1) }.uniq

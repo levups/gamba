@@ -1,4 +1,4 @@
-require "addressable/uri"
+require "uri"
 
 #
 # Load a file from disk.
@@ -63,7 +63,7 @@ module Gamba
       # which skips the element, instead of failing the document or reading without end. Symbolic links inside the
       # root are followed, as in prawn-svg: deployments link shared directories into it.
       def load_file(path)
-        path = Addressable::URI.unencode(path)
+        path = Prawn::SVG::CSS::Parser.percent_decoded(path)
         path = build_absolute_and_expand_path(path)
         assert_valid_path!(path)
         assert_file_exists!(path)

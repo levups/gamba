@@ -3,7 +3,7 @@
 # Random documents of native boxes from a seed, as Ruby source: stacks, rows and grids nested a few levels deep,
 # with gaps, paddings, backgrounds, borders and page break rules, holding texts, tables and SVGs. Every word of a
 # text, a cell or an SVG's label is its id, t0001, c0001 or s0001, so each line drawn says which box it belongs to: a
-# word broken across lines leaves pieces too short to pass for an id.
+# word broken across lines leaves pieces too short to pass for an id. English words, hyphenated, may follow a text's ids.
 class LayoutTrees
   PAGE_SIZES = ["LETTER", "A5", [400, 300]].freeze
   MAX_DEPTH = 3
@@ -11,6 +11,8 @@ class LayoutTrees
   # A label filling most of a 100 by 40 viewBox: its glyphs stay within the box at any size.
   SVG = %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect width="100" height="40" fill="#cccccc"/>) +
     %(<text x="4" y="28" font-size="20" font-family="sans-serif">%s</text></svg>)
+  # Words long enough to hyphenate, which a text in English breaks at the end of its lines.
+  LONG_WORDS = %w[hyphenation typography extraordinary responsibilities internationalization].freeze
 
   def initialize(seed)
     @random = Random.new(seed)
@@ -36,11 +38,22 @@ class LayoutTrees
     end
     indent = "  " * depth
     case kind
-    when :text then "#{indent}#{receiver}.text #{words("t", @random.rand(1..(inline ? 12 : 80))).inspect}#{text_options(parent, inline)}\n"
+    when :text then text(receiver, indent, parent, inline)
     when :table then "#{indent}#{receiver}.table(#{table_rows.inspect}#{", header: false" if chance(0.3)}#{width_options(parent, inline)})\n"
     when :svg then "#{indent}#{receiver}.svg(#{format(SVG, words("s", 1)).inspect}, alt: \"Label\"#{svg_options(parent, inline)})\n"
     else container(receiver, depth, parent, kind, indent, inline || %i[row grid].include?(kind))
     end
+  end
+
+  # One text in four is in English, its words hyphenated.
+  def text(receiver, indent, parent, inline)
+    string = words("t", @random.rand(1..(inline ? 12 : 80)))
+    options = text_options(parent, inline)
+    if chance(0.25)
+      string += " #{Array.new(@random.rand(1..12)) { LONG_WORDS.sample(random: @random) }.join(" ")}"
+      options << ", lang: \"en\"#{", align: :justify" if chance(0.5)}"
+    end
+    "#{indent}#{receiver}.text #{string.inspect}#{options}\n"
   end
 
   def leaf(inline)

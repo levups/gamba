@@ -109,9 +109,7 @@ module Gamba
 
         raise SkipElementError, "use tag references external URL '#{url}' which does not contain SVG" unless root
 
-        css_parser = CssParser::Parser.new
-        stylesheets = Prawn::SVG::CSS::Stylesheets.new(css_parser, root)
-        element_styles = stylesheets.load
+        element_styles = Prawn::SVG::CSS::Stylesheets.new(root).load
 
         [root, element_styles]
       end

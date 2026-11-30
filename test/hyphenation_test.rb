@@ -1,0 +1,134 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "gamba/prawn"
+
+# hyphenate: breaks words at the end of a line where the TeX patterns of their language allow, with a soft hyphen
+# that text extraction gives back as one. Off by default in Prawn's API, whose pages it would move.
+class HyphenationTest < Minitest::Test
+  FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
+  ENGLISH = "Typographers have long known that hyphenation evens the spacing of justified paragraphs set in narrow " \
+    "columns, where unbreakable words otherwise leave conspicuous rivers of whitespace between neighbouring words."
+
+  def test_each_shipped_language_breaks_its_words
+    {
+      "en" => ["hyphenation", "hy-phen-ation"], "fr" => ["typographie", "ty-po-gra-phie"],
+      "de" => ["Silbentrennung", "Sil-ben-tren-nung"], "es" => ["extraordinario", "ex-tra-or-di-na-rio"],
+      "it" => ["tipografia", "ti-po-gra-fia"], "nl" => ["woordafbreking", "woord-af-bre-king"]
+    }.each do |language, (word, expected)|
+      assert_equal expected, hyphenated(language, word), language
+    end
+  end
+
+  def test_exceptions_override_the_patterns_and_the_minimums_hold
+    english = Gamba::Hyphenation.for("en")
+
+    assert_equal "as-so-ciate", hyphenated("en", "associate")
+    assert_equal "present", hyphenated("en", "present")
+    assert_equal [2, 3], [english.left_minimum, english.right_minimum]
+    assert(%w[hyphenation extraordinary responsibilities].all? { |word| english.breaks(word).all? { _1 >= 2 && word.length - _1 >= 3 } })
+  end
+
+  def test_a_french_elision_is_broken_after_its_apostrophe_only
+    assert_equal "l’ab-réac-tion", hyphenated("fr", "l’abréaction")
+  end
+
+  def test_numbers_addresses_paths_and_hyphenated_words_stay_whole
+    text = "example.com alice@example.com /usr/hyphenation 12hyphenation well-hyphenation hy­phenation"
+
+    assert_equal text, Gamba::Hyphenation.for("en").hyphenate(text)
+  end
+
+  def test_a_language_tag_takes_its_language_patterns_and_other_languages_raise
+    assert_same Gamba::Hyphenation.for("fr"), Gamba::Hyphenation.for("fr-CA")
+    assert Gamba::Hyphenation.supports?("EN-gb")
+    refute Gamba::Hyphenation.supports?(nil)
+    error = assert_raises(ArgumentError) { Gamba::Hyphenation.for("ja") }
+    assert_equal 'hyphenate is "ja": give one of "de", "en", "es", "fr", "it", "nl", or a tag such as "en-GB"', error.message
+  end
+
+  def test_a_word_thousands_of_letters_long_is_hyphenated_in_one_pass
+    word = "hyphenation" * 2_000
+
+    assert_operator Gamba::Hyphenation.for("en").breaks(word).size, :>, 2_000
+  end
+
+  def test_a_standard_font_breaks_lines_inside_words_and_extracts_soft_hyphens
+    plain = narrow_column(ENGLISH)
+    hyphenated = narrow_column(ENGLISH, hyphenate: "en")
+
+    refute_includes plain, "­"
+    assert_match(/­$/, hyphenated)
+    assert_equal ENGLISH, hyphenated.gsub("­\n", "").split.join(" ")
+    assert_operator hyphenated.lines.size, :<, plain.lines.size
+  end
+
+  def test_a_true_type_font_extracts_soft_hyphens
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    french = "La typographie française exige une hyphénation soignée : les colonnes étroites deviennent irrégulières " \
+      "lorsque les mots extraordinairement longs ne peuvent pas être coupés."
+    extracted = narrow_column(french, font: FONT, hyphenate: "fr")
+
+    assert_match(/­$/, extracted)
+    assert_equal french, extracted.gsub("­\n", "").split.join(" ")
+  end
+
+  def test_hyphenate_true_takes_the_document_language
+    pdf = Prawn::Document.new(lang: "en")
+
+    assert_equal hyphenated_lines(Prawn::Document.new, hyphenate: "en"), hyphenated_lines(pdf, hyphenate: true)
+    error = assert_raises(ArgumentError) { Prawn::Document.new.text(ENGLISH, hyphenate: true) }
+    assert_includes error.message, "hyphenate: true hyphenates in the document's lang:"
+  end
+
+  def test_text_breaking_no_word_is_written_byte_for_byte_as_without_hyphenate
+    plain = Prawn::Document.new(info: {}) { text "Hello alice" }.render
+    hyphenated = Prawn::Document.new(info: {}) { text "Hello alice", hyphenate: "en" }.render
+
+    assert_equal plain, hyphenated
+  end
+
+  def test_native_text_is_hyphenated_in_its_language_unless_told_not_to
+    in_english = native_lines(lang: "en")
+
+    assert(in_english.any? { _1.end_with?("­") })
+    assert_equal in_english, native_lines(text: {lang: "en"})
+    assert_equal in_english, native_lines(text: {hyphenate: "en"})
+    refute(native_lines.any? { _1.end_with?("­") })
+    refute(native_lines(lang: "en", text: {hyphenate: false}).any? { _1.end_with?("­") })
+    refute(native_lines(lang: "ja").any? { _1.end_with?("­") })
+    assert_raises(ArgumentError) { native_lines(lang: "ja", text: {hyphenate: true}) }
+    assert_raises(ArgumentError) { Gamba.document.text("Hello", hyphenate: "ja") }
+  end
+
+  private
+
+  def hyphenated(language, word)
+    Gamba::Hyphenation.for(language).hyphenate(word).tr("­", "-")
+  end
+
+  def narrow_column(text, font: nil, **options)
+    pdf = Prawn::Document.new
+    pdf.font(font) if font
+    pdf.bounding_box([0, pdf.cursor], width: 150) { pdf.text(text, align: :justify, **options) }
+    extracted_text(pdf.render)
+  end
+
+  def hyphenated_lines(pdf, **options)
+    pdf.bounding_box([0, pdf.cursor], width: 150) { pdf.text(ENGLISH, **options) }
+    extracted_text(pdf.render)
+  end
+
+  def native_lines(text: {}, **options)
+    document = Gamba.document(page_size: [222, 600], **options)
+    document.text(ENGLISH, **text)
+    extracted_text(document.to_s).lines.map(&:chomp)
+  end
+
+  def extracted_text(pdf)
+    Gamba::PdfCheck.with_path(pdf) do |path|
+      Oracle.mutool("draw", "-F", "txt", "-o", "-", path).force_encoding(Encoding::UTF_8).strip
+    end
+  end
+end

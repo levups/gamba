@@ -34,7 +34,7 @@ module Gamba
       :raster_dimensions_by_data
 
     # Gamba: embedder is the document whose <image> embeds this one, for the budgets they share.
-    def initialize(data, bounds, options, font_registry: nil, css_parser: CssParser::Parser.new, attribute_overrides: {}, embedder: nil)
+    def initialize(data, bounds, options, font_registry: nil, attribute_overrides: {}, embedder: nil)
       begin
         @root = self.class.parse(data) or raise_parse_error(data)
       rescue REXML::ParseException => e
@@ -71,7 +71,7 @@ module Gamba
       @sizing = Prawn::SVG::Calculators::DocumentSizing.new(bounds, attributes)
       calculate_sizing(requested_width: options[:width], requested_height: options[:height])
 
-      stylesheets = Prawn::SVG::CSS::Stylesheets.new(css_parser, root, url_loader:, warnings:)
+      stylesheets = Prawn::SVG::CSS::Stylesheets.new(root, url_loader:, warnings:)
       @element_styles = stylesheets.load
       process_font_face_rules(stylesheets.font_face_rules)
 

@@ -5,7 +5,7 @@ require_relative "support/corrupt_inputs"
 require "gamba/prawn"
 require "timeout"
 
-# Images, fonts and PDFs to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
+# Images, fonts, PDFs and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
 # inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
 class InputFuzzTest < Minitest::Test
   SEED = Integer(ENV.fetch("INPUT_FUZZ_SEED", "20261102"))
@@ -17,6 +17,9 @@ class InputFuzzTest < Minitest::Test
     Prawn::Errors::IncompatibleStringEncoding, Prawn::Errors::CannotFit, Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF
   ].freeze
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
+  SVG_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn-svg/spec")
+  # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
+  XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
   SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
   SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
@@ -51,7 +54,30 @@ class InputFuzzTest < Minitest::Test
     assert_empty failures, "seed #{SEED}"
   end
 
+  # The stylesheets of prawn-svg's samples, corrupted, read by Prawn::SVG::CSS::Parser with their @import rules
+  # followed on disk, then applied to the elements their selectors name.
+  def test_corrupted_svg_stylesheets_render_cleanly
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(SVG_DIRECTORY)
+
+    stylesheets = Dir["#{SVG_DIRECTORY}/sample_svg/*.svg"].flat_map { File.read(_1).scan(%r{<style[^>]*>(.*?)</style>}m).flatten }
+    stylesheets += Dir["#{SVG_DIRECTORY}/sample_css/*.css"].map { File.read(_1) }
+    corrupter = CorruptInputs.new(SEED)
+    picker = Random.new(SEED)
+    failures = CASES.times.filter_map do |index|
+      stylesheet = corrupter.corrupt(stylesheets.sample(random: picker)).force_encoding(Encoding::UTF_8).scrub(" ").tr(XML_FORBIDDEN, " ")
+      failure = attempt { draw_svg(stylesheet) }
+      "case #{index}: #{failure}" if failure
+    end
+    assert_empty failures, "seed #{SEED}"
+  end
+
   private
+
+  def draw_svg(stylesheet)
+    body = %w[a b imported nested heading].map { %(<rect class="#{_1}" id="#{_1}" width="10" height="10"/><text class="#{_1}">Post</text>) }.join
+    data = %(<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><style>#{stylesheet.encode(xml: :text)}</style>#{body}</svg>)
+    Prawn::Document.new { svg data, enable_file_requests_with_root: SVG_DIRECTORY }.render
+  end
 
   # PDFs Gamba wrote, as pages to draw on: text in a TrueType subset, an image, compressed or not.
   def pdf_samples(directory)
