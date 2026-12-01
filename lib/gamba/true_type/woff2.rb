@@ -106,9 +106,13 @@ module Gamba
 
       Entry = Data.define(:tag, :transform_version, :original_length, :stream_length)
 
+      # Decoding a crafted font may take hundreds of megabytes: one at a time in the process, so that threads cannot
+      # add them up. TrueType and OpenType parsing stays parallel.
+      DECODE_LOCK = Mutex.new
+
       # The sfnt bytes of a WOFF 2 font.
       def self.decode(bytes)
-        new(bytes).sfnt
+        DECODE_LOCK.synchronize { new(bytes).sfnt }
       end
 
       def initialize(bytes)

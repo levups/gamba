@@ -82,6 +82,31 @@ class Woff2Test < Minitest::Test
     assert_match(/need the brotli gem/, error.message)
   end
 
+  # A crafted WOFF 2 may take hundreds of megabytes to decode: threads decode one at a time, and parse TTFs meanwhile.
+  def test_woff2_fonts_decode_one_at_a_time
+    woff2 = File.binread(WOFF2_FONTS.first).b
+    decodes = Queue.new
+    release = Queue.new
+    Gamba::TrueType::Woff2.define_singleton_method(:new) do |bytes|
+      decodes << true
+      release.pop
+      super(bytes)
+    end
+    first = Thread.new { Gamba::TrueType::Woff2.decode(woff2) }
+    Timeout.timeout(SECONDS_PER_CASE) { Thread.pass until decodes.size == 1 }
+    second = Thread.new { Gamba::TrueType::Woff2.decode(woff2) }
+    Timeout.timeout(SECONDS_PER_CASE) { Thread.pass until second.status == "sleep" }
+
+    assert_equal 1, decodes.size
+    assert Timeout.timeout(SECONDS_PER_CASE) { Gamba::TrueType::File.new(File.binread(TTF)) }
+    2.times { release.push(true) }
+    assert_equal(*Timeout.timeout(SECONDS_PER_CASE) { [first.value, second.value] })
+  ensure
+    2.times { release.push(true) }
+    [first, second].compact.each { |thread| thread.join(SECONDS_PER_CASE) }
+    Gamba::TrueType::Woff2.singleton_class.remove_method(:new)
+  end
+
   def test_a_woff2_collection_raises_saying_it_is_not_supported
     collection = File.binread(WOFF2_FONTS.first).b.tap { _1[4, 4] = "ttcf" }
 

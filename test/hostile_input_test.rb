@@ -132,15 +132,19 @@ class HostileInputTest < Minitest::Test
       end
       first = Thread.new { Gamba::TrueType::File.open(path) }
       Timeout.timeout(SECONDS) { Thread.pass until parses.size == 1 }
+      # A waiter killed meanwhile, as a request timing out would be, leaves the next one waiting on the same parse.
+      killed = Thread.new { Gamba::TrueType::File.open(path) }
+      Timeout.timeout(SECONDS) { Thread.pass until killed.status == "sleep" }
+      killed.kill.join
       second = Thread.new { Gamba::TrueType::File.open(path) }
       Timeout.timeout(SECONDS) { Thread.pass until second.status == "sleep" }
       release.push(true)
 
-      assert_same first.value, second.value
+      assert_same(*Timeout.timeout(SECONDS) { [first.value, second.value] })
       assert_equal 1, parses.size
     ensure
-      release.push(true)
-      [first, second].compact.each(&:join)
+      3.times { release.push(true) }
+      [first, killed, second].compact.each { |thread| thread.join(SECONDS) }
       unhold_parses
     end
   end

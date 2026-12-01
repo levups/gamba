@@ -35,17 +35,22 @@ module Gamba
       # a lock of its own: threads asking for it wait for one parse, while a slow font holds back no other.
       def self.open(path, index: 0, resource: false)
         key = [::File.expand_path(path), index, resource, ::File.mtime(path)]
+        owner = false
         parsing = FILES_LOCK.synchronize do
           file = FILES_BY_KEY.delete(key)
           return FILES_BY_KEY[key] = file if file
 
-          PARSING_BY_KEY[key] ||= Mutex.new
+          PARSING_BY_KEY.fetch(key) do
+            owner = true
+            PARSING_BY_KEY[key] = Mutex.new
+          end
         end
         parsing.synchronize do
           FILES_LOCK.synchronize { FILES_BY_KEY[key] } || cache(key, new(::File.binread(path), index:, resource:))
         end
       ensure
-        FILES_LOCK.synchronize { PARSING_BY_KEY.delete(key) if parsing && PARSING_BY_KEY[key].equal?(parsing) }
+        # Only the thread that made the lock removes it: a waiter killed or timed out leaves it to the others.
+        FILES_LOCK.synchronize { PARSING_BY_KEY.delete(key) } if owner
       end
 
       def self.cache(key, file)
