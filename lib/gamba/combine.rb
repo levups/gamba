@@ -37,11 +37,15 @@ module Gamba
       @outline_items = []
       @form = nil
       @structure = nil
+      @pages_found = false
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
       version = sources.map { copy_source(**source_options(_1)) }.max
-      raise ArgumentError, "no pages to combine: a PDF needs one" if @kids.empty?
+      if @kids.empty?
+        raise Prawn::Errors::MalformedPDF, "This PDF has no pages" unless sources.empty? || @pages_found
+        raise ArgumentError, "no pages to combine: a PDF needs one"
+      end
 
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
@@ -90,6 +94,7 @@ module Gamba
     def copy_source(pdf:, pages: nil, rotate: 0, outline: nil)
       reader = PDF::Core::Reader.new(source_bytes(pdf))
       all_pages = reader.pages
+      @pages_found ||= !all_pages.empty?
       numbers = page_numbers(pages, all_pages.size)
       selected = numbers.map { all_pages[_1 - 1] }
       copies = copy_pages(reader, selected, all_pages, rotate % 360)
@@ -265,6 +270,10 @@ module Gamba
       pages.each do |copy, page|
         matrix, *sizes = transformation(page)
         copy.data = @copier.copy(matrix ? page.except(:Parent, :B, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B))
+        # The reader takes a node of a damaged page tree for a page: written as one, it carries no page tree keys.
+        copy.data.delete(:Kids)
+        copy.data.delete(:Count)
+        copy.data[:Type] = :Page
         copy.data[:Parent] = @pages_reference
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.
         copy.data[:Resources] ||= {}

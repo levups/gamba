@@ -256,11 +256,22 @@ d) Tj"
     alice = document("alice")
     pageless = classic_pdf({2 => "<< /Type /Pages /Kids [] /Count 0 >>"})
 
-    assert_raises(ArgumentError) { Gamba.combine([]) }
-    assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages: []}, {pdf: alice, pages: 2..1}]) }
-    assert_raises(ArgumentError) { Gamba.combine([pageless]) }
-    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.split(pageless) }
+    assert_match(/\Ano pages to combine/, assert_raises(ArgumentError) { Gamba.combine([]) }.message)
+    assert_match(/\Ano pages to combine/, assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages: []}, {pdf: alice, pages: 2..1}]) }.message)
+    assert_match(/\Ano pages to combine/, assert_raises(ArgumentError) { Gamba.combine([pageless, {pdf: alice, pages: []}]) }.message)
+    assert_equal "This PDF has no pages", assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([pageless, pageless]) }.message
+    assert_equal "This PDF has no pages", assert_raises(Prawn::Errors::MalformedPDF) { Gamba.fill(pageless) }.message
+    assert_equal "This PDF has no pages", assert_raises(Prawn::Errors::MalformedPDF) { Gamba.split(pageless) }.message
     assert_equal 1, Gamba.page_count(Gamba.combine([alice, pageless]))
+  end
+
+  def test_a_node_of_a_damaged_page_tree_is_written_as_a_page
+    combined = Gamba.combine([classic_pdf({3 => PAGE.sub("/Type /Page ", "/Type /Leaf /Kids [] /Count 0 ")})])
+    _, page = PDF::Core::Reader.new(combined).pages.first
+
+    assert_equal "Page", page[:Type].value
+    refute page.key?(:Kids)
+    refute page.key?(:Count)
   end
 
   def test_a_source_without_pages_chosen_brings_nothing_along
@@ -294,9 +305,6 @@ d) Tj"
       Timeout.timeout(10) { Gamba.combine([damaged], page_size: LABEL, orientation: :portrait) }
     rescue Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF
       nil
-    rescue ArgumentError => exception
-      # A file damaged into one without pages adds none, so there is nothing to write.
-      failures << "case #{index}: ArgumentError: #{exception.message}" unless exception.message.start_with?("no pages to combine")
     rescue Exception => exception # rubocop:disable Lint/RescueException -- a timeout or any crash is the finding
       failures << "case #{index}: #{exception.class}: #{exception.message[0, 200]}\n  #{exception.backtrace&.first}"
     end

@@ -24,11 +24,19 @@ class InputFuzzTest < Minitest::Test
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
   SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
   # Gamba.combine's refusals of a source's options, a page outside a corrupted file included.
-  COMBINE_REFUSALS = ["pages ", "rotate is ", "outline is ", "no pages to combine"].freeze
+  NO_PAGES = "no pages to combine"
+  COMBINE_REFUSALS = ["pages ", "rotate is ", "outline is ", NO_PAGES].freeze
   ROTATIONS = [nil, 0, 90, 180, 270, 360, -90, 450].freeze
   OUTLINES = [nil, nil, "Alice’s file", "Post (1) <draft>"].freeze
-  REFUSED_OPTIONS = [{pages: 0}, {pages: [-1]}, {pages: 99}, {pages: "1"}, {pages: 1.5}, {rotate: 45}, {rotate: "90"},
-    {rotate: nil}, {outline: ""}, {outline: :report}].freeze
+  # Each option Gamba.combine refuses, with the start of the message it refuses it with.
+  REFUSED_OPTIONS = {
+    {pages: 0} => "pages [0]:", {pages: [-1]} => "pages [-1]:", {pages: 99} => "pages [99]:", {pages: "1"} => 'pages is "1":',
+    {pages: 1.5} => "pages is 1.5:", {rotate: 45} => "rotate is 45:", {rotate: "90"} => 'rotate is "90":',
+    {rotate: nil} => "rotate is nil:", {outline: ""} => 'outline is "":', {outline: :report} => "outline is :report:"
+  }.freeze
+  # What qpdf --check reports of the streams of a corrupted source: Gamba copies them as they were encoded.
+  COPIED_STREAM_DAMAGE = /content stream|decoding stream|stream will be re-processed|\(content, offset \d+\)|input stream is complete|stream or an array of streams|non-stream in an array of streams/
+  QPDF = system("qpdf", "--version", out: File::NULL, err: File::NULL)
   SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2
@@ -79,11 +87,12 @@ class InputFuzzTest < Minitest::Test
   end
 
   # PDFs with bookmarks, links, fields and tags, corrupted or not, combined with random pages, turns and outline
-  # titles, or split: each call gives a PDF with the pages asked for, or fails with an error Gamba names; clean sources
-  # with options Gamba takes must succeed, and an option it refuses must fail. Streams are copied as they were encoded,
-  # so qpdf checks every object of what clean sources give, and only the file structure of what corrupted ones give.
+  # titles, or split: each call gives a PDF qpdf --check accepts, with the pages asked for, or fails with an error Gamba
+  # names. Clean sources must give a PDF when they choose pages and options Gamba takes, and otherwise the refusal
+  # those call for.
   def test_corrupted_pdfs_combine_and_split_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
+    skip "qpdf is missing: brew install qpdf" unless QPDF
 
     samples = combine_samples
     corrupter = CorruptInputs.new(SEED)
@@ -95,14 +104,14 @@ class InputFuzzTest < Minitest::Test
         corrupted = picker.rand(3).zero?
         source = {pdf: corrupted ? corrupter.corrupt(pdf) : pdf, pages: random_pages(count, picker), rotate: ROTATIONS.sample(random: picker),
                   outline: OUTLINES.sample(random: picker)}.compact
-        refused = picker.rand(10).zero?
-        source.merge!(REFUSED_OPTIONS.sample(random: picker)) if refused
-        [source, source.except(:pdf).merge(sample: name, corrupted:, refused:, selected: corrupted ? nil : selected_pages(source[:pages], count))]
+        refused, refusal = REFUSED_OPTIONS.to_a.sample(random: picker) if picker.rand(10).zero?
+        source.merge!(refused) if refused
+        [source, source.except(:pdf).merge(sample: name, corrupted:, refusal:, selected: corrupted ? nil : selected_pages(source[:pages], count)).compact]
       end
       sources, descriptions = described.transpose
       if picker.rand(4).zero?
         every = picker.rand(1..3)
-        failure = split_failure(sources.first[:pdf], every, strict: !descriptions.first[:corrupted])
+        failure = split_failure(sources.first[:pdf], every, corrupted: descriptions.first[:corrupted])
         "case #{index}, split every #{every} of #{descriptions.first.slice(:sample, :corrupted)}: #{failure}" if failure
       else
         options = {page_size: [nil, "A4", [288, 432]].sample(random: picker), orientation: [nil, :portrait, :landscape].sample(random: picker)}
@@ -165,49 +174,49 @@ class InputFuzzTest < Minitest::Test
     end
   end
 
-  # Clean sources with options Gamba takes and pages to copy must give a PDF; any error is a finding.
+  # Clean sources refuse exactly as their options or their empty selection call for, and otherwise give a PDF: any
+  # other error is a finding. Corrupted ones may fail with any error Gamba names.
   def combine_failure(sources, options, descriptions)
-    refused = descriptions.any? { _1[:refused] }
-    strict = !refused && descriptions.none? { _1[:corrupted] } && descriptions.sum { _1[:selected] }.positive?
-    problem = nil
-    failure = attempt(refusals: strict ? [] : COMBINE_REFUSALS, expected: strict ? [] : EXPECTED_ERRORS) do
+    corrupted = descriptions.any? { _1[:corrupted] }
+    refusal = descriptions.filter_map { _1[:refusal] }.first
+    refusal ||= NO_PAGES unless corrupted || descriptions.sum { _1[:selected] }.positive?
+    combined = pages = expected_pages = nil
+    failure = attempt(refusals: corrupted ? COMBINE_REFUSALS : [refusal].compact, expected: corrupted ? EXPECTED_ERRORS : []) do
       combined = Gamba.combine(sources, **options)
-      problem = if refused
-        "accepted #{descriptions.select { _1[:refused] }.inspect}"
-      else
-        output_problem(combined, sources.sum { selected_pages(_1[:pages], Gamba.page_count(_1[:pdf])) }, strict:)
-      end
+      pages = Gamba.page_count(combined)
+      expected_pages = sources.sum { selected_pages(_1[:pages], Gamba.page_count(_1[:pdf])) }
     end
-    failure || problem
-  end
-
-  def split_failure(pdf, every, strict:)
-    problem = nil
-    failure = attempt(refusals: strict ? [] : COMBINE_REFUSALS, expected: strict ? [] : EXPECTED_ERRORS) do
-      parts = Gamba.split(pdf, every:)
-      sizes = (1..Gamba.page_count(pdf)).each_slice(every).map(&:size)
-      problem = if parts.size == sizes.size
-        parts.zip(sizes).filter_map { |part, size| output_problem(part, size, strict:) }.first
-      else
-        "split in #{parts.size} parts instead of #{sizes.size}"
-      end
-    end
-    failure || problem
-  end
-
-  # --show-npages reads the cross-reference data and the page tree, and warns if it has to repair either.
-  def output_problem(pdf, expected_pages, strict:)
-    pages = Gamba.page_count(pdf)
+    return failure if failure || combined.nil?
+    return "accepted what it refuses with #{refusal.inspect}" if refusal
     return "#{pages} pages instead of #{expected_pages}" unless pages == expected_pages
-    return unless system("qpdf", "--version", out: File::NULL)
 
+    qpdf_problem(combined, corrupted:)
+  end
+
+  def split_failure(pdf, every, corrupted:)
+    parts = pages = expected_pages = nil
+    failure = attempt(refusals: [], expected: corrupted ? EXPECTED_ERRORS : []) do
+      parts = Gamba.split(pdf, every:)
+      pages = parts.map { Gamba.page_count(_1) }
+      expected_pages = (1..Gamba.page_count(pdf)).each_slice(every).map(&:size)
+    end
+    return failure if failure || parts.nil?
+    return "parts of #{pages} pages instead of #{expected_pages}" unless pages == expected_pages
+
+    parts.filter_map { qpdf_problem(_1, corrupted:) }.first
+  end
+
+  def qpdf_problem(pdf, corrupted:)
     Tempfile.create(["combined", ".pdf"]) do |file|
       file.binmode
       file.write(pdf)
       file.close
-      check = strict ? "--check" : "--show-npages"
-      output, errors, status = Open3.capture3("qpdf", check, file.path)
-      "qpdf #{check}: #{(errors + output).lines.grep(/error|warning/i).first(3).join.strip}" unless status.success? && errors.empty?
+      output, status = Open3.capture2e("qpdf", "--check", file.path)
+      next if status.success?
+
+      problems = output.lines.grep(/\A(?:WARNING|ERROR)/)
+      problems = problems.grep_v(COPIED_STREAM_DAMAGE) if corrupted
+      "qpdf --check: #{problems.first(3).join.strip}" unless corrupted && problems.empty?
     end
   end
 
