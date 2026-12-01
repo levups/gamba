@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [3.4.0] — 2026-12-01
+
+Texts can be trimmed to their capitals, so a box centres what the eye sees, and images can be stretched to a width and a height.
+
 **New**
 - `text "AMPLIFIERS", trim: :cap` trims a text to its capitals, as CSS's `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, so a box given a height centres what the eye sees, where Prawn's centring leaves capitals low. The capitals are those of its first span. A trimmed text neither shrinks nor breaks across pages.
 - `font.capital_height` gives how high a font's capitals rise above the baseline, at its size, from its OS/2 table or its AFM metrics.
@@ -246,7 +250,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v3.3.1...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/levups/gamba/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/levups/gamba/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/levups/gamba/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/levups/gamba/compare/v3.1.0...v3.2.0
