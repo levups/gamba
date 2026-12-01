@@ -57,18 +57,18 @@ module Gamba
 
       # Gamba: one compound selector at a time, each matched once from every element the steps before it found.
       # Joined into one XPath, "g g g" became //g//g//g, which REXML evaluates without merging the paths that reach
-      # the same element: on nested elements, exponential.
+      # the same element: on nested elements, exponential. A step that evaluates to a number or a boolean matches no
+      # element.
       def matching_elements(steps)
-        elements = REXML::XPath.match(root, steps.first).uniq
+        elements = REXML::XPath.match(root, steps.first).grep(REXML::Element).uniq
         steps.drop(1).each do |step|
           found = {}.compare_by_identity
-          elements.each { |element| REXML::XPath.match(element, ".#{step}").each { found[_1] = true } }
+          elements.each { |element| REXML::XPath.match(element, ".#{step}").grep(REXML::Element).each { found[_1] = true } }
           elements = found.keys
         end
         elements
       rescue REXML::ParseException
-        # Gamba: a selector XPath cannot write, such as an element named "1", matches nothing; prawn-svg let
-        # REXML's error fail the document.
+        # Gamba: a selector XPath cannot parse matches nothing; prawn-svg let REXML's error fail the document.
         []
       end
 
@@ -88,9 +88,9 @@ module Gamba
       # one would end the predicate early and write the rest as XPath: such a selector matches nothing.
       BRACKET = /[\[\]]/
 
-      # Gamba: a CSS name that is not an XML name, such as "-z", is no element's or attribute's name; written into
-      # the XPath, "//-z" read as a subtraction and matched a number, which the next step of the selector crashed on.
-      XML_NAME = /\A#{REXML::XMLTokens::NAME}\z/o
+      # Gamba: a CSS element name that is not an XML name, such as "-z", names no element; written into the XPath,
+      # "//-z" read as a subtraction and matched a number, which the next step of the selector crashed on.
+      XML_NAME = /\A#{REXML::XMLTokens::NAME}\z/
 
       def css_selector_to_xpath(selector)
         return ["//*[false()]"] if selector.any? { |element| bracketed_value?(element) || foreign_name?(element) }
@@ -187,9 +187,8 @@ module Gamba
       end
 
       def foreign_name?(element)
-        names = (element[:attribute] || []).map(&:first)
-        names << element[:name] if element[:name] && element[:name] != "*"
-        names.any? { |name| !name.match?(XML_NAME) }
+        name = element[:name]
+        name && name != "*" && !name.match?(XML_NAME)
       end
 
       def parse_nth_child_expression(expr)
