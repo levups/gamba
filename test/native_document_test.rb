@@ -572,7 +572,8 @@ class NativeDocumentTest < Minitest::Test
       # Measured through Prawn's inline formatting, which takes no style from the options.
       document.stack { |stack| stack.table([{sku: "SKU1", description: "Gadget"}], columns: {sku: {}, description: {}}) { |prawn_table| prawn_table.row(0).inline_format = true } }
     end
-    plain = Gamba.document(&table)
+    # The same lang: on both, since a table hyphenates in its document's language.
+    plain = Gamba.document(lang: "en", &table)
     tagged = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Table"}, &table)
 
     assert_equal glyphs(tagged.to_s), glyphs(plain.to_s)
