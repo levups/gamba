@@ -3,7 +3,8 @@
 # Random documents of native boxes from a seed, as Ruby source: stacks, rows and grids nested a few levels deep,
 # with gaps, paddings, backgrounds, borders and page break rules, holding texts, tables and SVGs. Every word of a
 # text, a cell or an SVG's label is its id, t0001, c0001 or s0001, so each line drawn says which box it belongs to: a
-# word broken across lines leaves pieces too short to pass for an id. English words, hyphenated, may follow a text's ids.
+# word broken across lines leaves pieces too short to pass for an id. English words, hyphenated, may follow the ids
+# of a text or a cell.
 class LayoutTrees
   PAGE_SIZES = ["LETTER", "A5", [400, 300]].freeze
   MAX_DEPTH = 3
@@ -39,7 +40,7 @@ class LayoutTrees
     indent = "  " * depth
     case kind
     when :text then text(receiver, indent, parent, inline)
-    when :table then "#{indent}#{receiver}.table(#{table_rows.inspect}#{", header: false" if chance(0.3)}#{width_options(parent, inline)})\n"
+    when :table then table(receiver, indent, parent, inline)
     when :svg then "#{indent}#{receiver}.svg(#{format(SVG, words("s", 1)).inspect}, alt: \"Label\"#{svg_options(parent, inline)})\n"
     else container(receiver, depth, parent, kind, indent, inline || %i[row grid].include?(kind))
     end
@@ -110,8 +111,15 @@ class LayoutTrees
     options + width_options(parent, inline)
   end
 
-  def table_rows
-    Array.new(@random.rand(1..40)) { {name: words("c", @random.rand(1..6)), quantity: words("c", 1)} }
+  # One table in four is in English, long words after the ids of some of its cells.
+  def table(receiver, indent, parent, inline)
+    english = chance(0.25)
+    rows = Array.new(@random.rand(1..40)) do
+      name = words("c", @random.rand(1..6))
+      name += " #{Array.new(@random.rand(1..4)) { LONG_WORDS.sample(random: @random) }.join(" ")}" if english && chance(0.5)
+      {name:, quantity: words("c", 1)}
+    end
+    "#{indent}#{receiver}.table(#{rows.inspect}#{", header: false" if chance(0.3)}#{", lang: \"en\"" if english}#{width_options(parent, inline)})\n"
   end
 
   def gap(kind)

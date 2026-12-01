@@ -35,7 +35,7 @@ module Gamba
       private
 
       def primary(language)
-        language.split("-", 2).first.downcase if language.is_a?(String)
+        language.split("-", 2).first&.downcase if language.is_a?(String)
       end
     end
 
@@ -57,12 +57,14 @@ module Gamba
       @word_pattern = /(?<![#{JOINED}.-])[\p{L}\p{M}](?:[\p{L}\p{M}#{apostrophes}]*[\p{L}\p{M}])?(?![#{JOINED}]|[.:-][\p{L}\p{N}])/
     end
 
-    # The text with a soft hyphen at each place its words may break. Text in another encoding than UTF-8 is left
-    # as it is, for the font to raise on as it would.
+    # The text with a soft hyphen at each place its words may break. Text in another encoding than UTF-8, unless
+    # it is plain ASCII (a Symbol's name is US-ASCII), is left as it is, for the font to raise on as it would.
     def hyphenate(text)
-      return text unless text.encoding == ::Encoding::UTF_8 && text.valid_encoding?
+      source = (text.encoding != ::Encoding::UTF_8 && text.ascii_only?) ? text.dup.force_encoding(::Encoding::UTF_8) : text
+      return text unless source.encoding == ::Encoding::UTF_8 && source.valid_encoding?
 
-      text.gsub(@word_pattern) { |word| hyphenate_word(word) }
+      hyphenated = source.gsub(@word_pattern) { |word| hyphenate_word(word) }
+      (source.equal?(text) || hyphenated != source) ? hyphenated : text
     end
 
     # The indices of the characters a word may break before.
@@ -79,6 +81,8 @@ module Gamba
     private
 
     def hyphenate_word(word)
+      return hyphenate_decomposed_word(word) if word.match?(/\p{M}/)
+
       indices = breaks(word)
       return word if indices.empty?
 
@@ -89,6 +93,19 @@ module Gamba
         start = index
       end
       hyphenated << word[start..]
+    end
+
+    # Patterns spell their letters composed: a word with combining marks is looked up composed, and broken between
+    # its graphemes only. One whose graphemes do not each compose to a letter is left whole.
+    def hyphenate_decomposed_word(word)
+      graphemes = word.grapheme_clusters
+      composed = word.unicode_normalize(:nfc)
+      return word unless composed.length == graphemes.length
+
+      indices = breaks(composed)
+      return word if indices.empty?
+
+      graphemes.each_with_index.map { |grapheme, index| indices.include?(index) ? Prawn::Text::SHY + grapheme : grapheme }.join
     end
 
     # "1ba4" holds the points 1, 0 and 4 around its letters "ba", packed in bytes: a German set holds 36,000 patterns.

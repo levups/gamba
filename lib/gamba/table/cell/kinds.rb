@@ -5,10 +5,11 @@ module Gamba
     class Table
       class Cell
         class Text < Cell
-          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
+          # hyphenate is Gamba's, off unless given, as for text: Prawn's cells do not break words.
+          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size hyphenate].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
 
           TextOptions.each do |option|
-            define_method(:"#{option}=") { |value| @text_options[option] = value }
+            define_method(:"#{option}=") { |value| @text_options[option] = value } unless option == :hyphenate
             define_method(option) { @text_options[option] }
           end
 
@@ -17,6 +18,22 @@ module Gamba
           def initialize(pdf, point, options = {})
             @text_options = {}
             super
+          end
+
+          def hyphenate=(value)
+            @text_options[:hyphenate] = (value == true && @language_of_hyphenate_true) ? @language_of_hyphenate_true.call : value
+          end
+
+          # Gamba's own tables: what hyphenate = true stands for, their language rather than the document's, a cell
+          # given true by its own hash included.
+          def language_of_hyphenate_true=(resolver)
+            @language_of_hyphenate_true = resolver
+            self.hyphenate = true if @text_options[:hyphenate] == true
+          end
+
+          # Gamba's own tables: their language, unless the cell's hash gave a hyphenate of its own.
+          def default_hyphenate=(value)
+            @text_options[:hyphenate] = value if @text_options[:hyphenate].nil?
           end
 
           def font

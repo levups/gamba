@@ -59,7 +59,7 @@ class NativeRolesTest < Minitest::Test
   def test_roles_are_checked_and_carried_by_each_box
     assert_equal :figure, Gamba::Layout::Image.new("logo.png", alt: "Example logo").role
     assert_equal "Example logo", Gamba::Layout::Image.new("logo.png", alt: "Example logo").alt
-    assert_equal :table, Gamba::Layout::Table.new([{name: "alice"}], nil, nil).role
+    assert_equal :table, Gamba::Layout::Table.new([{name: "alice"}], nil, Gamba::Layout::Styles.new(Prawn::Document.new, [])).role
     assert_nil Gamba::Layout::Stack.new(Gamba::Layout::Styles.new(Prawn::Document.new, [])).role
 
     error = assert_raises(ArgumentError) { Gamba.document { |document| document.text "Hi", role: :h7 } }

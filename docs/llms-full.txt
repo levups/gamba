@@ -124,8 +124,9 @@ font "Inter.ttf", features: %i[liga kern]
 ```
 
 Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
-and in Gamba's for every text whose language, its `lang` or the document's, has patterns (`hyphenate: false` keeps
-its words whole):
+and in Gamba's for every text and table cell whose language, its `lang`, its container's, the `:default` style's
+or the document's, has patterns (`hyphenate: false` keeps a text's words whole, `cell: {hyphenate: false}` a
+table's):
 
 ```ruby
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
@@ -472,7 +473,7 @@ The pages are the same; the bytes are not. Gamba writes at least PDF 1.5, with c
 What would move pixels away from Prawn’s stays off unless asked for:
 
 - OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
-- hyphenation, per call: `text "…", hyphenate: "en"`;
+- hyphenation, per call: `text "…", hyphenate: "en"`, or per table: `table data, cell_style: {hyphenate: "en"}`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
 [OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
@@ -655,7 +656,7 @@ document.table(lines,
   cell: {size: 9, padding: 4, border_color: "cccccc"})
 ```
 
-A table’s cells start from the `:default` style’s font, size and colour. A table takes the width of its box, unless every column has its own, and in a stack it runs over pages with its header repeated. The header row is made of the titles, in bold; `header:` takes its style (`align`, `weight`, `italic`, `size`, `color`, `background`) or `false` to leave it out. `stripes` alternates row backgrounds, and `cell` styles every cell: `padding`, `size`, `font`, `color`, `background`, `borders`, `border_width`, `border_color`. For what these do not cover, such as a span or the style of one cell, the block receives the `Prawn::Table` before it is laid out; Prawn’s table of arrays itself stays at `document.prawn.table`.
+A table’s cells start from the `:default` style’s font, size, colour and [hyphenation](https://levups.github.io/gamba/guide.html#hyphenation). A table takes the width of its box, unless every column has its own, and in a stack it runs over pages with its header repeated. The header row is made of the titles, in bold; `header:` takes its style (`align`, `weight`, `italic`, `size`, `color`, `background`) or `false` to leave it out. `stripes` alternates row backgrounds, and `cell` styles every cell: `padding`, `size`, `font`, `color`, `background`, `borders`, `border_width`, `border_color`, `hyphenate`. For what these do not cover, such as a span or the style of one cell, the block receives the `Prawn::Table` before it is laid out; Prawn’s table of arrays itself stays at `document.prawn.table`.
 
 ```ruby
 document.table(lines, columns: columns) do |table|
@@ -808,9 +809,9 @@ Prawn::Document.generate("letter.pdf", lang: "en") do
 end
 ```
 
-Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
+Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it, and a table’s cells through `cell_style: {hyphenate: "en"}` or the cell’s own `hyphenate`. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
 
-Gamba’s own API hyphenates every text in its language, its `lang:` or else the document’s, when patterns ship for it: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text has no language with patterns. Tables do not hyphenate their cells yet.
+Gamba’s own API hyphenates every text in its language when patterns ship for it: its `lang:` (a named style’s included), or else that of the nearest stack, row or grid around it that has one, the `:default` style’s, or the document’s: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text’s own `lang:` has no patterns, or when it has no language at all; a language it takes from around it without patterns leaves it whole. A table hyphenates its cells the same way, in its `lang:` or else its containers’, the `:default` style’s or the document’s, and so does `cells.hyphenate = true` in its block; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
 
 ### Images
 
