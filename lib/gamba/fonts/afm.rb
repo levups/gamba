@@ -118,6 +118,11 @@ module Gamba
 
         private
 
+        # Symbol and ZapfDingbats have no capitals: their ascender stands in.
+        def normalized_capital_height
+          Integer(@attributes.fetch("capheight", @ascender.to_s), 10)
+        end
+
         def register(_subset)
           dictionary = {Type: :Font, Subtype: :Type1, BaseFont: name.to_sym}
           dictionary[:Encoding] = :WinAnsiEncoding unless symbolic?

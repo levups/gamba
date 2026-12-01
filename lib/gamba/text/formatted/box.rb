@@ -95,6 +95,11 @@ module Gamba
               @overflow != :shrink_to_fit && self.class.extensions.empty? && @original_array.none? { _1[:color] }
           end
 
+          # How far below the box's top the baseline of the first line of the last kept layout sits.
+          def first_baseline_depth
+            -@laid_out_lines.first.first
+          end
+
           # How far below the box's top each line of the last kept layout ends, its descender included.
           def line_bottoms
             @laid_out_lines.map { |baseline_y, _drawn_fragments, descender| descender - baseline_y }
