@@ -20,7 +20,7 @@ bundle exec rubocop
 bundle exec rake bench                                          # Prawn against Gamba, and Gamba tagged, writes docs/benchmarks.json
 ```
 
-CI also runs `ruby-head` and `truffleruby-head`, and the oracle and the three fuzzers on a fresh seed.
+CI also runs `ruby-head`, and the oracle and the three fuzzers on a fresh seed.
 
 ## Traps
 
