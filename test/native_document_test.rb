@@ -86,6 +86,8 @@ class NativeDocumentTest < Minitest::Test
   def test_the_last_resort_font_is_a_font_file
     assert_raises(ArgumentError) { Gamba.last_resort_font = "missing.ttf" }
     assert_raises(ArgumentError) { Gamba.last_resort_font = 3 }
+    assert_raises(ArgumentError) { Gamba.last_resort_font = __FILE__ }
+    Tempfile.create(["text", ".ttf"]) { |file| assert_raises(ArgumentError) { Gamba.last_resort_font = file.tap { _1.write("alice") && _1.flush }.path } }
     assert_nil Gamba.last_resort_font
   end
 
@@ -99,19 +101,96 @@ class NativeDocumentTest < Minitest::Test
     assert_equal "alicebobcaroldaneve", glyphs(document.to_s).map(&:first).join.delete("^a-z")
   end
 
-  # Prawn draws a character its font lacks as an empty box: fallback: :auto opts in.
-  def test_prawn_code_keeps_drawing_what_its_font_lacks_unless_it_opts_in
+  # Prawn draws a character its font lacks as an empty box, whatever it is passed: only Gamba's own API falls back.
+  def test_prawn_code_keeps_drawing_what_its_font_lacks
     skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
 
+    Gamba.last_resort_font = FONT
     prawn = Prawn::Document.new { font LATIN_FONT }
     prawn.text "Жанна"
     prawn.gamba.text "alice"
-    prawn.text "Жанна"
-
-    assert_raises(Prawn::Errors::IncompatibleStringEncoding) { prawn.text "Жанна", fallback: :auto }
-    assert_raises(ArgumentError) { prawn.text "Жанна", fallback: true }
+    prawn.text "Жанна", fallback: :auto
+    prawn.table([["Жанна"]], cell_style: {fallback: :auto, automatic_fallback: true})
     in_helvetica = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Prawn::Document.new { text "Ελένη" } }
+
     assert_includes in_helvetica.message, '"Ε" (U+0395) is not one of them.'
+    refute_includes uncompressed(prawn.render).b, "DejaVuSans".b
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
+  def test_the_last_resort_font_draws_in_a_font_without_family_and_in_its_face
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Gamba.last_resort_font = FONT
+    document = Gamba.document
+    document.register_font "DejaVu", normal: FONT, bold: BOLD_FONT
+    document.fallback_fonts "DejaVu"
+    document.text "Hello Ελένη", font: LATIN_FONT
+    document.text "Hello Ελένη", font: "Courier-Bold"
+    document.text "Ελένη", weight: :bold
+    document.table([{name: "Ελένη"}], cell: {font: LATIN_FONT}, header: {weight: :normal})
+    glyphs = glyphs(document.to_s)
+
+    assert_equal "Hello ΕλένηHello ΕλένηΕλένηNameΕλένη", glyphs.map(&:first).join
+    assert_equal ["DejaVuSans-Bold"], glyphs[22, 5].map { _1[1] }.uniq
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
+  def test_invisible_characters_never_raise_and_stay_with_their_neighbours
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    Gamba.last_resort_font = FONT
+    document = Gamba.document
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.text "alice​Ελένη‍﻿‎⁠️ bob"
+    document.text "alice‍bob‌‏carol", font: "Dustismo"
+
+    assert_equal "aliceΕλένηbobalicebobcarol", glyphs(document.to_s).map(&:first).join.gsub(/[\s\p{Default_Ignorable_Code_Point}]/, "")
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
+  def test_a_table_cell_is_measured_at_its_size_in_its_fallback_font
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Gamba.last_resort_font = FONT
+    prawn = Prawn::Document.new
+    cell = Prawn::Table::Cell::Text.new(prawn, [0, 0], content: "Ελένη", size: 30)
+    cell.automatic_fallback!
+    width = nil
+    prawn.font(FONT) { width = prawn.width_of("Ελένη", size: 30) }
+
+    assert_in_delta width, cell.natural_content_width, 0.5
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
+  # The narrowest a cell may be is the width of an "M" in its font, never drawn: no fallback measures it.
+  def test_a_table_cell_in_a_font_without_m_is_sized
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    glyph_present = Prawn::Fonts::TTF.instance_method(:glyph_present?)
+    glyphs_present = Prawn::Fonts::TTF.instance_method(:glyphs_present?)
+    Prawn::Fonts::TTF.define_method(:glyph_present?) { |character| character != "M" && glyph_present.bind_call(self, character) }
+    Prawn::Fonts::TTF.define_method(:glyphs_present?) { |text| !text.include?("M") && glyphs_present.bind_call(self, text) }
+    document = Gamba.document { |gamba| gamba.table([{sku: "alice"}], columns: {sku: {title: "sku"}}, cell: {font: LATIN_FONT}, header: {weight: :normal}) }
+
+    assert_equal "skualice", glyphs(document.to_s).map(&:first).join
+  ensure
+    Prawn::Fonts::TTF.define_method(:glyph_present?, glyph_present)
+    Prawn::Fonts::TTF.define_method(:glyphs_present?, glyphs_present)
+  end
+
+  def test_a_truetype_font_reads_text_in_any_encoding_as_unicode
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    font = Prawn::Document.new.find_font(FONT)
+
+    assert font.glyphs_present?("cœur 3 €".encode("Windows-1252"))
+    refute font.glyphs_present?("caf\xE9")
+    assert Gamba::Layout::AutomaticFallback.covers?(font, "alice\r\n\tbob")
   end
 
   def test_the_block_receives_the_document_and_keeps_its_own_self

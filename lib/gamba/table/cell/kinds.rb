@@ -5,7 +5,7 @@ module Gamba
     class Table
       class Cell
         class Text < Cell
-          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size fallback].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
+          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
 
           TextOptions.each do |option|
             define_method(:"#{option}=") { |value| @text_options[option] = value }
@@ -36,8 +36,14 @@ module Gamba
             @font
           end
 
+          # Gamba's own tables draw a character the cell's font lacks in a fallback font (Gamba::Layout::AutomaticFallback).
+          # Not a cell option: Prawn's tables keep Prawn's behaviour.
+          def automatic_fallback!
+            @automatic_fallback = true
+          end
+
           def natural_content_width
-            @natural_content_width ||= [styled_width_of(@content), @pdf.bounds.width].min
+            @natural_content_width ||= [@automatic_fallback ? fallback_content_width : styled_width_of(@content), @pdf.bounds.width].min
           end
 
           def natural_content_height
@@ -98,35 +104,28 @@ module Gamba
             if inline_format
               options = drawn_text_options.except(:inline_format).merge(extra_options).merge(document: @pdf)
               array = @pdf.text_formatter.format(@content, *(inline_format.is_a?(Array) ? inline_format : []))
-              Prawn::Text::Formatted::Box.new(array, options)
+              automatic_fallback(Prawn::Text::Formatted::Box.new(array, options))
             else
-              Prawn::Text::Box.new(@content, drawn_text_options.merge(extra_options).merge(document: @pdf))
+              automatic_fallback(Prawn::Text::Box.new(@content, drawn_text_options.merge(extra_options).merge(document: @pdf)))
             end
           end
 
           def styled_width_of(text)
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
-            with_font do
-              next @pdf.width_of(text, drawn_text_options) if @text_options[:fallback] != :auto || !text.valid_encoding? || @pdf.font.glyphs_present?(text)
-
-              fallback_width_of(text)
-            end
+            with_font { @pdf.width_of(text, drawn_text_options) }
           end
 
-          # A text its font cannot draw whole is as wide as its runs, each in the font fallback: :auto draws it in.
-          def fallback_width_of(text)
-            inline_format = @text_options[:inline_format]
-            formatted_text = if inline_format
-              @pdf.text_formatter.format(text, *(inline_format.is_a?(Array) ? inline_format : []))
-            else
-              [{text:}]
-            end
-            options = drawn_text_options.except(:inline_format)
-            arranger = Prawn::Text::Formatted::Arranger.new(@pdf, options)
-            arranger.consumed = Prawn::Text::Formatted::Box.new(formatted_text, options.merge(document: @pdf)).send(:normalize_encoding)
-            arranger.finalize_line
-            arranger.line_width
+          def automatic_fallback(box)
+            @automatic_fallback ? box.extend(Gamba::Layout::AutomaticFallback) : box
+          end
+
+          def fallback_content_width
+            fallback = Gamba::Layout::AutomaticFallback
+            text = fallback.utf8_or_nil(@content)
+            return styled_width_of(@content) if text.nil? || with_font { fallback.covers?(@pdf.font, text) }
+
+            with_font { fallback.width_of(@pdf, @content, drawn_text_options) }
           end
 
           private

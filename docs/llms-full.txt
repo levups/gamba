@@ -771,7 +771,7 @@ svg File.read("logo.svg"), width: 120, position: :right
 
 ### Fonts
 
-Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises. A character a TrueType font lacks draws as an empty box, as in Prawn; `fallback: :auto` on `text` or `text_box` tries the fallback fonts, then `Gamba.last_resort_font`, and raises naming the character when none has it, as Gamba’s own API always does.
+Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises.
 
 A parsed font is shared by every document of the process, and every thread, until its file changes: a server reads `Inter.ttf` once, not once per PDF.
 

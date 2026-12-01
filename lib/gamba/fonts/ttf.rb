@@ -171,7 +171,10 @@ module Gamba
         end
 
         def glyphs_present?(text)
-          text.each_codepoint.all? { cmap[_1].positive? }
+          text = text.encode(::Encoding::UTF_8) unless text.encoding == ::Encoding::UTF_8
+          text.valid_encoding? && text.each_codepoint.all? { cmap[_1].positive? }
+        rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
+          false
         end
 
         # Glyphs, which character spacing applies to: fewer than characters once ligatures join some.

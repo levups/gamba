@@ -10,11 +10,8 @@ module Gamba
 
           VALID_OPTIONS = (Text::VALID_OPTIONS + %i[
             at height width align valign rotate rotate_around overflow min_font_size disable_wrap_by_char leading
-            character_spacing mode single_line document direction fallback_fonts draw_text_callback hyphenate fallback
+            character_spacing mode single_line document direction fallback_fonts draw_text_callback hyphenate
           ]).freeze
-          FALLBACKS = [nil, false, :auto].freeze
-          # Characters a font may lack without the text losing anything: line breaks, tabs, break opportunities.
-          NEVER_DRAWN = "\n\r\t#{ZWSP}#{SHY}".freeze
           DEFAULT_MINIMUM_FONT_SIZE = 5
           SHRINK_STEP = 0.5
 
@@ -42,9 +39,6 @@ module Gamba
             @document = options[:document]
             @direction = options[:direction] || @document.text_direction
             @fallback_fonts = options[:fallback_fonts] || @document.fallback_fonts
-            raise ArgumentError, "fallback is #{options[:fallback].inspect}: give :auto, or leave it out" unless FALLBACKS.include?(options[:fallback])
-
-            @automatic_fallback = options[:fallback] == :auto
             @hyphenation = hyphenation(options[:hyphenate])
             @at = (options[:at] || [@document.bounds.left, @document.bounds.top]).dup
             @width = options[:width] || (@document.bounds.right - @at[0])
@@ -186,7 +180,7 @@ module Gamba
           def normalize_encoding
             formatted_text = original_text
             hyphenate(formatted_text) if @hyphenation
-            formatted_text = formatted_text.flat_map { fragments_by_fallback_font(_1) } if @automatic_fallback || !@fallback_fonts.empty?
+            formatted_text = formatted_text.flat_map { fragments_by_fallback_font(_1) } if splits_by_font?
             formatted_text.each do |hash|
               if hash[:font]
                 @document.font(hash[:font]) { hash[:text] = @document.font.normalize_encoding(hash[:text]) }
@@ -225,6 +219,10 @@ module Gamba
             font.map_soft_hyphen if soft_hyphen && font.is_a?(Fonts::AFM) && fragment.text.end_with?(soft_hyphen)
           end
 
+          def splits_by_font?
+            !@fallback_fonts.empty?
+          end
+
           def fragments_by_fallback_font(hash)
             original_font = @document.font.family
             fragment_font = hash[:font] || original_font
@@ -234,42 +232,25 @@ module Gamba
 
             font_glyph_pairs = []
             @document.save_font do
-              if @automatic_fallback
-                text = utf8_or_nil(hash[:text])
-                # Text no encoding can read is left to the font, whose normalize_encoding names the problem.
-                return [hash] unless text
-
-                drawn_in_another_font = hash[:font] || (fragment_font && fragment_font_style != :normal)
-                own_font = drawn_in_another_font ? @document.font(fragment_font, fragment_font_options) : @document.font
-                return [hash] if own_font.glyphs_present?(text) || own_font.glyphs_present?(text.delete(NEVER_DRAWN))
-
-                font_by_character = {}
-                text.each_char do |character|
-                  font = font_by_character[character] ||= automatic_font_for_glyph(character, own_font, fragment_font, fragment_font_options)
-                  font_glyph_pairs << [font, character]
-                end
-              else
-                hash[:text].each_char do |character|
-                  font_glyph_pairs << [font_for_glyph(character, fragment_font, fallback_fonts.dup, fragment_font_options), character]
-                end
+              hash[:text].each_char do |character|
+                font_glyph_pairs << [font_for_glyph(character, fragment_font, fallback_fonts.dup, fragment_font_options), character]
               end
             end
             font_glyph_pairs.each { |pair| pair[0] = nil if pair[0] == original_font } if hash[:font].nil?
 
-            font_glyph_pairs.chunk_while { |previous, pair| previous[0] == pair[0] }.map do |run|
-              font = run[0][0]
-              fragment = hash.merge(text: run.map(&:last).join)
-              fragment[:font] = font unless font.nil?
-              fragment
+            fragments = []
+            current_font = nil
+            font_glyph_pairs.each do |font, character|
+              if font != current_font || fragments.empty?
+                current_font = font
+                fragment = hash.merge(text: character)
+                fragment[:font] = font unless font.nil?
+                fragments << fragment
+              else
+                fragments.last[:text] += character
+              end
             end
-          end
-
-          def utf8_or_nil(text)
-            return (text.valid_encoding? ? text : nil) if text.encoding == ::Encoding::UTF_8
-
-            text.encode(::Encoding::UTF_8)
-          rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
-            nil
+            fragments
           end
 
           def font_for_glyph(character, current_font, fallback_fonts, current_font_options = {})
@@ -278,28 +259,6 @@ module Gamba
               return current_font if fallback_fonts.empty? || @document.font.glyph_present?(character)
 
               current_font = fallback_fonts.shift
-            end
-          end
-
-          # fallback: :auto tries the fallback fonts, then the application's last resort, and names the character
-          # none of them has instead of drawing an empty box.
-          def automatic_font_for_glyph(character, own_font, fragment_font, font_options)
-            return fragment_font if NEVER_DRAWN.include?(character) || own_font.glyph_present?(character)
-
-            fallback_font = automatic_fallback_fonts.find { |family| @document.font(family, font_options).glyph_present?(character) }
-            return fallback_font if fallback_font
-
-            tried = [own_font.family || own_font.name, *automatic_fallback_fonts].map(&:inspect).join(", ")
-            raise Errors::IncompatibleStringEncoding, "#{character.inspect} (U+#{format("%04X", character.ord)}) is in none of the fonts tried: #{tried}. " \
-              "Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one."
-          end
-
-          # The last resort font is a family of its own file, every face drawn with it.
-          def automatic_fallback_fonts
-            @automatic_fallback_fonts ||= begin
-              file = Gamba.last_resort_font
-              @document.font_families[file] ||= %i[normal bold italic bold_italic].to_h { [_1, file] } if file
-              [*@fallback_fonts, file].compact
             end
           end
 

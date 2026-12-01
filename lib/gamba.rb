@@ -153,10 +153,26 @@ module Gamba
     attr_reader :last_resort_font
 
     def last_resort_font=(file)
-      path = file.is_a?(String) || file.respond_to?(:to_path)
-      raise ArgumentError, "last_resort_font takes the path of a font file, such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none" if !file.nil? && !(path && ::File.file?(file))
+      unless file.nil? || last_resort_font?(file)
+        raise ArgumentError, "last_resort_font takes the path of a TrueType, OpenType or WOFF font file (.ttf, .otf, .ttc, .woff), " \
+          "such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none"
+      end
 
       @last_resort_font = file && ::File.expand_path(file)
+    end
+
+    private
+
+    # The extension picks how Prawn loads a font, and the first bytes say what the file holds.
+    LAST_RESORT_SIGNATURES = ["\x00\x01\x00\x00".b, "true", "OTTO", "ttcf", "wOFF"].freeze
+    private_constant :LAST_RESORT_SIGNATURES
+
+    def last_resort_font?(file)
+      return false if !file.is_a?(String) && !file.respond_to?(:to_path)
+      return false unless ::File.file?(file)
+      return false unless ::File.extname(file).match?(/\A\.(?:ttf|otf|ttc|woff)\z/i)
+
+      LAST_RESORT_SIGNATURES.include?(::File.binread(file, 4))
     end
   end
 
