@@ -25,7 +25,7 @@ class Woff2Test < Minitest::Test
   # What is refused before Brotli runs, which these tests check without the gem.
   BROTLI_FREE_TESTS = %w[
     test_a_woff2_font_without_the_brotli_gem_raises_saying_so test_a_woff2_collection_raises_saying_it_is_not_supported
-    test_malformed_woff2_containers_raise_before_unpacking test_glyf_streams_past_their_limits_raise_before_reconstruction
+    test_malformed_woff2_containers_raise_before_unpacking test_glyf_work_past_its_limit_raises_before_reconstruction
   ].freeze
 
   def setup
@@ -111,13 +111,19 @@ class Woff2Test < Minitest::Test
     end
   end
 
-  def test_glyf_streams_past_their_limits_raise_before_reconstruction
-    Gamba::TrueType::Woff2::MAXIMUM_GLYF_STREAM_BYTES.each do |name, limit|
-      sizes = Gamba::TrueType::Woff2::GLYF_STREAMS.map { (_1 == name) ? limit + 1 : 0 }
-
-      error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::Woff2::GlyfReconstruction.new([0, 0, 1, 0].pack("n4") + sizes.pack("N7")) }
-      assert_match(/stream holds #{limit + 1} bytes, more than #{limit}/, error.message)
+  # Up to 3 points, contours and components per byte of the file, at least 1 million: AppleMyungjo holds 0.66.
+  def test_glyf_work_past_its_limit_raises_before_reconstruction
+    reconstruct = lambda do |flags_size, file_size|
+      sizes = Gamba::TrueType::Woff2::GLYF_STREAMS.map { (_1 == :flags) ? flags_size : 0 }
+      Gamba::TrueType::Woff2::GlyfReconstruction.new([0, 0, 1, 0].pack("n4") + sizes.pack("N7"), file_size:)
+    rescue Gamba::TrueType::Error => exception
+      exception.message
     end
+
+    assert_match(/exceeds Gamba.s decoding limits/, reconstruct.call(3_000_001, 1_000_000))
+    assert_match(/exceeds Gamba.s decoding limits/, reconstruct.call(1_000_001, 10_000))
+    assert_match(/ends early/, reconstruct.call(1_000_000, 10_000))
+    assert_match(/ends early/, reconstruct.call(3_439_705, 5_200_000))
   end
 
   # Before it was fed in slices, the brotli gem copied the rest of the input at every 64 KiB of output.
@@ -135,6 +141,7 @@ class Woff2Test < Minitest::Test
     entries = woff2_entries(woff2)
     glyf = entries.index { _1.first == "glyf" }
     loca = entries.index { _1.first == "loca" }
+    maxp = entries.index { _1.first == "maxp" }
     head = entries.find { _1.first == "head" }
     with_entry = ->(index, stream) { woff2_container(flavor, entries.dup.tap { _1[index] = _1[index].dup.tap { |entry| entry[3] = stream } }) }
     cases = {
@@ -147,7 +154,9 @@ class Woff2Test < Minitest::Test
       woff2_container(flavor, entries.reject { _1.first == "head" }) => /no head table/,
       with_entry.call(glyf, entries[glyf][3].byteslice(0, 2000)) => /glyf.* ends early/,
       with_entry.call(glyf, entries[glyf][3].dup.tap { _1[4, 2] = [1000].pack("n") }) => /glyf and maxp count different glyphs/,
-      with_entry.call(loca, "\x00\x00".b) => /loca table is not empty/
+      with_entry.call(loca, "\x00\x00".b) => /loca table is not empty/,
+      woff2_container(flavor, entries.dup.tap { _1[maxp] = ["maxp", 0, 2, "\x00\x00".b] }) => /maxp table is too short/,
+      woff2_container(flavor, entries.reject { _1.first == "maxp" }) => /no maxp table/
     }
     cases.each do |bytes, message|
       error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(bytes) }
@@ -186,6 +195,12 @@ class Woff2Test < Minitest::Test
     hmtx[3] = hmtx[3].dup.tap { _1[0] = "\x00" }
     error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::Woff2.decode(woff2_container(woff2.unpack1("@4 N"), entries)) }
     assert_match(/hmtx flags/, error.message)
+
+    hhea = entries.find { _1.first == "hhea" }
+    hhea[2] = 10
+    hhea[3] = hhea[3].byteslice(0, 10)
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::Woff2.decode(woff2_container(woff2.unpack1("@4 N"), entries)) }
+    assert_match(/hhea table is too short/, error.message)
   end
 
   # The transformed streams, corrupted after Brotli, reach the glyf and hmtx reconstruction.
@@ -252,7 +267,9 @@ class Woff2Test < Minitest::Test
       [(version << 6) | (known || 63)].pack("C") + (known ? "" : tag) + base128(original_length) + (transformed ? base128(stream.bytesize) : "")
     end.join.b
     compressed ||= Brotli.deflate(entries.map(&:last).join.b, quality: 1)
-    header(flavor, entries.size, directory.bytesize + compressed.bytesize, compressed.bytesize) + directory + compressed
+    # The font data ends on a 4-byte boundary of the file, as woff2_decompress requires.
+    padding = "\x00".b * ((4 - ((48 + directory.bytesize + compressed.bytesize) % 4)) % 4)
+    header(flavor, entries.size, directory.bytesize + compressed.bytesize + padding.bytesize, compressed.bytesize) + directory + compressed + padding
   end
 
   def header(flavor, table_count, body_size, compressed_size = 0)

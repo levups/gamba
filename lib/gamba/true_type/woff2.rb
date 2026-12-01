@@ -25,10 +25,14 @@ module Gamba
       BROTLI_CHUNK_BYTES = 64 * 1024
       # The reference decoder's limit: real fonts unpack to at most about 20 times their WOFF 2 file.
       MAXIMUM_COMPRESSION_RATIO = 100
-      # Rebuilding glyf costs a few tenths of a microsecond per point (one flags byte each), contour and component:
-      # these keep a crafted font to about a second. gkai00mp, a 4 MB CJK font, holds 1.4 million points in 37 KB of
-      # point counts and no components; DejaVu Sans, 39 KB of components.
-      MAXIMUM_GLYF_STREAM_BYTES = {point_counts: 1024 * 1024, flags: 3_000_000, glyphs: 16 * 1024 * 1024, composites: 1024 * 1024}.freeze
+      # Rebuilding glyf costs about 0.7 µs per point without YJIT (one flags byte each), and as much per contour or
+      # component: up to 3 of them per byte of the file, at least 1 million, so a crafted font takes at most about
+      # 2 µs per byte of its file, and 0.7 s under 330 KB. Real fonts hold under 1 per byte: AppleMyungjo, 3.4
+      # million points, 0.66; gkai00mp, 1.4 million, 0.74.
+      GLYF_WORK_PER_FILE_BYTE = 3
+      MINIMUM_GLYF_WORK = 1_000_000
+      # The smallest component: flags, glyph index and two byte arguments.
+      MINIMUM_COMPONENT_BYTES = 6
       # The seven streams of a transformed glyf table, in the order of their sizes in its header.
       GLYF_STREAMS = %i[contour_counts point_counts flags glyphs composites bounding_boxes instructions].freeze
       OVERLAP_SIMPLE_BITMAP = 0x0001
@@ -125,8 +129,8 @@ module Gamba
         validate_layout!(compressed_offset, compressed_size)
 
         decompressor = brotli_decompressor
-        data = Stream.new(decompress(decompressor, @bytes.byteslice(compressed_offset, compressed_size), entries.sum(&:stream_length)), "font data")
-        table_by_tag = entries.to_h { |entry| [entry.tag, data.bytes(entry.stream_length)] }
+        unpacked = Stream.new(decompress(decompressor, @bytes.byteslice(compressed_offset, compressed_size), entries.sum(&:stream_length)), "font data")
+        table_by_tag = entries.to_h { |entry| [entry.tag, unpacked.bytes(entry.stream_length)] }
         reconstruct_glyf(entries.to_h { |entry| [entry.tag, entry] }, table_by_tag)
         Subset.assemble(table_by_tag, sfnt_version: flavor)
       end
@@ -163,21 +167,21 @@ module Gamba
         raise Error, "Malformed font: the WOFF 2 tables unpack to #{size} bytes, over #{MAXIMUM_COMPRESSION_RATIO} times the file" if size > MAXIMUM_COMPRESSION_RATIO * @bytes.bytesize
       end
 
-      # The compressed data, then the metadata and private blocks when present, each from a 4-byte boundary, end the
-      # file: anything else in it is refused, as woff2_decompress refuses it.
+      # The compressed data padded to 4 bytes, then the metadata and private blocks when present, each padded but
+      # the last, make up the file: anything else is refused, with woff2_decompress's own checks.
       def validate_layout!(compressed_offset, compressed_size)
         meta_offset, meta_length, _meta_original_length, private_offset, private_length = @bytes.unpack("@28 N5")
-        position = compressed_offset + compressed_size
+        position = round4(compressed_offset + compressed_size)
         raise Error, "Malformed font: its WOFF 2 font data runs past the file" if position > @bytes.bytesize
 
         [["metadata", meta_offset, meta_length], ["private data", private_offset, private_length]].each do |name, offset, length|
           next if offset.zero?
-          raise Error, "Malformed font: its WOFF 2 #{name} does not follow what comes before it" unless offset == round4(position)
+          raise Error, "Malformed font: its WOFF 2 #{name} runs past the file" if offset >= @bytes.bytesize || length > @bytes.bytesize - offset
+          raise Error, "Malformed font: its WOFF 2 #{name} does not follow what comes before it" unless offset == position
 
-          position = offset + length
-          raise Error, "Malformed font: its WOFF 2 #{name} runs past the file" if position > @bytes.bytesize
+          position = round4(offset + length)
         end
-        raise Error, "Malformed font: its WOFF 2 file ends #{@bytes.bytesize - position} bytes after its data" unless round4(position) == round4(@bytes.bytesize)
+        raise Error, "Malformed font: its WOFF 2 file ends #{@bytes.bytesize - position} bytes after its data" unless position == round4(@bytes.bytesize)
       end
 
       def round4(offset)
@@ -220,9 +224,11 @@ module Gamba
       def reconstruct_glyf(entry_by_tag, table_by_tag)
         return unless entry_by_tag["glyf"]&.transform_version
 
-        glyphs = GlyfReconstruction.new(table_by_tag["glyf"])
+        glyphs = GlyfReconstruction.new(table_by_tag["glyf"], file_size: @bytes.bytesize)
         maxp = table_by_tag["maxp"]
-        raise Error, "Malformed font: its WOFF 2 glyf and maxp count different glyphs" unless maxp && maxp.bytesize >= 6 && maxp.unpack1("@4 n") == glyphs.glyph_count
+        raise Error, "Malformed font: no maxp table" unless maxp
+        raise Error, "Malformed font: its maxp table is too short" if maxp.bytesize < File::MINIMUM_TABLE_SIZES["maxp"]
+        raise Error, "Malformed font: its WOFF 2 glyf and maxp count different glyphs" unless maxp.unpack1("@4 n") == glyphs.glyph_count
 
         loca_length = (glyphs.long_offsets? ? 4 : 2) * (glyphs.glyph_count + 1)
         raise Error, "Malformed font: its WOFF 2 loca should hold #{loca_length} bytes" unless entry_by_tag["loca"].original_length == loca_length
@@ -233,7 +239,8 @@ module Gamba
 
       # The transformed hmtx leaves out the left side bearings that equal their glyph's xMin.
       def horizontal_metrics(transformed, hhea, glyphs)
-        raise Error, "Malformed font: no hhea table" unless hhea && hhea.bytesize >= 36
+        raise Error, "Malformed font: no hhea table" unless hhea
+        raise Error, "Malformed font: its hhea table is too short" if hhea.bytesize < File::MINIMUM_TABLE_SIZES["hhea"]
 
         metric_count = hhea.unpack1("@34 n")
         raise Error, "Malformed font: its hhea counts #{metric_count} metrics for #{glyphs.glyph_count} glyphs" unless metric_count.between?(1, glyphs.glyph_count)
@@ -256,17 +263,19 @@ module Gamba
       class GlyfReconstruction
         attr_reader :glyph_count, :x_mins
 
-        def initialize(transformed)
+        def initialize(transformed, file_size:)
           header = Stream.new(transformed, "glyf header")
           _version = header.uint16
           @option_flags = header.uint16
           @glyph_count = header.uint16
           @index_format = header.uint16
           sizes = GLYF_STREAMS.map { header.bytes(4).unpack1("N") }
-          GLYF_STREAMS.zip(sizes).each do |name, size|
-            limit = MAXIMUM_GLYF_STREAM_BYTES[name]
-            raise Error, "Malformed font: its WOFF 2 glyf #{name.to_s.tr("_", " ")} stream holds #{size} bytes, more than #{limit}" if limit && size > limit
-          end
+          size_by_stream = GLYF_STREAMS.zip(sizes).to_h
+          # At most one point per flags byte, one contour per point counts byte, one component per 6 bytes.
+          work = size_by_stream[:flags] + size_by_stream[:point_counts] + (size_by_stream[:composites] / MINIMUM_COMPONENT_BYTES)
+          limit = [MINIMUM_GLYF_WORK, GLYF_WORK_PER_FILE_BYTE * file_size].max
+          raise Error, "The WOFF 2 font exceeds Gamba's decoding limits: its glyphs hold up to #{work} points, contours and components, more than #{limit} for a file of #{file_size} bytes" if work > limit
+
           body = Stream.new(transformed.byteslice(header.position..), "glyf")
           @streams = GLYF_STREAMS.zip(sizes).to_h { |name, size| [name, Stream.new(body.bytes(size), "glyf #{name.to_s.tr("_", " ")}")] }
           bitmap_size = 4 * ((@glyph_count + 31) / 32)
@@ -283,8 +292,8 @@ module Gamba
           glyf = +"".b
           offsets = Array.new(@glyph_count) do |glyph|
             offset = glyf.bytesize
-            data = glyph_data(glyph)
-            glyf << data << ("\x00" * ((4 - (data.bytesize % 4)) % 4))
+            record = glyph_record(glyph)
+            glyf << record << ("\x00" * ((4 - (record.bytesize % 4)) % 4))
             raise Error, "Malformed font: its WOFF 2 glyphs unpack past #{Woff::MAXIMUM_SFNT_SIZE} bytes" if glyf.bytesize > Woff::MAXIMUM_SFNT_SIZE
 
             offset
@@ -300,18 +309,18 @@ module Gamba
 
         private
 
-        def glyph_data(glyph)
+        def glyph_record(glyph)
           contour_count = @streams[:contour_counts].int16
           bounding_box = bit?(@bounding_box_bitmap, glyph) ? @streams[:bounding_boxes].bytes(8) : nil
           return "".b if contour_count.zero? && bounding_box.nil?
 
-          data =
+          record =
             if contour_count == -1 then composite_glyph(bounding_box)
             elsif contour_count.positive? then simple_glyph(contour_count, bounding_box, @overlap_bitmap && bit?(@overlap_bitmap, glyph))
             else raise Error, "Malformed font: WOFF 2 glyph #{glyph} has #{contour_count} contours and #{bounding_box ? "a" : "no"} bounding box"
             end
-          @x_mins[glyph] = data.unpack1("@2 s>")
-          data
+          @x_mins[glyph] = record.unpack1("@2 s>")
+          record
         end
 
         def bit?(bitmap, index)
@@ -322,19 +331,19 @@ module Gamba
           raise Error, "Malformed font: a WOFF 2 composite glyph has no bounding box" unless bounding_box
 
           composites = @streams[:composites]
-          data = [-1].pack("s>") + bounding_box
+          record = [-1].pack("s>") + bounding_box
           instructions = false
           flags = Subset::MORE_COMPONENTS
           until (flags & Subset::MORE_COMPONENTS).zero?
             flag_bytes = composites.bytes(2)
             flags = flag_bytes.unpack1("n")
             instructions ||= !(flags & WE_HAVE_INSTRUCTIONS).zero?
-            data << flag_bytes << composites.bytes(2 + component_argument_size(flags))
+            record << flag_bytes << composites.bytes(2 + component_argument_size(flags))
           end
-          return data unless instructions
+          return record unless instructions
 
           instruction_length = @streams[:glyphs].uint255
-          data << [instruction_length].pack("n") << @streams[:instructions].bytes(instruction_length)
+          record << [instruction_length].pack("n") << @streams[:instructions].bytes(instruction_length)
         end
 
         def component_argument_size(flags)

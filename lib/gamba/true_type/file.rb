@@ -26,22 +26,35 @@ module Gamba
 
       FILES_BY_KEY = {}
       FILES_LOCK = Mutex.new
+      PARSING_BY_KEY = {}
       # Fonts kept parsed, the most recently used last: apps that write each request's font to a new temporary
       # file would otherwise keep every one of them for the life of the process.
       MAXIMUM_CACHED_FILES = 64
 
-      # Parsed fonts are shared by every document of the process, until their file changes. A font is parsed outside
-      # the lock, so that a slow one holds back no other: when two threads parse it at once, the first one kept wins.
+      # Parsed fonts are shared by every document of the process, until their file changes. Each font is parsed under
+      # a lock of its own: threads asking for it wait for one parse, while a slow font holds back no other.
       def self.open(path, index: 0, resource: false)
         key = [::File.expand_path(path), index, resource, ::File.mtime(path)]
-        cached = FILES_LOCK.synchronize { FILES_BY_KEY[key] }
-        parsed = cached || new(::File.binread(path), index:, resource:)
+        parsing = FILES_LOCK.synchronize do
+          file = FILES_BY_KEY.delete(key)
+          return FILES_BY_KEY[key] = file if file
+
+          PARSING_BY_KEY[key] ||= Mutex.new
+        end
+        parsing.synchronize do
+          FILES_LOCK.synchronize { FILES_BY_KEY[key] } || cache(key, new(::File.binread(path), index:, resource:))
+        end
+      ensure
+        FILES_LOCK.synchronize { PARSING_BY_KEY.delete(key) if parsing && PARSING_BY_KEY[key].equal?(parsing) }
+      end
+
+      def self.cache(key, file)
         FILES_LOCK.synchronize do
-          file = FILES_BY_KEY.delete(key) || parsed
           FILES_BY_KEY.delete(FILES_BY_KEY.each_key.first) while FILES_BY_KEY.size >= MAXIMUM_CACHED_FILES
           FILES_BY_KEY[key] = file
         end
       end
+      private_class_method :cache
 
       attr_reader :bytes, :offset
 

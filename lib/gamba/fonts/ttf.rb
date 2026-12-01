@@ -374,7 +374,11 @@ module Gamba
       class TTC < TTF
         def self.font_names(file)
           collection = ::File.binread(file)
-          Array.new(collection.unpack1("@8 N")) { |index| Gamba::TrueType::File.new(collection, index:).font_name }
+          raise Gamba::TrueType::Error, "Not a TrueType collection: #{file}" unless collection.start_with?(Gamba::TrueType::File::COLLECTION_TAG)
+
+          # Each font's offset takes 4 bytes after the 12-byte header: a larger count is the file lying.
+          font_count = [collection.unpack1("@8 N").to_i, (collection.bytesize - 12) / 4].min.clamp(0..)
+          Array.new(font_count) { |index| Gamba::TrueType::File.new(collection, index:).font_name }
         end
 
         private
