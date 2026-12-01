@@ -154,8 +154,8 @@ module Gamba
 
     def last_resort_font=(file)
       unless file.nil? || last_resort_font?(file)
-        raise ArgumentError, "last_resort_font takes the path of a TrueType, OpenType or WOFF font file (.ttf, .otf, .ttc, .woff), " \
-          "such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none"
+        raise ArgumentError, "last_resort_font takes the path of a TrueType, OpenType, TrueType collection or WOFF font file, " \
+          "named for what it holds (.ttf or .otf, .ttc, .woff), such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none"
       end
 
       @last_resort_font = file && ::File.expand_path(file)
@@ -163,16 +163,18 @@ module Gamba
 
     private
 
-    # The extension picks how Prawn loads a font, and the first bytes say what the file holds.
-    LAST_RESORT_SIGNATURES = ["\x00\x01\x00\x00".b, "true", "OTTO", "ttcf", "wOFF"].freeze
-    private_constant :LAST_RESORT_SIGNATURES
+    # What the first bytes say the file holds, and the extensions Prawn loads that from: a collection read as a
+    # single font never finishes rendering.
+    EXTENSIONS_BY_SIGNATURE = {
+      "\x00\x01\x00\x00".b => %w[.ttf .otf], "true".b => %w[.ttf .otf], "OTTO".b => %w[.otf .ttf], "ttcf".b => %w[.ttc], "wOFF".b => %w[.woff]
+    }.freeze
+    private_constant :EXTENSIONS_BY_SIGNATURE
 
     def last_resort_font?(file)
       return false if !file.is_a?(String) && !file.respond_to?(:to_path)
       return false unless ::File.file?(file)
-      return false unless ::File.extname(file).match?(/\A\.(?:ttf|otf|ttc|woff)\z/i)
 
-      LAST_RESORT_SIGNATURES.include?(::File.binread(file, 4))
+      EXTENSIONS_BY_SIGNATURE.fetch(::File.binread(file, 4).to_s.b, []).include?(::File.extname(file).downcase)
     end
   end
 

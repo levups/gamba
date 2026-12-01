@@ -125,10 +125,10 @@ module Gamba
         options = prawn_options(width)
         @table = within(prawn, prawn.bounds.absolute_left, width) do
           prawn.make_table(data, options) do |table|
+            table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
             style_columns(table)
             style(table.row(0), @header) if @header
             @styling&.call(table)
-            table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
             check_faces(table)
           end
         end

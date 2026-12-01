@@ -7,15 +7,17 @@ module Gamba
     # of them has raises, naming it. Prawn's text boxes take it on by extending this module, which Prawn's API
     # never does: there, a character the font lacks draws as an empty box, as in Prawn.
     module AutomaticFallback
-      # Laid out by the text box itself, whatever the font.
-      LAYOUT_CHARACTERS = "\n\r\t"
+      # Laid out by the text box itself: controls, and the break opportunities a Unicode font strips or hyphenates.
+      LAID_OUT = /[\p{Cc}​­]/
       INVISIBLE = /\p{Default_Ignorable_Code_Point}/
       STYLES_BY_FACE = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
+      # Registered only while a box of Gamba's own API uses it: Prawn's code never finds it in font_families.
+      LAST_RESORT_FAMILY = "Gamba.last_resort_font"
       DROPPED = :dropped
       OWN = :own
 
       def self.covers?(font, text)
-        font.glyphs_present?(text) || font.glyphs_present?(text.delete(LAYOUT_CHARACTERS))
+        font.glyphs_present?(text) || (font.unicode? && font.glyphs_present?(text.gsub(LAID_OUT, "")))
       end
 
       # The text in UTF-8, or nil when no encoding reads it: the font's normalize_encoding then names the problem.
@@ -27,14 +29,33 @@ module Gamba
         nil
       end
 
-      # A text whose font is a file or a single standard face has no family, and Prawn's arranger refuses to switch
-      # fonts in it: the run's font is put on first, so that the switch happens inside a family.
-      module Arranger
-        def apply_font_settings(fragment = nil, &)
-          font = fragment ? fragment.font : current_format_state[:font]
-          return super if font.nil? || @document.font.family
+      # The last resort as a family of every face, with the features register_font gives a font, for the block only.
+      def self.with_last_resort(document)
+        file = Gamba.last_resort_font
+        families = document.font_families
+        return yield if file.nil? || families.key?(LAST_RESORT_FAMILY)
 
-          @document.font(font) { super }
+        face = {file:, features: Gamba::Document::DEFAULT_FONT_FEATURES}
+        families[LAST_RESORT_FAMILY] = STYLES_BY_FACE.keys.to_h { [_1, face] }
+        begin
+          yield
+        ensure
+          families.delete(LAST_RESORT_FAMILY)
+        end
+      end
+
+      # Bold or italic: the face a font was registered as, or else the one its name says.
+      def self.face_of(font)
+        style = font.options[:style]
+        return STYLES_BY_FACE.key?(style) ? style : :normal if style
+
+        name = font.is_a?(Prawn::Fonts::TTF) ? font.basename : font.name.to_s
+        bold = name.match?(/bold/i)
+        italic = name.match?(/italic|oblique/i)
+        if bold && italic then :bold_italic
+        elsif bold then :bold
+        elsif italic then :italic
+        else :normal
         end
       end
 
@@ -59,11 +80,29 @@ module Gamba
         width
       end
 
+      # Prawn's arranger refuses to switch fonts in a text whose font has no family (a file, a single standard
+      # face): a run of another font is drawn in that font all the same.
+      module Arranger
+        def apply_font_settings(fragment = nil, &block)
+          AutomaticFallback.with_last_resort(@document) do
+            state = fragment ? fragment.format_state : current_format_state
+            font = state[:font]
+            next super if font.nil? || @document.font.family
+
+            styles = state[:styles]
+            character_spacing = fragment ? fragment.character_spacing : (state[:character_spacing] || @document.character_spacing)
+            @document.character_spacing(character_spacing) do
+              @document.font(font, style: font_style(styles)) { apply_font_size(state[:size], styles, &block) }
+            end
+          end
+        end
+      end
+
       private
 
       def normalize_encoding
         @arranger.extend(Arranger)
-        super
+        AutomaticFallback.with_last_resort(@document) { super }
       end
 
       def splits_by_font?
@@ -81,7 +120,7 @@ module Gamba
           own_font = (hash[:font] || (family && style != :normal)) ? @document.font(family, style:) : @document.font
           return [hash] if AutomaticFallback.covers?(own_font, text)
 
-          face = (style == :normal) ? (own_font.options[:style] || :normal) : style
+          face = (style == :normal) ? AutomaticFallback.face_of(own_font) : style
           font_runs(text, own_font, face)
         end
         plain_styles = styles - %i[bold italic]
@@ -98,8 +137,8 @@ module Gamba
         pairs = []
         text.each_char do |character|
           font =
-            if INVISIBLE.match?(character)
-              invisible_font(character, pairs.last&.first, own_font, face)
+            if LAID_OUT.match?(character) || INVISIBLE.match?(character)
+              invisible_font(character, pairs.last&.first, own_font)
             else
               font_by_character[character] ||= visible_font(character, own_font, face)
             end
@@ -109,39 +148,36 @@ module Gamba
       end
 
       def visible_font(character, own_font, face)
-        return OWN if LAYOUT_CHARACTERS.include?(character) || own_font.glyph_present?(character)
+        return OWN if own_font.glyph_present?(character)
 
-        fallback = automatic_fallback_faces(face).find { |family, family_face| @document.font(family, style: family_face).glyph_present?(character) }
+        fallback = fallback_faces(face).find { |family, family_face| @document.font(family, style: family_face).glyph_present?(character) }
         return fallback if fallback
 
-        tried = [own_font.family || own_font.name, *automatic_fallback_fonts].map(&:inspect).join(", ")
-        raise Prawn::Errors::IncompatibleStringEncoding, "#{character.inspect} (U+#{format("%04X", character.ord)}) is in none of the fonts tried: #{tried}. " \
+        tried = [own_font.family || own_font.name, *fallback_families].map { (_1 == LAST_RESORT_FAMILY) ? Gamba.last_resort_font.inspect : _1.inspect }
+        raise Prawn::Errors::IncompatibleStringEncoding, "#{character.inspect} (U+#{format("%04X", character.ord)}) is in none of the fonts tried: #{tried.join(", ")}. " \
           "Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one."
       end
 
-      # Never seen, so kept with its neighbour when a font of the text can hold it, and dropped otherwise.
-      def invisible_font(character, previous, own_font, face)
-        [previous || OWN, OWN, *automatic_fallback_faces(face)].find do |font|
-          (font == OWN) ? own_font.glyph_present?(character) : @document.font(font[0], style: font[1]).glyph_present?(character)
-        end || DROPPED
+      # Never drawn: a Unicode font lays out controls and break opportunities itself; anything else stays with the
+      # run before it when that font holds it, and is dropped otherwise rather than pulling in a font.
+      def invisible_font(character, previous, own_font)
+        return OWN if own_font.glyph_present?(character) || (own_font.unicode? && LAID_OUT.match?(character))
+        return DROPPED if previous.nil? || previous == OWN
+
+        @document.font(previous[0], style: previous[1]).glyph_present?(character) ? previous : DROPPED
       end
 
       # Each fallback family in the text's face, or in its regular when it has not that face.
-      def automatic_fallback_faces(face)
-        @automatic_fallback_faces ||= {}
-        @automatic_fallback_faces[face] ||= automatic_fallback_fonts.map do |family|
+      def fallback_faces(face)
+        @fallback_faces_by_face ||= {}
+        @fallback_faces_by_face[face] ||= fallback_families.map do |family|
           faces = @document.font_families[family]
           [family, faces&.key?(face) ? face : :normal]
         end
       end
 
-      # The last resort font is a family of its own file, every face drawn with it.
-      def automatic_fallback_fonts
-        @automatic_fallback_fonts ||= begin
-          file = Gamba.last_resort_font
-          @document.font_families[file] ||= STYLES_BY_FACE.keys.to_h { [_1, file] } if file
-          [*@fallback_fonts, file].compact
-        end
+      def fallback_families
+        @fallback_families ||= Gamba.last_resort_font ? [*@fallback_fonts, LAST_RESORT_FAMILY] : @fallback_fonts
       end
     end
   end

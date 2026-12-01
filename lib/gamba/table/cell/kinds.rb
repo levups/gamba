@@ -40,6 +40,8 @@ module Gamba
           # Not a cell option: Prawn's tables keep Prawn's behaviour.
           def automatic_fallback!
             @automatic_fallback = true
+            @natural_content_width = nil
+            @min_width = @max_width = nil unless @width
           end
 
           def natural_content_width
@@ -123,7 +125,8 @@ module Gamba
           def fallback_content_width
             fallback = Gamba::Layout::AutomaticFallback
             text = fallback.utf8_or_nil(@content)
-            return styled_width_of(@content) if text.nil? || with_font { fallback.covers?(@pdf.font, text) }
+            # Inline formatting names fonts and faces of its own: each run is measured in its own.
+            return styled_width_of(@content) if text.nil? || (!@text_options[:inline_format] && with_font { fallback.covers?(@pdf.font, text) })
 
             with_font { fallback.width_of(@pdf, @content, drawn_text_options) }
           end
