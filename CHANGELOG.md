@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-01
+
+Gamba reads WOFF 2 fonts, falls back to a last-resort font for characters no font has, hyphenates table cells, and its errors say where and why a document fails. Prawn's API is unchanged; four behaviours of Gamba's own API change, hence a major version.
+
+**Breaking**
+- `Gamba.split` raises `MalformedPDF` on a PDF without pages instead of returning `[]`, and `Gamba.combine` raises instead of writing a PDF without pages, which is invalid: `ArgumentError` when given no sources or selections that choose no page, `MalformedPDF` when no source has pages.
+- In Gamba's own API, a character none of a text's fonts has raises `IncompatibleStringEncoding` naming it, its code point and the fonts tried, where a TrueType font drew an empty box. Register a font that has it in `fallback_fonts`, or set `Gamba.last_resort_font`.
+- Gamba's own tables hyphenate their cells by default when their language has patterns, as texts already do, so rows may wrap and grow differently; `cell: {hyphenate: false}` keeps the previous layout.
+- Inline-formatted cells of Gamba's own tables are measured at their own size and weight, where they were measured at the document's, so their columns may change width.
+
+**New**
+- WOFF 2 fonts load like the TrueType or OpenType font they hold, recognised by their signature. Decoding needs the `brotli` gem (0.8 or later), required only when a WOFF 2 font is read; its work is bounded by the file's size and one decode runs at a time.
+- `Gamba.last_resort_font = "path.ttf"` names a font tried, in Gamba's own API, after a text's font and the document's `fallback_fonts`, glyph by glyph and in the matching face. A character no font has raises an error naming it, its code point and the fonts tried, instead of drawing an empty box; invisible characters, separators and spaces never raise.
+- Table cells hyphenate in Gamba's own API, in the table's `lang:`, else its containers', the `:default` style's or the document's; `cell: {hyphenate: false}` keeps words whole, and a cell's own `hyphenate:` wins. Prawn's tables hyphenate only when asked, with `cell_style: {hyphenate: "en"}`.
+- Errors in Gamba's own API say what failed: the page a box does not fit on, the box with its style and role, the sizes it needs and has, and the closest valid value for a mistyped option, style, alignment, colour or font. Colours and alignments of texts, tables and codes are checked when the box is described.
+
+**Fixed**
+- `Gamba.combine` keeps the pages under a page tree node whose type is damaged, refuses ranges without an end at once, reads an IO given twice only once, copies bookmarks written in place, and brings no bookmarks, form or tags from a source that gives no page.
+- A PDF version read from a file is one that exists: above 1.7 it is 2.0, an unreadable one claims nothing, and PDF/A and PDF/UA documents stay 1.7 after importing a PDF 2.0 page.
+- Texts take the `lang:` of the stack, row or grid around them before the `:default` style's, for hyphenation and for their tag; a table is tagged in the language its cells break in.
+- A hyphenated word in a narrow column never ends a line without its hyphen, never leaves a line holding only a hyphen, and moves its accents with their letters.
+- An SVG stylesheet selector whose element name is not an XML name, such as `-z rect`, matches nothing instead of raising.
+- A WOFF 1 font with a short `head` table, and a file named `.ttc` that is not a collection, raise a clear error.
+
 ## [3.4.0] — 2026-12-01
 
 Texts can be trimmed to their capitals, so a box centres what the eye sees, and images can be stretched to a width and a height.
@@ -250,7 +274,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v3.4.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/levups/gamba/compare/v3.4.0...v4.0.0
 [3.4.0]: https://github.com/levups/gamba/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/levups/gamba/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/levups/gamba/compare/v3.2.0...v3.3.0
