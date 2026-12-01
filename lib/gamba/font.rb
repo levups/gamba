@@ -161,6 +161,11 @@ module Gamba
         @line_gap / 1000.0 * size
       end
 
+      # How high capitals rise above the baseline, at the font's size.
+      def capital_height
+        normalized_capital_height / 1000.0 * size
+      end
+
       def height_at(size)
         @normalized_height ||= (@ascender - @descender + @line_gap) / 1000.0
         @normalized_height * size
