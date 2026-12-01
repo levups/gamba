@@ -55,6 +55,22 @@ class NativeSvgTest < Minitest::Test
     assert_equal [[36.0, 330.67, 100.0, 33.33], [171.0, 354.0, 30.0, 10.0], [306.0, 354.0, 30.0, 10.0]], clips(document)
   end
 
+  # Its width is the size it is drawn at, not the width of its box: it is aligned in the whole width, as Prawn's
+  # position: places it, on the page and in a stack, and the row its width reserves holds it whole.
+  def test_an_svg_given_a_width_is_aligned_in_the_whole_width
+    %i[center right].each do |align|
+      prawn = Prawn::Document.new { svg LOGO, width: 60, position: align }
+      native = Gamba.document { |document| document.svg LOGO, width: 60, align: }
+      stacked = Gamba.document { |document| document.stack { |stack| stack.svg LOGO, width: 60, align: } }
+
+      assert_empty Gamba::PdfCheck.page_differences(prawn.render, native.to_s), align.inspect
+      assert_equal clips(prawn.render), clips(stacked), align.inspect
+    end
+    row = Gamba.document(page_size: [372, 400]) { |document| document.row { |cells| cells.svg LOGO, width: 60, align: :right } }
+
+    assert_equal [[36.0, 344.0, 60.0, 20.0]], clips(row)
+  end
+
   def test_what_follows_an_svg_starts_below_it_and_an_svg_too_high_for_the_rest_of_the_page_moves_to_the_next
     cursors = []
     document = Gamba.document do |yielded|
