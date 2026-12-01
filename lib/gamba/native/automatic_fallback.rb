@@ -200,7 +200,7 @@ module Gamba
       # font first.
       def invisible_font(cluster, previous, own_font, face)
         if cluster == SOFT_HYPHEN
-          hyphen_font = [OWN, previous, *fallback_faces(face)].compact.uniq.find do |font|
+          hyphen_font = [OWN, previous || OWN, *fallback_faces(face)].find do |font|
             ((font == OWN) ? own_font : @document.font(font[0], style: font[1])).glyph_present?(cluster)
           end
           return hyphen_font if hyphen_font
