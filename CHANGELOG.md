@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**New**
+- `text "AMPLIFIERS", trim: :cap` trims a text to its capitals, as CSS's `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, so a box given a height centres what the eye sees, where Prawn's centring leaves capitals low. A trimmed text neither shrinks nor breaks across pages.
+- `image path, width: 60, height: 60, fit: :fill` stretches an image to its width and height, as Prawn does when given both; images still keep their proportions unless told.
+
 ## [3.3.1] — 2026-12-01
 
 An SVG or an image given a width is aligned where `align:` says, in a stack or on the page.

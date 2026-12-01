@@ -610,6 +610,14 @@ Gamba.document(page_size: [288, 432], margin: 0) do |document|
 end
 ```
 
+Capitals have no descender, so a word in capitals centred that way sits low in its box. `trim: :cap` trims a text to them, as CSS’s `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, at the text’s own size and weight, and a box centres what the eye sees. A trimmed text does not shrink and does not break: on the page, it moves whole to the next one.
+
+```ruby
+document.stack(height: 37, valign: :center, background: "213058", radius: 8) do |banner|
+  banner.text "AMPLIFIERS", size: 26, weight: :bold, color: "FFFFFF", align: :center, trim: :cap
+end
+```
+
 A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` or a `height` move whole to the next page when the rest of this one is too short. One kept together that is higher than a page starts on a new one, unless it is the first thing on its page or follows boxes kept with it, which then go to the next page with its first lines when this one is too short for them; it breaks there as if it were not kept, like CSS’s `break-inside: avoid`; the boxes kept together inside it still move whole. A row, a line of a grid, or a box given a `height` that is higher than a page cannot be split: it raises `Prawn::Errors::CannotFit`, saying which box and by how much. A row never breaks, so one holding a stack higher than a page raises too: indent such a stack with a plain stack’s `padding` instead.
 
 Pages break where a reader expects them. A paragraph never leaves fewer than `orphans` lines at the bottom of a page, nor fewer than `widows` at the top of the next: 2 each unless told, 1 to break anywhere. A paragraph too short to keep both moves whole to the next page; one that starts a page fills it whatever its rules.
@@ -654,7 +662,7 @@ document.table(lines, columns: columns) do |table|
 end
 ```
 
-An image keeps its own size unless told a `width` or a `height`, is never wider than its box, and keeps its proportions; `align` puts it on the left, the centre or the right of its box. The same file placed twice is embedded once.
+An image keeps its own size unless told a `width` or a `height`, is never wider than its box, and keeps its proportions unless told `fit: :fill` with both a `width` and a `height`, which stretches it to them as Prawn stretches an image given both; `align` puts it on the left, the centre or the right of its box. The same file placed twice is embedded once.
 
 An SVG is a box sized the same way, from its markup, a path, an IO or an Active Storage attachment. Its own `width` and `height` in absolute units, or else its `viewBox`, give its proportions: one with only a `viewBox` takes the width of its box unless told. Given both a `width` and a `height`, it fits within them, as a logo should. prawn-svg draws it, with the options of [its own](https://levups.github.io/gamba/guide.html#svg) that concern the drawing: `enable_web_requests` (off unless told), `enable_file_requests_with_root`, `cache_images`, `fallback_font_name`, `color_mode` and `language`. What prawn-svg cannot draw is left out with a warning, written to standard error, raised as `Prawn::SVG::Document::Error` with `warnings: :raise`, or dropped with `warnings: :ignore`. Markup that is not an SVG, or an SVG with neither a `viewBox` nor a size of its own, raises and says which one and why. Its text uses the document’s fonts by the names in its `font-family`; under PDF/A and PDF/UA, which embed every font, name a family registered with `register_font` there or in `fallback_font_name`.
 
