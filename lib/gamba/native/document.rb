@@ -146,8 +146,6 @@ module Gamba
       cursor = Layout::Cursor.new(@prawn)
       box.flow_tagged(@prawn, cursor, bounds.absolute_left, [box.stacked_width || bounds.width, bounds.width].min)
       @prawn.y = cursor.y
-    rescue Prawn::Errors::CannotFit => exception
-      raise exception.class, "page #{@prawn.page_number}: #{exception.message}", exception.backtrace
     end
   end
 end

@@ -245,7 +245,7 @@ class NativeLayoutTest < Minitest::Test
         Gamba.document { |document| document.stack(height: 1000, **options) { |stack| stack.text "line" } }
       end
 
-      assert_equal "page 1: a stack given a height is 1000 pt high, the page has 720.0 pt: it cannot be split", error.message
+      assert_equal "page 1: a stack given a height is 1000.0 pt high, the page has 720.0 pt: it cannot be split", error.message
     end
   end
 
@@ -299,7 +299,7 @@ class NativeLayoutTest < Minitest::Test
       Gamba.document { |document| document.row(gap: 10) { |row| 2.times { row.text "A", width: 300 } } }
     end
 
-    assert_equal "page 1: a row's children are 70.0 pt wider than the row: their widths and gaps take 610.0 pt of its 540.0 pt", error.message
+    assert_equal "a row's children are 70.0 pt wider than the row: their widths and gaps take 610.0 pt of its 540.0 pt", error.message
   end
 
   def test_a_box_that_does_not_fit_is_named_with_its_style_its_role_and_its_page
@@ -317,7 +317,7 @@ class NativeLayoutTest < Minitest::Test
       Gamba.document { |document| document.stack(height: 10, role: :figure, alt: "Bob") { |stack| stack.text "Alice\nBob" } }
     end
 
-    assert_match(/\Apage 1: a stack given a height \(role :figure\) holds [\d.]+ pt more than its 10 pt let in\z/, role.message)
+    assert_match(/\Aa stack given a height \(role :figure\) holds [\d.]+ pt more than its 10 pt let in\z/, role.message)
   end
 
   def test_a_mistyped_value_names_the_closest_accepted_one
@@ -363,10 +363,10 @@ class NativeLayoutTest < Minitest::Test
     image = assert_raises(Prawn::Errors::UnsupportedImageType) { Gamba.document { _1.image StringIO.new("alice"), role: :artifact } }
     table = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.table([{name: "alice"}], columns: {name: {width: 900}}) } }
 
-    assert_equal 'page 1: the text "W" has a glyph wider than its box', wide.message
+    assert_equal 'the text "W" has a glyph wider than its box', wide.message
     assert_match(/\Athe text "Ελλάδα": Your document includes text that's not compatible with the Windows-1252 character set\. "Ε" \(U\+0395\)/, glyph.message)
     assert_equal "an image (role :artifact): image file is an unrecognised format", image.message
-    assert_equal "page 1: a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
+    assert_equal "a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
   end
 
   def test_errors_name_a_box_whatever_its_content
@@ -383,12 +383,74 @@ class NativeLayoutTest < Minitest::Test
 
     assert_match(/\Athe text "Ελλάδαcaf��": /, mixed.message)
     assert_match(/\Apage 1: a table: its header is [\d.]+ pt high, the page has 28\.0 pt\z/, header.message)
-    assert_match(/\Aan image \(15 bytes\): /, bytes.message)
+    assert_equal "an image (15 bytes) is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)", bytes.message
+    assert_nil jpeg.cause
     assert_equal "an image: Truncated JPEG", jpeg.message
-    assert_equal "the image missing.png not found", missing.message
+    assert_equal "the image missing.png is not found", missing.message
     assert_match(/\Aa PDF page: /, pdf.message)
-    assert_equal "page 1: a table has a glyph wider than its cell", cell_glyph.message
+    assert_equal "a table has a glyph wider than its cell", cell_glyph.message
     assert_match(/\Aa table: Your document includes text/, cell_encoding.message)
+  end
+
+  def test_errors_name_what_holds_the_refused_value
+    colour = 'give an RGB hex such as "1a2b3c", [c, m, y, k] or a spot colour'
+    binary = assert_raises(ArgumentError) { Gamba.document { _1.image "\xFF\xD8\xFF\xE0alice".b } }
+    stripes = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], stripes: ["ffffff", "#eeeeee"]) } }
+    border = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], cell: {border_color: ["ff0000", "green"]}) } }
+    default = assert_raises(ArgumentError) { Gamba.document { |document| document.style(:default, color: "#333333").table([{name: "alice"}]) } }
+    named = assert_raises(ArgumentError) { Gamba.document { |document| document.style(:title, align: :centre).text "Alice", style: :title } }
+
+    assert_equal "an image (9 bytes) is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)", binary.message
+    assert_equal %(stripes is "#eeeeee" (did you mean "eeeeee"?): #{colour}), stripes.message
+    assert_equal %(border_color is "green": #{colour}), border.message
+    assert_equal %(style :default: color is "#333333" (did you mean "333333"?): #{colour}), default.message
+    assert_equal "style :title: align is :centre (did you mean :center?): accepted alignments are :left, :center, :right, :justify", named.message
+    Gamba.document { _1.table([{name: "alice"}], stripes: %w[ffffff eeeeee], cell: {border_color: %w[ff0000 00ff00]}) }.to_s
+  end
+
+  def test_a_code_without_a_colour_is_drawn_black
+    document = Gamba.document do |yielded|
+      yielded.qr_code "alice", color: nil
+      yielded.data_matrix "alice", color: false
+      yielded.barcode "ALICE", type: :code128, color: nil
+    end
+
+    assert_match(/%PDF/, document.to_s)
+  end
+
+  # Only what fails where the cursor is names a page: a box measured before it is placed may end up on another one.
+  def test_a_box_measured_before_it_is_placed_names_no_page
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.text "Alice"
+        document.page_break
+        document.stack(keep_together: true) { |stack| stack.stack(height: 10) { |inner| inner.text "Alice\nBob" } }
+      end
+    end
+
+    assert_match(/\Aa stack given a height holds [\d.]+ pt more than its 10 pt let in\z/, error.message)
+  end
+
+  def test_what_a_page_hook_raises_is_not_blamed_on_the_text
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.prawn.on_page_create { raise Prawn::Errors::CannotFit, "the page hook" }
+        document.text "Alice " * 2000
+      end
+    end
+
+    assert_equal "the page hook", error.message
+  end
+
+  def test_a_name_matching_itself_suggests_nothing_in_prawns_api
+    error = assert_raises(Prawn::Errors::UnknownFont) do
+      Prawn::Document.new do
+        font_families.update("Alice" => {normal: "#{Prawn::DATADIR}/fonts/DejaVuSans.ttf"})
+        font("Alice", style: :bold)
+      end
+    end
+
+    assert_equal "Alice (bold) is not a known font.", error.message
   end
 
   def test_unknown_or_contradictory_options_raise

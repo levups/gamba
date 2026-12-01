@@ -129,7 +129,7 @@ class NativeSvgTest < Minitest::Test
   def test_what_is_wrong_with_an_svg_says_which_and_why
     document = Gamba.document
 
-    assert_raises_with(ArgumentError, "missing.svg not found") { document.svg "missing.svg" }
+    assert_raises_with(ArgumentError, "the SVG missing.svg is not found") { document.svg "missing.svg" }
     assert_raises_with(Gamba::Prawn::SVG::Document::InvalidSVGData, /\Aan SVG is not valid XML: /) { document.svg "<svg><rect></svg>" }
     assert_raises_with(Gamba::Prawn::SVG::Document::InvalidSVGData, "an SVG is a <html>, not an <svg>") { document.svg "<html/>" }
     assert_raises_with(Gamba::Prawn::SVG::Document::InvalidSVGData, %(an SVG has the viewBox "0 0 10": give four numbers, a width and a height above 0)) do

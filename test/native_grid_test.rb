@@ -122,7 +122,7 @@ class NativeGridTest < Minitest::Test
     assert_match(/\Aunknown option :rows: accepted options are :width, :grow, .*:keep_together, :columns\z/, assert_raises(ArgumentError) { document.grid(columns: 2, rows: 2) { nil } }.message)
     assert_raises(ArgumentError) { document.grid(columns: 2) { |grid| grid.text "A", width: 10 } }
     assert_raises(ArgumentError) { document.grid(columns: 2) { |grid| grid.text "A", grow: 1 } }
-    assert_equal "page 1: a grid's gaps are 60.0 pt wider than the grid: they take 600.0 pt of its 540.0 pt", assert_raises(Prawn::Errors::CannotFit) { document.grid(columns: 4, gap: 200) { |grid| grid.text "A" } }.message
+    assert_equal "a grid's gaps are 60.0 pt wider than the grid: they take 600.0 pt of its 540.0 pt", assert_raises(Prawn::Errors::CannotFit) { document.grid(columns: 4, gap: 200) { |grid| grid.text "A" } }.message
   end
 
   private

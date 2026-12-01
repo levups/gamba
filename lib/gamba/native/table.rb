@@ -27,10 +27,11 @@ module Gamba
         @styles = styles
         @columns = checked_columns(options[:columns] || inferred_columns)
         @header = checked_header(options.fetch(:header, true))
-        @stripes = options[:stripes]
+        @stripes = checked_stripes(options[:stripes])
         @cell = options.fetch(:cell, {})
         Styles.check_options(@cell, CELL_OPTIONS)
         Styles.check_cell(@cell)
+        check_border_color(@cell[:border_color])
       end
 
       def paint(prawn, left, top, width)
@@ -80,7 +81,7 @@ module Gamba
         what = if body.empty? then "its header is #{header.to_f.round(1)} pt high"
         else "its row #{body.index(tallest) + 1} is #{tallest.to_f.round(1)} pt high#{" under a #{header.to_f.round(1)} pt header" if @header}"
         end
-        raise Prawn::Errors::CannotFit, "#{description}: #{what}, the page has #{cursor.page_height.to_f.round(1)} pt"
+        raise Prawn::Errors::CannotFit, "page #{cursor.page_number}: #{description}: #{what}, the page has #{cursor.page_height.to_f.round(1)} pt"
       end
 
       # Without columns, a table of hashes has those of its first row.
@@ -101,6 +102,22 @@ module Gamba
         raise ArgumentError, "a table needs at least one column" if columns.empty?
 
         columns
+      end
+
+      # The rows' backgrounds in turn.
+      def checked_stripes(stripes)
+        return stripes unless stripes
+        raise ArgumentError, "stripes is #{stripes.inspect}: give the rows' backgrounds in turn, [\"ffffff\", \"eeeeee\"]" unless stripes.is_a?(Array) && stripes.any?
+
+        stripes.each { |color| Styles.check_color(:stripes, color) }
+        stripes
+      end
+
+      # One colour for every side, as prawn-table takes it, or [vertical, horizontal] or [top, right, bottom, left].
+      def check_border_color(color)
+        return Styles.check_color(:border_color, color) unless color.is_a?(Array) && [2, 4].include?(color.size)
+
+        color.each { |side| Styles.check_color(:border_color, side) }
       end
 
       def checked_header(header)
@@ -143,7 +160,7 @@ module Gamba
         @table
       rescue Prawn::Errors::CannotFit, Prawn::Errors::IncompatibleStringEncoding => exception
         message = (exception.message == exception.class.name) ? " has a glyph wider than its cell" : ": #{exception.message}"
-        raise exception.class, "#{description}#{message}", exception.backtrace
+        raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
 
       # Once the styling block has had its say: a face a cell asks for and its font lacks says so.
