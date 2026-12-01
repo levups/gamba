@@ -1496,7 +1496,7 @@ module Gamba
       # Attributes of the paragraph's place on the page, not of its glyphs: the layout reads them, Prawn does not.
       LAYOUT_ATTRIBUTES = %i[widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # What a span of a text can change: its glyphs, not its lines.
-      SPAN_ATTRIBUTES = %i[text font size weight italic color].freeze
+      SPAN_ATTRIBUTES = %i[text font size weight italic color link underline].freeze
       # Prawn's styles of a fragment, by the face they draw it in.
       FRAGMENT_STYLES = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       FONT_STYLES = %i[normal bold italic bold_italic].freeze
@@ -1685,10 +1685,23 @@ module Gamba
 
           self.class.check_options(span, SPAN_ATTRIBUTES)
           self.class.check_color(:color, span[:color])
+          check_link(span)
           font_style = self.class.font_style(span.fetch(:weight) { text_bold ? :bold : :normal }, span.fetch(:italic, text_italic))
           check_face(span[:font] || font, font_style)
-          {text: span[:text], font: span[:font]&.to_s, size: span[:size], color: span[:color] || color, styles: FRAGMENT_STYLES.fetch(font_style)}.compact
+          styles = FRAGMENT_STYLES.fetch(font_style)
+          styles += [:underline] if span[:underline]
+          {text: span[:text], font: span[:font]&.to_s, size: span[:size], color: span[:color] || color, link: span[:link], styles:}.compact
         end
+      end
+
+      # A link is the URI its words open, as Prawn's <link href>; underline draws the line of Prawn's <u>.
+      def check_link(span)
+        if span.key?(:link) && !(span[:link].is_a?(String) && !span[:link].empty?)
+          raise ArgumentError, "link is #{span[:link].inspect}: give the URI the words open, such as \"https://example.com\""
+        end
+        return if [nil, true, false].include?(span[:underline])
+
+        raise ArgumentError, "underline is #{span[:underline].inspect}: give true or false"
       end
 
       def text_options(attributes)
