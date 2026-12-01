@@ -237,7 +237,7 @@ module Gamba
 
       numbers = case pages
       when Integer then [pages]
-      when Range then pages.to_a
+      when Range then range_numbers(pages, count)
       when Array then pages
       else raise ArgumentError, "pages is #{pages.inspect}: give a Range, an Array or an Integer, from 1"
       end
@@ -245,6 +245,16 @@ module Gamba
       raise ArgumentError, "pages #{outside.inspect}: this PDF has pages 1 to #{count}" unless outside.empty?
 
       numbers
+    end
+
+    # A range is checked by its ends before it is listed: one without an end, or reaching far past the file, would be
+    # listed forever or at length. What it lists is checked page by page after.
+    def range_numbers(range, count)
+      first, last = range.begin, range.end
+      listable = first.is_a?(Integer) && last.is_a?(Numeric) && last.finite? && (first > last || (first >= 0 && last <= count + 1))
+      raise ArgumentError, "pages #{range.inspect}: this PDF has pages 1 to #{count}" unless listable
+
+      range.to_a
     end
 
     def reference(data)

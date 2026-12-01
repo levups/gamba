@@ -238,8 +238,9 @@ class InputFuzzTest < Minitest::Test
     end
   end
 
-  # Whether the line reports damage in a stream whose bytes come as they are from a corrupted source, or in /Contents
-  # that a corrupted source pointed at something else than streams.
+  # Whether the line reports damage in a stream whose bytes come as they are from a corrupted source, compressed
+  # again by the writer when the corruption broke their /Filter, or in /Contents that a corrupted source pointed at
+  # something else than streams.
   def copied_damage?(line, pdf, reader, corrupted_sources)
     return false if corrupted_sources.empty? || !line.match?(COPIED_STREAM_DAMAGE)
 
@@ -248,11 +249,19 @@ class InputFuzzTest < Minitest::Test
     numbers.any? do |number|
       value = reader.object(number)
       case value
-      when PDF::Core::Reader::Stream then corrupted_sources.any? { _1.b.include?(value.data.b) }
+      when PDF::Core::Reader::Stream
+        copies = [value.data.b, inflated(value.data)].compact
+        corrupted_sources.any? { |source| copies.any? { source.b.include?(_1) } }
       when Hash then Array(reader.resolve(value[:Contents])).any? { !reader.resolve(_1).is_a?(PDF::Core::Reader::Stream) }
       else false
       end
     end
+  end
+
+  def inflated(bytes)
+    Zlib::Inflate.inflate(bytes).b
+  rescue Zlib::Error
+    nil
   end
 
   # The value of the block and nil, or nil and what it raised: an error of the expected classes, an ArgumentError

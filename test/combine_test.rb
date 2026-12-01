@@ -252,6 +252,16 @@ d) Tj"
     assert_raises(ArgumentError) { Gamba.combine([{pages: [1]}]) }
   end
 
+  def test_ranges_without_an_end_or_far_past_the_file_are_refused_at_once
+    alice = document("alice", pages: 2)
+
+    [1..Float::INFINITY, (1..), (..2), 1..10**12, -10**12..1].each do |pages|
+      error = Timeout.timeout(5) { assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages:}]) } }
+      assert_match(/: this PDF has pages 1 to 2\z/, error.message, pages.inspect)
+    end
+    assert_equal 2, Gamba.page_count(Gamba.combine([{pdf: alice, pages: 1...3}]))
+  end
+
   def test_a_combination_without_pages_is_refused_instead_of_written
     alice = document("alice")
     pageless = classic_pdf({2 => "<< /Type /Pages /Kids [] /Count 0 >>"})
