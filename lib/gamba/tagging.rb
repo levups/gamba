@@ -280,7 +280,8 @@ module Gamba
     def finalize_tagging
       raise ArgumentError, "a marked-content sequence is still open" unless @marks.empty?
 
-      min_version(1.7)
+      # PDF/UA-1 is PDF 1.7, whatever version an imported page came from.
+      pdf_ua? ? @version = 1.7 : min_version(1.7)
       references = (@structure_references ||= {}.compare_by_identity)
       kept_pages = pages.to_h { [_1, true] }.compare_by_identity
       tree = (@structure_tree ||= ref!({}))

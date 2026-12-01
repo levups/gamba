@@ -67,7 +67,7 @@ module Gamba
           @scanned_bytes_left = @bytes.bytesize * SCANS_PER_BYTE
           raise Prawn::Errors::MalformedPDF, "Not a PDF file: no %PDF- header" unless (header = @bytes.index("%PDF-")) && header < 1024
 
-          @version = @bytes.byteslice(header + 5, 3).to_f
+          @version = specified_version(@bytes.byteslice(header + 5, 3))
           begin
             read_cross_references
             raise Prawn::Errors::MalformedPDF, "The trailer has no /Root" unless @trailer[:Root]
@@ -78,7 +78,7 @@ module Gamba
           end
           decrypt_from_now_on if @trailer[:Encrypt] && !@decryption
           catalog_version = resolve(catalog[:Version])
-          @version = [@version, catalog_version.value.to_f].max if catalog_version.is_a?(Name)
+          @version = [@version, specified_version(catalog_version.value)].max if catalog_version.is_a?(Name)
         end
 
         # Whether the cross-reference data was rebuilt by scanning the file, which an incremental update cannot build on.
@@ -153,6 +153,16 @@ module Gamba
         end
 
         private
+
+        # A header's or /Version's number as one of the versions that exist, 1.0 to 1.7 and 2.0: a later one reads as
+        # 2.0, a 1.x with more digits as its 1.x, and one that is no version at all (0, Infinity) as 1.0, which claims
+        # nothing.
+        def specified_version(text)
+          number = text.to_f
+          return 1.0 unless number.finite? && number >= 1.0
+
+          (number.floor(1) > 1.7) ? 2.0 : number.floor(1)
+        end
 
         # Objects read so far were read as stored: forget them, so they are read again and decrypted.
         def decrypt_from_now_on

@@ -204,6 +204,86 @@ d) Tj"
     assert_equal 4, Gamba.page_count(combined)
   end
 
+  # Combined or drawn with pdf_page, a page declares a version that exists; Gamba writes 1.5 at least.
+  def test_the_version_written_is_one_that_exists
+    {["1.4", "/1.75"] => "1.7", ["1.9", nil] => "2.0", ["9.9", nil] => "2.0", ["1.4", "/1e999"] => "1.5"}.each do |(header, version), written|
+      source = classic_pdf({1 => "<< /Type /Catalog /Pages 2 0 R #{"/Version #{version}" if version} >>"}).sub("%PDF-1.4", "%PDF-#{header}")
+
+      assert_equal "%PDF-#{written}", Gamba.combine([source])[0, 8], [header, version].inspect
+      assert_equal "%PDF-#{written}", Prawn::Document.new { pdf_page source }.render[0, 8], [header, version].inspect
+    end
+  end
+
+  def test_a_source_giving_no_page_sets_no_version
+    future = classic_pdf({}).sub("%PDF-1.4", "%PDF-2.0")
+
+    assert Gamba.combine([document("alice"), {pdf: future, pages: []}]).start_with?("%PDF-1.5\n")
+  end
+
+  # A pipe reads once: an IO given twice gives its pages twice, read from where the caller left it.
+  def test_an_io_given_twice_is_read_once
+    pipe = Object.new
+    bytes = document("alice")
+    pipe.define_singleton_method(:read) { bytes.tap { bytes = +"" } }
+    bob = document("bob", page_size: "A4")
+    after_bob = StringIO.new(bob + document("alice", page_size: "LETTER"))
+    after_bob.read(bob.bytesize)
+
+    assert_equal 2, Gamba.page_count(Gamba.combine([pipe, pipe]))
+    assert_equal [[0, 0, *LETTER]] * 2, media_boxes(Gamba.combine([after_bob, after_bob]))
+    alice = StringIO.new(document("alice"))
+    assert_equal 4, Gamba.page_count(Gamba.combine([alice, {pdf: alice, pages: [1]}, StringIO.new(document("bob")), alice]))
+  end
+
+  def test_sources_are_walked_once
+    bob = document("bob")
+
+    assert_equal 2, Gamba.page_count(Gamba.combine([1, 2].lazy.map { StringIO.new(bob) }))
+  end
+
+  def test_bookmarks_written_in_place_are_copied
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First << /Title (Alice) /Next << /Title (Bob) >> >> >>"
+    })
+
+    assert_equal 2, mutool(Gamba.combine([bookmarks]), "outline").lines.size
+  end
+
+  def test_a_combine_used_again_counts_bookmarks_afresh
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First 7 0 R >>",
+      7 => "<< /Title (Alice) /Next 8 0 R >>",
+      8 => "<< /Title (Bob) >>"
+    })
+    limit = Gamba::Combine::MAX_OUTLINE_ITEMS
+    begin
+      Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
+      Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, 1)
+      combine = Gamba::Combine.new
+      Timeout.timeout(5) { combine.call([bookmarks]) }
+
+      assert PDF::Core::Reader.new(Timeout.timeout(5) { combine.call([bookmarks]) }).catalog[:Outlines]
+    ensure
+      Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS) if Gamba::Combine.const_defined?(:MAX_OUTLINE_ITEMS, false)
+      Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, limit)
+    end
+  end
+
+  # Two bookmarks, each holding both: each is copied once, instead of 2 to the power of the depth.
+  def test_bookmarks_linked_in_a_loop_are_copied_once
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First 7 0 R >>",
+      7 => "<< /Title (Alice) /Next 8 0 R /First 7 0 R >>",
+      8 => "<< /Title (Bob) /First 7 0 R >>"
+    })
+
+    combined = Timeout.timeout(5) { Gamba.combine([bookmarks]) }
+    assert_equal 2, mutool(combined, "outline").lines.size
+  end
+
   def test_bookmarks_and_named_link_destinations_land_on_the_copies
     alice = Prawn::Document.new do
       text "alice 1"
