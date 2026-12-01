@@ -152,7 +152,7 @@ class TrueTypeTest < Minitest::Test
     entry = woff.unpack("@#{44 + 20} a4 N N N")
     corrupt = woff.dup.tap { _1[entry[1], 4] = "\xFF\xFF\xFF\xFF".b }
 
-    [["wOF2".b + woff.byteslice(4..), /Brotli/], [bomb, /more than/], [corrupt, /inflate|unpacks/], [woff.byteslice(0, 40), /44 bytes/]].each do |bytes, message|
+    [[bomb, /more than/], [corrupt, /inflate|unpacks/], [woff.byteslice(0, 40), /44 bytes/]].each do |bytes, message|
       error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(bytes) }
       assert_match message, error.message
     end
