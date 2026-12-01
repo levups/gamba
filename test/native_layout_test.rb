@@ -333,10 +333,30 @@ class NativeLayoutTest < Minitest::Test
     assert_equal %(color is "#ff0000" (did you mean "ff0000"?): #{colour}), assert_raises(ArgumentError) { document.text "Alice", color: "#ff0000" }.message
     assert_equal %(color is "blue": #{colour}), assert_raises(ArgumentError) { document.text ["Alice", {text: "Bob", color: "blue"}] }.message
     assert_equal %(background is "#eeeeee" (did you mean "eeeeee"?): #{colour}), assert_raises(ArgumentError) { document.stack(background: "#eeeeee") { nil } }.message
+    assert_equal %(color is [255, 0, 0]: #{colour}), assert_raises(ArgumentError) { document.text "Alice", color: [255, 0, 0] }.message
+    assert_equal %(color is "red": #{colour}), assert_raises(ArgumentError) { document.table([{name: "alice"}], columns: {name: {color: "red"}}) }.message
+    assert_equal %(background is "#eeeeee" (did you mean "eeeeee"?): #{colour}), assert_raises(ArgumentError) { document.table([{name: "alice"}], header: {background: "#eeeeee"}) }.message
+    assert_match(/\Aalign is :centre \(did you mean :center\?\)/, assert_raises(ArgumentError) { document.table([{name: "alice"}], columns: {name: {align: :centre}}) }.message)
+    assert_equal %(color is "#000000" (did you mean "000000"?): #{colour}), assert_raises(ArgumentError) { document.qr_code "alice", color: "#000000" }.message
+    assert_equal %(color is "black": #{colour}), assert_raises(ArgumentError) { document.barcode "ALICE", type: :code_128, color: "black" }.message
   end
 
-  # The issue's common failures: content wider than its box, a glyph no font has, an image that is not one, a table
-  # wider than the page.
+  def test_the_right_value_in_the_wrong_type_names_its_accepted_form
+    document = Gamba.document
+
+    assert_match(/\Aalign is "center" \(did you mean :center\?\): /, assert_raises(ArgumentError) { document.text "Alice", align: "center" }.message)
+    assert_match(/\Ahyphenate is :fr \(did you mean "fr"\?\): /, assert_raises(ArgumentError) { document.text "Alice", hyphenate: :fr }.message)
+  end
+
+  def test_false_means_no_colour_as_before
+    document = Gamba.document do |yielded|
+      yielded.stack(background: false, border_color: nil) { |stack| stack.text ["Alice", {text: "Bob", color: false}] }
+      yielded.text "Carol", color: [0, 100, 100, 0]
+    end
+
+    assert_match(/%PDF/, document.to_s)
+  end
+
   def test_what_prawn_raises_about_a_box_names_the_box
     wide = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.text "W", size: 900 } }
     glyph = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.text "Ελλάδα" } }
@@ -347,6 +367,28 @@ class NativeLayoutTest < Minitest::Test
     assert_match(/\Athe text "Ελλάδα": Your document includes text that's not compatible with the Windows-1252 character set\. "Ε" \(U\+0395\)/, glyph.message)
     assert_equal "an image (role :artifact): image file is an unrecognised format", image.message
     assert_equal "page 1: a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
+  end
+
+  def test_errors_name_a_box_whatever_its_content
+    mixed = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.text ["Ελλάδα", "caf\xC3\xA9".b] } }
+    header = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document(page_size: [200, 100]) { |document| document.table([], columns: {name: {title: "alice " * 80}}) }
+    end
+    bytes = assert_raises(ArgumentError) { Gamba.document { _1.image "\x89PNG\r\n\x1A\n\0\0alice".b } }
+    jpeg = assert_raises(Prawn::Images::JPG::FormatError) { Gamba.document { _1.image StringIO.new("\xFF\xD8\xFF\x00".b) } }
+    missing = assert_raises(ArgumentError) { Gamba.document { _1.image "missing.png" } }
+    pdf = assert_raises(Prawn::Errors::MalformedPDF) { Gamba.document { _1.pdf_page StringIO.new("%PDF-1.4 alice") } }
+    cell_glyph = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.table([{name: "W"}], columns: {name: {width: 10, size: 40}}) } }
+    cell_encoding = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.table([{name: "Ελλάδα"}]) } }
+
+    assert_match(/\Athe text "Ελλάδαcaf��": /, mixed.message)
+    assert_match(/\Apage 1: a table: its header is [\d.]+ pt high, the page has 28\.0 pt\z/, header.message)
+    assert_equal "an image (15 bytes): path name contains null byte", bytes.message
+    assert_equal "an image: Truncated JPEG", jpeg.message
+    assert_equal "the image missing.png not found", missing.message
+    assert_match(/\Aa PDF page: /, pdf.message)
+    assert_equal "page 1: a table has a glyph wider than its cell", cell_glyph.message
+    assert_match(/\Aa table: Your document includes text/, cell_encoding.message)
   end
 
   def test_unknown_or_contradictory_options_raise

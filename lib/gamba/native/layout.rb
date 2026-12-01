@@ -454,7 +454,9 @@ module Gamba
 
       def description
         notes = [("style #{@style.inspect}" if @style), ("role #{role.inspect}" unless role == DEFAULT_ROLE)].compact
-        "the text #{@fragments.sum("") { _1[:text] }[0, 30].inspect}#{" (#{notes.join(", ")})" if notes.any?}"
+        # Spans may mix encodings, which joining them as they are would refuse.
+        excerpt = @fragments.map { _1[:text].to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace) }.join[0, 30]
+        "the text #{excerpt.inspect}#{" (#{notes.join(", ")})" if notes.any?}"
       end
 
       # Prawn's font answers the font, not what its block returns. What Prawn raises about the text, a glyph no
@@ -503,6 +505,8 @@ module Gamba
       ROLES = %i[figure artifact].freeze
       DEFAULT_ROLE = :figure
       KIND = "an image"
+      # Longer, a String is the image itself: Linux paths are no longer than PATH_MAX.
+      MAX_PATH_BYTES = 4096
 
       def initialize(source, height: nil, align: :left, **)
         raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}" unless ALIGNMENTS.include?(align)
@@ -526,17 +530,27 @@ module Gamba
       end
 
       def description
-        name = if @source.respond_to?(:to_path) then @source.to_path
-        elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
-        elsif @source.is_a?(String) then @source
-        end
-        with_role(name ? "the image #{name}" : "an image")
+        name = source_name
+        return with_role("the image #{name}") if name
+
+        with_role(@source.is_a?(String) ? "an image (#{@source.bytesize} bytes)" : "an image")
       end
 
+      # Its path or file name; a String that is no path, the image's bytes, has none.
+      def source_name
+        if @source.respond_to?(:to_path) then @source.to_path
+        elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
+        elsif @source.is_a?(String) && @source.valid_encoding? && !@source.include?("\0") && @source.bytesize <= MAX_PATH_BYTES then @source
+        end
+      end
+
+      # A file not found already says its path.
       def image(prawn)
         @image ||= prawn.build_image_object(@source)
-      rescue Prawn::Errors::UnsupportedImageType, ArgumentError => exception
-        raise exception.class, "#{description}: #{exception.message}", exception.backtrace
+      rescue Prawn::Errors::UnsupportedImageType, Prawn::Images::JPG::FormatError, ArgumentError => exception
+        name = source_name
+        message = (name && exception.message.start_with?(name)) ? exception.message.delete_prefix(name) : ": #{exception.message}"
+        raise exception.class, "#{description}#{message}", exception.backtrace
       end
 
       def size(prawn, available_width)
@@ -563,6 +577,8 @@ module Gamba
 
       def image(prawn)
         @image ||= prawn.build_pdf_page_object(@source, @page)
+      rescue Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF, ArgumentError => exception
+        raise exception.class, "#{description}: #{exception.message}", exception.backtrace
       end
     end
 
@@ -576,6 +592,7 @@ module Gamba
 
       def initialize(symbol, size: nil, module_size: Prawn::Barcodes::DEFAULT_MODULE_SIZE, quiet_zone: true, color: "000000", align: :left, **)
         raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, Image::ALIGNMENTS)}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        Styles.check_color(:color, color)
 
         super(**)
         @symbol = symbol
@@ -618,6 +635,7 @@ module Gamba
 
       def initialize(data, type:, align: :left, **options)
         raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, Image::ALIGNMENTS)}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        Styles.check_color(:color, options[:color])
 
         super(**options.slice(*Node::OPTIONS))
         @symbol = Gamba::Barcodes::Linear.new(data, type:)
@@ -1224,7 +1242,7 @@ module Gamba
       def child_widths(width)
         shared = inner_width(width) - (@gap * [@children.size - 1, 0].max) - @children.sum { |child| child.width || 0 }
         total_grow = @children.sum { |child| child.width ? 0 : child.grow || 1 }
-        raise Prawn::Errors::CannotFit, "a row's children are #{-shared.round(1)} pt wider than the row: their widths and gaps take #{(inner_width(width) - shared).round(1)} pt of its #{inner_width(width).round(1)} pt" if shared.negative?
+        raise Prawn::Errors::CannotFit, "a row's children are #{-shared.to_f.round(1)} pt wider than the row: their widths and gaps take #{(inner_width(width) - shared).to_f.round(1)} pt of its #{inner_width(width).to_f.round(1)} pt" if shared.negative?
 
         @children.map { |child| child.width || (shared * (child.grow || 1) / total_grow.to_f) }
       end
@@ -1312,7 +1330,7 @@ module Gamba
 
         def child_widths(width)
           gaps = @gap * (@columns - 1)
-          raise Prawn::Errors::CannotFit, "a grid's gaps are #{(gaps - width).round(1)} pt wider than the grid: they take #{gaps.to_f.round(1)} pt of its #{width.round(1)} pt" if gaps > width
+          raise Prawn::Errors::CannotFit, "a grid's gaps are #{(gaps - width).to_f.round(1)} pt wider than the grid: they take #{gaps.to_f.round(1)} pt of its #{width.to_f.round(1)} pt" if gaps > width
 
           Array.new(@children.size, (width - gaps) / @columns.to_f)
         end
@@ -1367,13 +1385,27 @@ module Gamba
         raise ArgumentError, "unknown option#{"s" if unknown.size > 1} #{named}: accepted options are #{accepted.map(&:inspect).join(", ")}"
       end
 
-      # The colours Prawn takes: an RGB hex, [c, m, y, k] or a spot colour. A CSS hex names the same colour without its #.
+      # The colours Prawn draws: an RGB hex, [c, m, y, k] or a spot colour; false or nil for none. A CSS hex names the
+      # same colour without its #.
       def self.check_color(name, color)
-        return if color.nil? || color.is_a?(Gamba::SpotColor) || (color.is_a?(Array) && [3, 4].include?(color.size))
+        return if !color || color.is_a?(Gamba::SpotColor) || (color.is_a?(Array) && color.size == 4 && color.all?(Numeric))
         return if color.is_a?(String) && color.match?(/\A\h{6}\z/)
 
         suggestion = (color.is_a?(String) && color.match?(/\A#\h{6}\z/)) ? " (did you mean #{color.delete_prefix("#").inspect}?)" : ""
         raise ArgumentError, "#{name} is #{color.inspect}#{suggestion}: give an RGB hex such as \"1a2b3c\", [c, m, y, k] or a spot colour"
+      end
+
+      def self.check_align(align)
+        return if align.nil? || ALIGNMENTS.include?(align)
+
+        raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}"
+      end
+
+      # What a table's columns, header and cells take that a text does too.
+      def self.check_cell(options)
+        check_align(options[:align])
+        check_color(:color, options[:color])
+        check_color(:background, options[:background])
       end
 
       # Prawn's name for a weight and a slant.
@@ -1514,11 +1546,7 @@ module Gamba
       end
 
       def text_options(attributes)
-        align = attributes[:align]
-        unless align.nil? || ALIGNMENTS.include?(align)
-          raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}"
-        end
-
+        self.class.check_align(attributes[:align])
         font_style = self.class.font_style(attributes.delete(:weight), attributes.delete(:italic))
         attributes[:style] = font_style unless font_style == :normal
         attributes.compact

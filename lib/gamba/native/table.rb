@@ -30,6 +30,7 @@ module Gamba
         @stripes = options[:stripes]
         @cell = options.fetch(:cell, {})
         Styles.check_options(@cell, CELL_OPTIONS)
+        Styles.check_cell(@cell)
       end
 
       def paint(prawn, left, top, width)
@@ -76,8 +77,10 @@ module Gamba
         tallest = body.max || 0
         return if header + tallest <= cursor.page_height + FIT_TOLERANCE_POINTS
 
-        raise Prawn::Errors::CannotFit, "#{description}: its row #{body.index(tallest) + 1} is #{tallest.round(1)} pt high#{" under a #{header.round(1)} pt header" if @header}, " \
-          "the page has #{cursor.page_height.to_f.round(1)} pt"
+        what = if body.empty? then "its header is #{header.to_f.round(1)} pt high"
+        else "its row #{body.index(tallest) + 1} is #{tallest.to_f.round(1)} pt high#{" under a #{header.to_f.round(1)} pt header" if @header}"
+        end
+        raise Prawn::Errors::CannotFit, "#{description}: #{what}, the page has #{cursor.page_height.to_f.round(1)} pt"
       end
 
       # Without columns, a table of hashes has those of its first row.
@@ -91,7 +94,10 @@ module Gamba
       end
 
       def checked_columns(columns)
-        columns.each_value { |options| Styles.check_options(options, COLUMN_OPTIONS) }
+        columns.each_value do |options|
+          Styles.check_options(options, COLUMN_OPTIONS)
+          Styles.check_cell(options)
+        end
         raise ArgumentError, "a table needs at least one column" if columns.empty?
 
         columns
@@ -101,6 +107,7 @@ module Gamba
         return header ? DEFAULT_HEADER : nil unless header.is_a?(Hash)
 
         Styles.check_options(header, HEADER_OPTIONS)
+        Styles.check_cell(header)
         {**DEFAULT_HEADER, **header}
       end
 
@@ -134,8 +141,9 @@ module Gamba
         end
         @table_width = width
         @table
-      rescue Prawn::Errors::CannotFit => exception
-        raise exception.class, "#{description}: #{exception.message}", exception.backtrace
+      rescue Prawn::Errors::CannotFit, Prawn::Errors::IncompatibleStringEncoding => exception
+        message = (exception.message == exception.class.name) ? " has a glyph wider than its cell" : ": #{exception.message}"
+        raise exception.class, "#{description}#{message}", exception.backtrace
       end
 
       # Once the styling block has had its say: a face a cell asks for and its font lacks says so.

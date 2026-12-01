@@ -49,6 +49,9 @@ module Gamba
     def self.for(name, candidates)
       require "did_you_mean"
       names_by_text = candidates.to_h { [_1.to_s, _1] }
+      # The right name in the wrong type, "center" for :center: no other name is closer.
+      return " (did you mean #{names_by_text[name.to_s].inspect}?)" if names_by_text.key?(name.to_s)
+
       closest = DidYouMean::SpellChecker.new(dictionary: names_by_text.keys).correct(name.to_s).first
       closest ? " (did you mean #{names_by_text.fetch(closest).inspect}?)" : ""
     end
