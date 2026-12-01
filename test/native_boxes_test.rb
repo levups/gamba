@@ -210,6 +210,17 @@ class NativeBoxesTest < Minitest::Test
     assert_equal [[100.0, 75.0, 36.0, 289.0], [40.0, 30.0, 166.0, 334.0], [40.0, 30.0, 296.0, 334.0]], placements(document)
   end
 
+  def test_an_image_told_to_fill_is_stretched_to_its_width_and_height_as_prawn_stretches_one_given_both
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(IMAGE)
+    prawn = Prawn::Document.new { image IMAGE, width: 60, height: 60, position: :center }.render
+    native = Gamba.document { |document| document.image IMAGE, width: 60, height: 60, fit: :fill, align: :center }
+
+    assert_equal placements(prawn), placements(native)
+    assert_equal [[60.0, 60.0]], placements(native).map { _1.first(2) }
+    assert_equal "fit: :fill stretches an image to a width and a height: give both", assert_raises(ArgumentError) { Gamba.document { _1.image IMAGE, height: 60, fit: :fill } }.message
+    assert_equal "fit is :cover: accepted fits are :contain, :fill", assert_raises(ArgumentError) { Gamba.document { _1.image IMAGE, fit: :cover } }.message
+  end
+
   def test_an_image_given_a_width_is_aligned_in_the_whole_width_as_prawns_position_places_it
     skip CORPUS_MISSING_MESSAGE unless File.exist?(IMAGE)
 
