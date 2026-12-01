@@ -81,7 +81,7 @@ class SvgSecurityTest < Minitest::Test
   def test_a_selector_naming_what_is_not_an_xml_name_matches_nothing
     draw = ->(style) { Prawn::Document.new { svg %(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">#{style}<rect width="10" height="10"/></svg>) }.render }
 
-    ["-z rect", "-z > rect", "rect[-z] rect"].each { |selector| assert_equal draw.call("<style>circle { fill: red }</style>"), draw.call("<style>#{selector} { fill: red }</style>"), selector }
+    ["-z rect", "- rect", "-z > rect", "rect[-z] rect"].each { |selector| assert_equal draw.call("<style>circle { fill: red }</style>"), draw.call("<style>#{selector} { fill: red }</style>"), selector }
   end
 
   def test_a_font_face_does_not_outlive_its_svg
