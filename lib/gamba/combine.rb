@@ -37,6 +37,7 @@ module Gamba
       @outline_items = []
       @form = nil
       @structure = nil
+      @bytes_by_io = {}.compare_by_identity
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
@@ -65,12 +66,11 @@ module Gamba
       [width.to_f, height.to_f]
     end
 
-    # An IO given twice is read from its start each time.
+    # An IO is read once, from where the caller left it, however many times it is given: a pipe cannot be read again.
     def source_bytes(source)
       return source.to_s unless source.respond_to?(:read)
 
-      source.rewind if source.respond_to?(:rewind)
-      source.read
+      @bytes_by_io[source] ||= source.read
     end
 
     def source_options(source)
@@ -350,8 +350,8 @@ module Gamba
     def copy_outline(reader, title, first_page)
       outlines = reader.resolve(reader.catalog[:Outlines])
       @outline_count = 0
-      @outline_visited = {}.compare_by_identity
-      items = outlines.is_a?(Hash) ? outline_items(reader.resolve(outlines[:First]), 0) : []
+      @outline_visited = {}
+      items = outlines.is_a?(Hash) ? outline_items(outlines[:First], 0) : []
       @copier.finish
       if title
         @outline_items << {Title: PDF::Core::ByteString.new(title.encode(Encoding::UTF_16BE).prepend("\uFEFF".encode(Encoding::UTF_16BE)).b), Dest: first_page && [first_page, :Fit], children: items}
@@ -360,15 +360,18 @@ module Gamba
       end
     end
 
-    # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
-    def outline_items(item, depth)
+    # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}. An item
+    # is an object of its own (ISO 32000-1 §12.3.3), visited once by its number.
+    def outline_items(reference, depth)
       items = []
-      while item.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
-        break if @outline_visited[item]
+      while reference.is_a?(PDF::Core::Reader::Ref) && !@outline_visited[reference.number] &&
+          depth < MAX_NAME_TREE_DEPTH && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
+        @outline_visited[reference.number] = true
+        item = @reader.resolve(reference)
+        break unless item.is_a?(Hash)
 
-        @outline_visited[item] = true
         title = @reader.resolve(item[:Title])
-        entry = {Title: title.is_a?(String) ? title : PDF::Core::ByteString.new(""), children: outline_items(@reader.resolve(item[:First]), depth + 1)}
+        entry = {Title: title.is_a?(String) ? title : PDF::Core::ByteString.new(""), children: outline_items(item[:First], depth + 1)}
         action = @reader.resolve(item[:A])
         if item[:Dest]
           entry[:Dest] = copied_destination(item[:Dest])
@@ -379,7 +382,7 @@ module Gamba
         end
         # A bookmark to a page left out goes, unless it holds others.
         items << entry if entry[:Dest] || entry[:A] || !entry[:children].empty? || !(item[:Dest] || action)
-        item = @reader.resolve(item[:Next])
+        reference = item[:Next]
       end
       items
     end

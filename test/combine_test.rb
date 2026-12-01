@@ -220,10 +220,17 @@ d) Tj"
     assert Gamba.combine([document("alice"), {pdf: future, pages: []}]).start_with?("%PDF-1.5\n")
   end
 
-  def test_an_io_given_twice_is_read_twice
-    alice = StringIO.new(document("alice"))
+  # A pipe reads once: an IO given twice gives its pages twice, read from where the caller left it.
+  def test_an_io_given_twice_is_read_once
+    pipe = Object.new
+    bytes = document("alice")
+    pipe.define_singleton_method(:read) { bytes.tap { bytes = +"" } }
+    bob = document("bob", page_size: "A4")
+    after_bob = StringIO.new(bob + document("alice", page_size: "LETTER"))
+    after_bob.read(bob.bytesize)
 
-    assert_equal 2, Gamba.page_count(Gamba.combine([alice, alice]))
+    assert_equal 2, Gamba.page_count(Gamba.combine([pipe, pipe]))
+    assert_equal [[0, 0, *LETTER]] * 2, media_boxes(Gamba.combine([after_bob, after_bob]))
   end
 
   def test_a_combine_used_again_counts_bookmarks_afresh
@@ -234,15 +241,17 @@ d) Tj"
       8 => "<< /Title (Bob) >>"
     })
     limit = Gamba::Combine::MAX_OUTLINE_ITEMS
-    Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
-    Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, 1)
-    combine = Gamba::Combine.new
-    Timeout.timeout(5) { combine.call([bookmarks]) }
+    begin
+      Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
+      Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, 1)
+      combine = Gamba::Combine.new
+      Timeout.timeout(5) { combine.call([bookmarks]) }
 
-    assert PDF::Core::Reader.new(Timeout.timeout(5) { combine.call([bookmarks]) }).catalog[:Outlines]
-  ensure
-    Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
-    Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, limit)
+      assert PDF::Core::Reader.new(Timeout.timeout(5) { combine.call([bookmarks]) }).catalog[:Outlines]
+    ensure
+      Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS) if Gamba::Combine.const_defined?(:MAX_OUTLINE_ITEMS, false)
+      Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, limit)
+    end
   end
 
   # Two bookmarks, each holding both: each is copied once, instead of 2 to the power of the depth.
