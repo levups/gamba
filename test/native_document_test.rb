@@ -352,6 +352,54 @@ class NativeDocumentTest < Minitest::Test
     Gamba.last_resort_font = nil
   end
 
+  def test_line_and_paragraph_separators_break_lines
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    document = Gamba.document
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.text "alice bob"
+    document.text "alice bob", font: "Dustismo"
+    glyphs = glyphs(document.to_s)
+
+    assert_equal %w[alice bob alice bob], lines(document.to_s)
+    assert_equal [["Helvetica"] * 8, ["DustismoRoman"] * 8], glyphs.map { _1[1] }.each_slice(8).to_a
+  end
+
+  def test_a_space_a_font_lacks_falls_back_like_any_character
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI_FONT)
+
+    document = Gamba.document(fallback_fonts: [KAI_FONT])
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.text "alice　bob", font: "Dustismo"
+
+    assert_equal ["alice bob"], lines(document.to_s)
+    assert_equal "GBZenKai-Medium", glyphs(document.to_s)[5][1]
+  end
+
+  def test_a_space_no_font_has_is_drawn_as_a_space_that_keeps_its_breaking
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    document = Gamba.document
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.stack(width: 45) do |stack|
+      stack.text "alice 10 000", font: "Dustismo"
+      stack.text "alice bob", font: "Dustismo"
+    end
+
+    assert_equal ["alice", "10 000", "alice", "bob"], lines(document.to_s)
+  end
+
+  def test_a_soft_hyphen_is_drawn_in_a_font_that_has_it
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI_FONT)
+
+    document = Gamba.document(fallback_fonts: [KAI_FONT])
+    document.stack(width: 40) { |stack| stack.text "alice Жа­нна" }
+    glyphs = glyphs(document.to_s)
+
+    assert_equal ["alice", "Жа-", "нна"], lines(document.to_s)
+    assert_equal "Helvetica", glyphs.find { _1.first == "-" }[1]
+  end
+
   def test_a_truetype_font_reads_text_in_any_encoding_as_unicode
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 

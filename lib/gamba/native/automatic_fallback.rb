@@ -8,13 +8,15 @@ module Gamba
     # never does: there, a character the font lacks draws as an empty box, as in Prawn.
     module AutomaticFallback
       # Laid out by the text box itself: controls, and the break opportunities a Unicode font strips or hyphenates.
-      # Line and paragraph separators break where a font lacks them as where it has them.
-      LAID_OUT = /[\p{Cc}​­  ]/
+      LAID_OUT = /[\p{Cc}\u200B\u00AD]/
       INVISIBLE = /\p{Default_Ignorable_Code_Point}/
       NEVER_DRAWN = /\A(?:#{LAID_OUT}|#{INVISIBLE})+\z/
       ONLY_LAID_OUT = /\A#{LAID_OUT}+\z/
+      SOFT_HYPHEN = "\u00AD"
+      # Line and paragraph separators break lines, as a line feed does.
+      SEPARATORS = /[\u2028\u2029]/
       SPACE = /\A\p{Zs}\z/
-      NO_BREAK_SPACE = " "
+      NO_BREAK_SPACES = "\u00A0\u202F\u2007"
       STYLES_BY_FACE = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       # Registered only while a box of Gamba's own API uses it: Prawn's code never finds it in font_families.
       LAST_RESORT_FAMILY = "Gamba.last_resort_font"
@@ -118,6 +120,13 @@ module Gamba
         true
       end
 
+      def original_text
+        super.each do |hash|
+          text = hash[:text]
+          hash[:text] = text.gsub(SEPARATORS, "\n") if text.encoding == ::Encoding::UTF_8 && text.valid_encoding? && SEPARATORS.match?(text)
+        end
+      end
+
       def fragments_by_fallback_font(hash)
         text = AutomaticFallback.utf8_or_nil(hash[:text])
         return [hash] unless text
@@ -148,9 +157,7 @@ module Gamba
         text.each_grapheme_cluster do |cluster|
           font, drawn =
             if NEVER_DRAWN.match?(cluster)
-              [invisible_font(cluster, pairs.last&.first, own_font), cluster]
-            elsif SPACE.match?(cluster) && !own_font.glyph_present?(cluster)
-              [OWN, own_font.glyph_present?(NO_BREAK_SPACE) ? NO_BREAK_SPACE : " "]
+              [invisible_font(cluster, pairs.last&.first, own_font, face), cluster]
             else
               font_and_drawn_by_cluster[cluster] ||= visible_font(cluster, own_font, face)
             end
@@ -168,6 +175,9 @@ module Gamba
           drawn = drawn_cluster(@document.font(family, style: family_face), cluster)
           return [[family, family_face], drawn] if drawn
         end
+        # A space no font has is still a space, a no-break one kept from breaking.
+        return [OWN, NO_BREAK_SPACES.include?(cluster) ? " " : " "] if SPACE.match?(cluster)
+
         tried = [own_font.family || own_font.name, *fallback_families].map { (_1 == LAST_RESORT_FAMILY) ? Gamba.last_resort_font.inspect : _1.inspect }
         code_points = cluster.codepoints.map { format("U+%04X", _1) }.join(" ")
         raise Prawn::Errors::IncompatibleStringEncoding, "#{cluster.inspect} (#{code_points}) is in none of the fonts tried: #{tried.join(", ")}. " \
@@ -186,7 +196,15 @@ module Gamba
       # Never drawn: a Unicode font lays out controls and break opportunities itself, in the run before them when
       # that is a fallback run, so that a line still breaks there. Anything else stays with that run, or the text's
       # own font, when it holds it, and is dropped otherwise rather than pulling in a font.
-      def invisible_font(cluster, previous, own_font)
+      # A soft hyphen is drawn as a hyphen where a line breaks at it: in the first font that has one, the text's own
+      # font first.
+      def invisible_font(cluster, previous, own_font, face)
+        if cluster == SOFT_HYPHEN
+          hyphen_font = [OWN, previous, *fallback_faces(face)].compact.uniq.find do |font|
+            ((font == OWN) ? own_font : @document.font(font[0], style: font[1])).glyph_present?(cluster)
+          end
+          return hyphen_font if hyphen_font
+        end
         candidates = (previous.nil? || previous == OWN) ? [OWN] : [previous, OWN]
         candidates.find do |font|
           candidate_font = (font == OWN) ? own_font : @document.font(font[0], style: font[1])
