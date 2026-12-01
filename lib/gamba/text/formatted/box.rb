@@ -13,8 +13,8 @@ module Gamba
             character_spacing mode single_line document direction fallback_fonts draw_text_callback hyphenate fallback
           ]).freeze
           FALLBACKS = [nil, false, :auto].freeze
-          # Line breaks, tabs and break opportunities: no font is asked to draw them as glyphs.
-          NEVER_DRAWN = ["\n", "\r", "\t", ZWSP, SHY].freeze
+          # Characters a font may lack without the text losing anything: line breaks, tabs, break opportunities.
+          NEVER_DRAWN = "\n\r\t#{ZWSP}#{SHY}".freeze
           DEFAULT_MINIMUM_FONT_SIZE = 5
           SHRINK_STEP = 0.5
 
@@ -235,12 +235,16 @@ module Gamba
             font_glyph_pairs = []
             @document.save_font do
               if @automatic_fallback
+                text = utf8_or_nil(hash[:text])
+                # Text no encoding can read is left to the font, whose normalize_encoding names the problem.
+                return [hash] unless text
+
                 drawn_in_another_font = hash[:font] || (fragment_font && fragment_font_style != :normal)
                 own_font = drawn_in_another_font ? @document.font(fragment_font, fragment_font_options) : @document.font
-                return [hash] if own_font.glyphs_present?(hash[:text])
+                return [hash] if own_font.glyphs_present?(text) || own_font.glyphs_present?(text.delete(NEVER_DRAWN))
 
                 font_by_character = {}
-                hash[:text].each_char do |character|
+                text.each_char do |character|
                   font = font_by_character[character] ||= automatic_font_for_glyph(character, own_font, fragment_font, fragment_font_options)
                   font_glyph_pairs << [font, character]
                 end
@@ -252,19 +256,20 @@ module Gamba
             end
             font_glyph_pairs.each { |pair| pair[0] = nil if pair[0] == original_font } if hash[:font].nil?
 
-            fragments = []
-            current_font = nil
-            font_glyph_pairs.each do |font, character|
-              if font != current_font || fragments.empty?
-                current_font = font
-                fragment = hash.merge(text: character)
-                fragment[:font] = font unless font.nil?
-                fragments << fragment
-              else
-                fragments.last[:text] += character
-              end
+            font_glyph_pairs.chunk_while { |previous, pair| previous[0] == pair[0] }.map do |run|
+              font = run[0][0]
+              fragment = hash.merge(text: run.map(&:last).join)
+              fragment[:font] = font unless font.nil?
+              fragment
             end
-            fragments
+          end
+
+          def utf8_or_nil(text)
+            return (text.valid_encoding? ? text : nil) if text.encoding == ::Encoding::UTF_8
+
+            text.encode(::Encoding::UTF_8)
+          rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
+            nil
           end
 
           def font_for_glyph(character, current_font, fallback_fonts, current_font_options = {})

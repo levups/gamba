@@ -40,15 +40,30 @@ class NativeDocumentTest < Minitest::Test
     skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
 
     in_helvetica = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document.tap { _1.text "Hello Ελένη" }.to_s }
-    in_a_file = assert_raises(Prawn::Errors::IncompatibleStringEncoding) do
-      Gamba.document(fallback_fonts: ["Courier"]).tap { |document|
-        document.register_font "Dustismo", normal: LATIN_FONT
-        document.text "Жанна", font: "Dustismo"
-      }.to_s
+    in_a_file, in_a_span = ["Жанна", ["Hello ", {text: "Жанна", font: "Dustismo"}]].map do |content|
+      assert_raises(Prawn::Errors::IncompatibleStringEncoding) do
+        Gamba.document(fallback_fonts: ["Courier"]).tap { |document|
+          document.register_font "Dustismo", normal: LATIN_FONT
+          document.text content, font: "Dustismo"
+        }.to_s
+      end
     end
+    invalid = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document.tap { _1.text "caf\xE9" }.to_s }
 
     assert_equal '"Ε" (U+0395) is in none of the fonts tried: "Helvetica". Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one.', in_helvetica.message
     assert_includes in_a_file.message, '"Ж" (U+0416) is in none of the fonts tried: "Dustismo", "Courier".'
+    assert_includes in_a_span.message, '"Ж" (U+0416) is in none of the fonts tried: "Dustismo", "Courier".'
+    assert_includes invalid.message, "Windows-1252"
+  end
+
+  def test_text_in_another_encoding_is_checked_as_unicode
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    document = Gamba.document
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.text "cœur 3 €".encode("Windows-1252"), font: "Dustismo"
+
+    assert_equal "cœur 3 €", glyphs(document.to_s).map(&:first).join
   end
 
   def test_the_last_resort_font_draws_what_every_other_font_lacks_in_every_face_and_box
@@ -59,11 +74,11 @@ class NativeDocumentTest < Minitest::Test
     document.header { |header| header.text "Ελένη" }
     document.text "Hello alice Ελένη"
     document.text "Ελένη", weight: :bold, italic: true
-    document.table([{name: "Ελένη"}])
+    document.table([{name: "Ελένη"}, {name: "<b>Ελένη</b> bob"}]) { |table| table.row(2).inline_format = true }
     pdf = document.to_s
 
     assert_equal 1, uncompressed(pdf).b.scan(%r{/BaseFont /\w{6}\+DejaVuSans\b}n).size
-    assert_equal "Hello alice ΕλένηΕλένηNameΕλένηΕλένη", glyphs(pdf).map(&:first).join
+    assert_equal "Hello alice ΕλένηΕλένηNameΕλένηΕλένη bobΕλένη", glyphs(pdf).map(&:first).join
   ensure
     Gamba.last_resort_font = nil
   end
@@ -95,6 +110,8 @@ class NativeDocumentTest < Minitest::Test
 
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { prawn.text "Жанна", fallback: :auto }
     assert_raises(ArgumentError) { prawn.text "Жанна", fallback: true }
+    in_helvetica = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Prawn::Document.new { text "Ελένη" } }
+    assert_includes in_helvetica.message, '"Ε" (U+0395) is not one of them.'
   end
 
   def test_the_block_receives_the_document_and_keeps_its_own_self

@@ -108,24 +108,25 @@ module Gamba
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
             with_font do
-              next @pdf.width_of(text, drawn_text_options) if @text_options[:fallback] != :auto || @pdf.font.glyphs_present?(text)
+              next @pdf.width_of(text, drawn_text_options) if @text_options[:fallback] != :auto || !text.valid_encoding? || @pdf.font.glyphs_present?(text)
 
-              fallback_runs(text).sum { |run| width_in_its_font(run) }
+              fallback_width_of(text)
             end
           end
 
-          # The text split as fallback: :auto draws it, each run in the font that has its characters.
-          def fallback_runs(text)
-            Prawn::Text::Box.new(text, drawn_text_options.merge(document: @pdf)).send(:normalize_encoding)
-          end
-
-          # Prawn's font answers the font, not what its block returns.
-          def width_in_its_font(run)
-            return @pdf.width_of(run[:text], drawn_text_options) unless run[:font]
-
-            width = nil
-            @pdf.font(run[:font]) { width = @pdf.width_of(run[:text], drawn_text_options) }
-            width
+          # A text its font cannot draw whole is as wide as its runs, each in the font fallback: :auto draws it in.
+          def fallback_width_of(text)
+            inline_format = @text_options[:inline_format]
+            formatted_text = if inline_format
+              @pdf.text_formatter.format(text, *(inline_format.is_a?(Array) ? inline_format : []))
+            else
+              [{text:}]
+            end
+            options = drawn_text_options.except(:inline_format)
+            arranger = Prawn::Text::Formatted::Arranger.new(@pdf, options)
+            arranger.consumed = Prawn::Text::Formatted::Box.new(formatted_text, options.merge(document: @pdf)).send(:normalize_encoding)
+            arranger.finalize_line
+            arranger.line_width
           end
 
           private
