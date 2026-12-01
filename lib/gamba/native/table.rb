@@ -33,6 +33,12 @@ module Gamba
         check_hyphenate(@cell.fetch(:hyphenate) { styles.cell_defaults[:hyphenate] })
       end
 
+      # Its own lang:, or else the :default style's unless a container gives one: its tag and its cells' hyphenation
+      # agree.
+      def lang
+        super || (@styles.default_lang unless @parent&.enclosing_lang)
+      end
+
       def paint(prawn, left, top, width)
         return if data.empty?
 
@@ -169,7 +175,7 @@ module Gamba
         cell_style = {sized_in_its_font: true, **prawn_cell_style(cell)}
         # A cell the styling block gives hyphenate = true takes the table's language, as the table's own cells do.
         cell_style[:language_of_hyphenate_true] = -> { cells_language(prawn, true) || false }
-        cell_style[:hyphenate] = language if language
+        cell_style[:default_hyphenate] = language if language
         options = {header: !@header.nil?, cell_style:}
         options[:row_colors] = @stripes if @stripes
         options[:column_widths] = widths.each_with_index.to_h { |column_width, index| [index, column_width] }.compact

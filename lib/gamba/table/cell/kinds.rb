@@ -14,8 +14,6 @@ module Gamba
           end
 
           attr_writer :font, :text_color
-          # Gamba's own tables: what hyphenate = true stands for, their language rather than the document's.
-          attr_writer :language_of_hyphenate_true
 
           def initialize(pdf, point, options = {})
             @text_options = {}
@@ -24,6 +22,18 @@ module Gamba
 
           def hyphenate=(value)
             @text_options[:hyphenate] = (value == true && @language_of_hyphenate_true) ? @language_of_hyphenate_true.call : value
+          end
+
+          # Gamba's own tables: what hyphenate = true stands for, their language rather than the document's, a cell
+          # given true by its own hash included.
+          def language_of_hyphenate_true=(resolver)
+            @language_of_hyphenate_true = resolver
+            self.hyphenate = true if @text_options[:hyphenate] == true
+          end
+
+          # Gamba's own tables: their language, unless the cell's hash gave a hyphenate of its own.
+          def default_hyphenate=(value)
+            @text_options[:hyphenate] = value unless @text_options.key?(:hyphenate)
           end
 
           def font

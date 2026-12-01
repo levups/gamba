@@ -292,6 +292,33 @@ class HyphenationTest < Minitest::Test
     [width, width + 1, 9, 12].each { assert_hyphen_at_every_break(word, "fr", _1, font: FONT) }
   end
 
+  def test_a_cell_hash_keeps_its_own_hyphenate
+    hyphenate_by_cell = nil
+    document = Gamba.document(lang: "fr")
+    document.stack(lang: "ja") do |box|
+      box.table([{text: {content: ENGLISH, hyphenate: "de"}, note: {content: ENGLISH, hyphenate: true}, other: ENGLISH}], header: false, cell: {hyphenate: "en"}) do |table|
+        hyphenate_by_cell = (0..2).map { table.cells[0, _1].hyphenate }
+      end
+    end
+
+    assert_equal ["de", false, "en"], hyphenate_by_cell
+  end
+
+  def test_an_explicit_nil_lang_cancels_the_default_style_lang
+    refute(native_lines(default: {lang: "en"}, text: {lang: nil}).any? { _1.end_with?("­") })
+  end
+
+  def test_a_table_is_tagged_in_the_language_its_cells_are_hyphenated_in
+    styles = Gamba::Layout::Styles.new(Prawn::Document.new, [])
+    styles.define(:default, {lang: "fr"})
+    stack = Gamba::Layout::Stack.new(styles, lang: "en")
+    stack.table([{name: "alice"}])
+
+    assert_equal "fr", Gamba::Layout::Table.new([{name: "alice"}], nil, styles).lang
+    assert_nil stack.instance_variable_get(:@children).first.lang
+    assert_equal "de", Gamba::Layout::Table.new([{name: "alice"}], nil, styles, lang: "de").lang
+  end
+
   private
 
   # Every line but the last that ends where the patterns allow a break shows its hyphen, unless it holds a single

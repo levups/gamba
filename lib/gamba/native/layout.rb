@@ -1490,11 +1490,12 @@ module Gamba
       def text_arguments(content, style, attributes)
         self.class.check_options(attributes, TEXT_ATTRIBUTES)
         style = nil if style == DEFAULT_STYLE
+        lang_given = attributes.key?(:lang) || named(style).key?(:lang)
         own_lang = attributes.fetch(:lang) { named(style)[:lang] }
         attributes = {**@attributes_by_name.fetch(DEFAULT_STYLE, {}), **named(style), **attributes}
         layout = attributes.slice(*LAYOUT_ATTRIBUTES)
         layout[:lang] = own_lang
-        layout[:default_lang] = default_lang unless own_lang
+        layout[:default_lang] = default_lang unless lang_given
         attributes = attributes.except(*LAYOUT_ATTRIBUTES)
         font = attributes.delete(:font)
         font_options = single_face?(font) ? {features: @default_font_features} : {}
