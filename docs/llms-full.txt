@@ -781,7 +781,7 @@ svg File.read("logo.svg"), width: 120, position: :right
 
 ### Fonts
 
-Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises.
+Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) and WOFF 2 (`.woff2`) are unpacked into the font they hold, and draw the same document. WOFF 2 needs the `brotli` gem, 0.8 or later, which Gamba leaves optional: add `gem "brotli"` to the Gemfile to read them, or a WOFF 2 font raises saying so. WOFF 2 collections raise too: use the `.ttc`.
 
 A parsed font is shared by every document of the process, and every thread, until its file changes: a server reads `Inter.ttf` once, not once per PDF.
 

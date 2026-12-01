@@ -19,6 +19,7 @@ class InputFuzzTest < Minitest::Test
   ].freeze
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
   SVG_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn-svg/spec")
+  FIXTURE_FONTS = File.join(Oracle::ROOT, "test/fixtures/fonts")
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
@@ -53,7 +54,7 @@ class InputFuzzTest < Minitest::Test
   def test_corrupted_images_fonts_and_pdfs_fail_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
 
-    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"]
+    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.woff2"]
     corrupter = CorruptInputs.new(SEED)
     picker = Random.new(SEED)
     failures = []
