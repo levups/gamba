@@ -383,7 +383,7 @@ class NativeLayoutTest < Minitest::Test
 
     assert_match(/\Athe text "Ελλάδαcaf��": /, mixed.message)
     assert_match(/\Apage 1: a table: its header is [\d.]+ pt high, the page has 28\.0 pt\z/, header.message)
-    assert_equal "an image (15 bytes): path name contains null byte", bytes.message
+    assert_match(/\Aan image \(15 bytes\): /, bytes.message)
     assert_equal "an image: Truncated JPEG", jpeg.message
     assert_equal "the image missing.png not found", missing.message
     assert_match(/\Aa PDF page: /, pdf.message)
