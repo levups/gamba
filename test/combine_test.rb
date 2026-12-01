@@ -231,6 +231,17 @@ d) Tj"
 
     assert_equal 2, Gamba.page_count(Gamba.combine([pipe, pipe]))
     assert_equal [[0, 0, *LETTER]] * 2, media_boxes(Gamba.combine([after_bob, after_bob]))
+    alice = StringIO.new(document("alice"))
+    assert_equal 4, Gamba.page_count(Gamba.combine([alice, {pdf: alice, pages: [1]}, StringIO.new(document("bob")), alice]))
+  end
+
+  def test_bookmarks_written_in_place_are_copied
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First << /Title (Alice) /Next << /Title (Bob) >> >> >>"
+    })
+
+    assert_equal 2, mutool(Gamba.combine([bookmarks]), "outline").lines.size
   end
 
   def test_a_combine_used_again_counts_bookmarks_afresh

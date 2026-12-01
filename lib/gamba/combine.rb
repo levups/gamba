@@ -37,7 +37,7 @@ module Gamba
       @outline_items = []
       @form = nil
       @structure = nil
-      @bytes_by_io = {}.compare_by_identity
+      count_io_uses(sources)
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
@@ -48,6 +48,8 @@ module Gamba
       finish_structure(root) if @structure
       finish_catalog(root)
       PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
+    ensure
+      @io_uses = @bytes_by_io = nil
     end
 
     private
@@ -66,11 +68,23 @@ module Gamba
       [width.to_f, height.to_f]
     end
 
-    # An IO is read once, from where the caller left it, however many times it is given: a pipe cannot be read again.
+    # How many times each IO is given: one given more than once is read once, and its bytes kept until its last use.
+    def count_io_uses(sources)
+      @io_uses = {}.compare_by_identity
+      @bytes_by_io = {}.compare_by_identity
+      sources.each do |source|
+        pdf = source.is_a?(Hash) ? source[:pdf] : source
+        @io_uses[pdf] = @io_uses.fetch(pdf, 0) + 1 if pdf.respond_to?(:read)
+      end
+    end
+
+    # An IO is read from where the caller left it, and never again: a pipe cannot be read twice.
     def source_bytes(source)
       return source.to_s unless source.respond_to?(:read)
 
-      @bytes_by_io[source] ||= source.read
+      bytes = @bytes_by_io.delete(source) || source.read
+      @bytes_by_io[source] = bytes if (@io_uses[source] -= 1).positive?
+      bytes
     end
 
     def source_options(source)
@@ -360,16 +374,10 @@ module Gamba
       end
     end
 
-    # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}. An item
-    # is an object of its own (ISO 32000-1 §12.3.3), visited once by its number.
+    # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
     def outline_items(reference, depth)
       items = []
-      while reference.is_a?(PDF::Core::Reader::Ref) && !@outline_visited[reference.number] &&
-          depth < MAX_NAME_TREE_DEPTH && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
-        @outline_visited[reference.number] = true
-        item = @reader.resolve(reference)
-        break unless item.is_a?(Hash)
-
+      while depth < MAX_NAME_TREE_DEPTH && (item = unvisited_outline_item(reference)) && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
         title = @reader.resolve(item[:Title])
         entry = {Title: title.is_a?(String) ? title : PDF::Core::ByteString.new(""), children: outline_items(item[:First], depth + 1)}
         action = @reader.resolve(item[:A])
@@ -385,6 +393,18 @@ module Gamba
         reference = item[:Next]
       end
       items
+    end
+
+    # The item a reference leads to, once by its number, or an item written in place: ISO 32000-1 §12.3.3 makes items
+    # objects of their own, but one written in place cannot be reached twice, so it cannot loop.
+    def unvisited_outline_item(reference)
+      if reference.is_a?(PDF::Core::Reader::Ref)
+        return if @outline_visited[reference.number]
+
+        @outline_visited[reference.number] = true
+        reference = @reader.resolve(reference)
+      end
+      reference if reference.is_a?(Hash)
     end
 
     # The outline tree of the items, each level linked both ways, closed below the top level.
