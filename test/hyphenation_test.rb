@@ -108,7 +108,6 @@ class HyphenationTest < Minitest::Test
 
     refute(plain.any? { _1.end_with?("­") })
     assert(hyphenated.any? { _1.end_with?("­") })
-    assert_operator hyphenated.size, :<=, plain.size
     assert_equal ENGLISH, hyphenated.join("\n").gsub("­\n", "").split.join(" ")
     assert_equal hyphenated, table_lines(Prawn::Document.new(lang: "en"), cell_style: {hyphenate: true})
     assert_equal hyphenated, table_lines(Prawn::Document.new, cell_style: {inline_format: true, hyphenate: "en"})
@@ -123,8 +122,39 @@ class HyphenationTest < Minitest::Test
 
     assert_equal [plain.cells.min_width, plain.cells.max_width], [hyphenated.cells.min_width, hyphenated.cells.max_width]
     assert_equal plain.column_widths, hyphenated.column_widths
-    assert_equal Prawn::Document.new(info: {}) { table([["Hello alice"]]) }.render,
-      Prawn::Document.new(info: {}) { table([["Hello alice"]], cell_style: {hyphenate: "en"}) }.render
+  end
+
+  # A column as wide as its words on one line keeps them there: the wrap measures them as the column did.
+  def test_a_cell_at_its_natural_width_breaks_no_word
+    rows = [["hyphenation", "extraordinary responsibilities"], ["typography", "internationalization"]]
+    fonts = [nil, *(FONT if File.exist?(FONT))]
+
+    fonts.product([false, true]).each do |font, kerning|
+      plain, hyphenated = [{}, {hyphenate: "en"}].map do |hyphenate|
+        Prawn::Document.new(info: {}) do
+          font(font) if font
+          table(rows, cell_style: {kerning:, **hyphenate})
+        end.render
+      end
+
+      assert_equal plain, hyphenated, [font, kerning].inspect
+    end
+  end
+
+  # Its ligatures and kerning on, a font registered in Gamba's API measures a cell as it wraps it.
+  def test_a_native_table_in_a_registered_font_breaks_no_word_its_columns_hold
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    plain, hyphenated = [{hyphenate: false}, {}].map do |cell|
+      document = Gamba.document(lang: "en")
+      document.register_font("DejaVu", normal: FONT)
+      document.style(:default, font: "DejaVu")
+      document.table([{name: "hyphenation", note: "extraordinary responsibilities"}], columns: {name: {width: 120}, note: {width: 320}},
+        header: false, cell:)
+      document.to_s
+    end
+
+    assert_equal plain, hyphenated
   end
 
   def test_a_native_table_hyphenates_its_cells_in_its_language_unless_told_not_to

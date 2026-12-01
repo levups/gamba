@@ -39,7 +39,7 @@ class LayoutTrees
     indent = "  " * depth
     case kind
     when :text then text(receiver, indent, parent, inline)
-    when :table then "#{indent}#{receiver}.table(#{table_rows.inspect}#{", header: false" if chance(0.3)}#{width_options(parent, inline)})\n"
+    when :table then table(receiver, indent, parent, inline)
     when :svg then "#{indent}#{receiver}.svg(#{format(SVG, words("s", 1)).inspect}, alt: \"Label\"#{svg_options(parent, inline)})\n"
     else container(receiver, depth, parent, kind, indent, inline || %i[row grid].include?(kind))
     end
@@ -110,8 +110,15 @@ class LayoutTrees
     options + width_options(parent, inline)
   end
 
-  def table_rows
-    Array.new(@random.rand(1..40)) { {name: words("c", @random.rand(1..6)), quantity: words("c", 1)} }
+  # One table in four is in English, long words after the ids of some of its cells.
+  def table(receiver, indent, parent, inline)
+    english = chance(0.25)
+    rows = Array.new(@random.rand(1..40)) do
+      name = words("c", @random.rand(1..6))
+      name += " #{Array.new(@random.rand(1..4)) { LONG_WORDS.sample(random: @random) }.join(" ")}" if english && chance(0.5)
+      {name:, quantity: words("c", 1)}
+    end
+    "#{indent}#{receiver}.table(#{rows.inspect}#{", header: false" if chance(0.3)}#{", lang: \"en\"" if english}#{width_options(parent, inline)})\n"
   end
 
   def gap(kind)
