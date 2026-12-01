@@ -9,15 +9,21 @@ module Gamba
           TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size hyphenate].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
 
           TextOptions.each do |option|
-            define_method(:"#{option}=") { |value| @text_options[option] = value }
+            define_method(:"#{option}=") { |value| @text_options[option] = value } unless option == :hyphenate
             define_method(option) { @text_options[option] }
           end
 
           attr_writer :font, :text_color
+          # Gamba's own tables: what hyphenate = true stands for, their language rather than the document's.
+          attr_writer :language_of_hyphenate_true
 
           def initialize(pdf, point, options = {})
             @text_options = {}
             super
+          end
+
+          def hyphenate=(value)
+            @text_options[:hyphenate] = (value == true && @language_of_hyphenate_true) ? @language_of_hyphenate_true.call : value
           end
 
           def font

@@ -59,7 +59,10 @@ module Gamba
             initialize_line(options)
             while (fragment = @arranger.next_string)
               @fragment_output = +""
-              fragment.lstrip! if first_fragment_on_this_line?(fragment)
+              if first_fragment_on_this_line?(fragment)
+                fragment.lstrip!
+                drop_leading_soft_hyphens(fragment) if @hyphenated
+              end
               next if empty_line?(fragment)
               break unless apply_font_settings_and_add_fragment_to_line(fragment)
             end
@@ -224,26 +227,43 @@ module Gamba
           end
 
           def wrap_by_char(segment)
-            added_widths = []
+            return wrap_hyphenated_by_char(segment) if @hyphenated
+
             segment.each_char do |character|
               character_width = @document.width_of(character)
               break unless @accumulated_width + character_width <= @width
 
               @accumulated_width += character_width
               @fragment_output << character
-              added_widths << character_width if @hyphenated
             end
-            drop_unmarked_hyphenation_break(segment, added_widths) if @hyphenated
           end
 
-          # A syllable that fits without the hyphen its break needs would end the line as if the word ended there: its
-          # last letter moves to the next line too, a break by letter as in any word too long for its line.
-          def drop_unmarked_hyphenation_break(segment, added_widths)
+          # A syllable too wide for its line is broken between letters, whole graphemes at a time. One that fits
+          # without the hyphen its break needs would end the line as if the word ended there: its last grapheme moves
+          # to the next line too. Only a column narrower than one letter and a hyphen ends a line there unmarked.
+          def wrap_hyphenated_by_char(segment)
             soft_hyphen = BREAKS_BY_ENCODING[segment.encoding].soft_hyphen
-            return unless soft_hyphen && added_widths.size > 1 && added_widths.size == segment.length - 1 && segment.end_with?(soft_hyphen)
+            letters = (soft_hyphen && segment.end_with?(soft_hyphen)) ? segment.chomp(soft_hyphen) : segment
+            added_widths = []
+            letters.each_grapheme_cluster do |grapheme|
+              grapheme_width = grapheme.each_char.sum { @document.width_of(_1) }
+              break unless @accumulated_width + grapheme_width <= @width
 
-            @fragment_output.chop!
-            @accumulated_width -= added_widths.last
+              @accumulated_width += grapheme_width
+              @fragment_output << grapheme
+              added_widths << [grapheme.length, grapheme_width]
+            end
+            return unless letters.length < segment.length && added_widths.sum(&:first) == letters.length && added_widths.size > 1
+
+            length, width = added_widths.last
+            @fragment_output.slice!(-length..)
+            @accumulated_width -= width
+          end
+
+          # The rest of a syllable broken at a column narrower than one letter and a hyphen starts with that hyphen.
+          def drop_leading_soft_hyphens(fragment)
+            soft_hyphen = BREAKS_BY_ENCODING[fragment.encoding].soft_hyphen
+            fragment.slice!(0) while soft_hyphen && fragment.start_with?(soft_hyphen)
           end
         end
       end

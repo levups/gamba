@@ -124,8 +124,9 @@ font "Inter.ttf", features: %i[liga kern]
 ```
 
 Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
-and in Gamba's for every text and table cell whose language, its `lang`, its container's or the document's, has
-patterns (`hyphenate: false` keeps a text's words whole, `cell: {hyphenate: false}` a table's):
+and in Gamba's for every text and table cell whose language, its `lang`, its container's, the `:default` style's
+or the document's, has patterns (`hyphenate: false` keeps a text's words whole, `cell: {hyphenate: false}` a
+table's):
 
 ```ruby
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"

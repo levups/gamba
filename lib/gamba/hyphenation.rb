@@ -81,6 +81,8 @@ module Gamba
     private
 
     def hyphenate_word(word)
+      return hyphenate_decomposed_word(word) if word.match?(/\p{M}/)
+
       indices = breaks(word)
       return word if indices.empty?
 
@@ -91,6 +93,19 @@ module Gamba
         start = index
       end
       hyphenated << word[start..]
+    end
+
+    # Patterns spell their letters composed: a word with combining marks is looked up composed, and broken between
+    # its graphemes only. One whose graphemes do not each compose to a letter is left whole.
+    def hyphenate_decomposed_word(word)
+      graphemes = word.grapheme_clusters
+      composed = word.unicode_normalize(:nfc)
+      return word unless composed.length == graphemes.length
+
+      indices = breaks(composed)
+      return word if indices.empty?
+
+      graphemes.each_with_index.map { |grapheme, index| indices.include?(index) ? Prawn::Text::SHY + grapheme : grapheme }.join
     end
 
     # "1ba4" holds the points 1, 0 and 4 around its letters "ba", packed in bytes: a German set holds 36,000 patterns.

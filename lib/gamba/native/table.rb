@@ -30,7 +30,7 @@ module Gamba
         @stripes = options[:stripes]
         @cell = options.fetch(:cell, {})
         Styles.check_options(@cell, CELL_OPTIONS)
-        check_hyphenate(@cell[:hyphenate])
+        check_hyphenate(@cell.fetch(:hyphenate) { styles.cell_defaults[:hyphenate] })
       end
 
       def paint(prawn, left, top, width)
@@ -130,7 +130,6 @@ module Gamba
             style(table.row(0), @header) if @header
             @styling&.call(table)
             check_faces(table)
-            resolve_hyphenate_true(prawn, table)
           end
         end
         @table_width = width
@@ -144,13 +143,6 @@ module Gamba
           next unless cell.is_a?(Prawn::Table::Cell::Text) && (font = cell.font_name) && (font_style = cell.font_style)
 
           @styles.check_face(font, font_style, (hint.last if hint && cell.row.zero? && font_style == hint.first), in_table: true)
-        end
-      end
-
-      # A cell the styling block gave hyphenate = true takes the table's language, as the table's own cells do.
-      def resolve_hyphenate_true(prawn, table)
-        table.cells.each do |cell|
-          cell.hyphenate = cells_language(prawn, true) if cell.is_a?(Prawn::Table::Cell::Text) && cell.hyphenate == true
         end
       end
 
@@ -173,9 +165,10 @@ module Gamba
       def prawn_options(prawn, width)
         widths = @columns.each_value.map { |options| options[:width] }
         cell = {**@styles.cell_defaults, **@cell}
-        check_hyphenate(cell[:hyphenate])
         language = cells_language(prawn, cell.delete(:hyphenate))
         cell_style = {sized_in_its_font: true, **prawn_cell_style(cell)}
+        # A cell the styling block gives hyphenate = true takes the table's language, as the table's own cells do.
+        cell_style[:language_of_hyphenate_true] = -> { cells_language(prawn, true) || false }
         cell_style[:hyphenate] = language if language
         options = {header: !@header.nil?, cell_style:}
         options[:row_colors] = @stripes if @stripes
