@@ -41,6 +41,7 @@ module Gamba
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
+      sources = sources.to_a
       version = sources.map { copy_source(**source_options(_1)) }.max
       if @kids.empty?
         raise Prawn::Errors::MalformedPDF, "This PDF has no pages" unless sources.empty? || @pages_found
@@ -269,10 +270,8 @@ module Gamba
       annotations_to_move = []
       pages.each do |copy, page|
         matrix, *sizes = transformation(page)
-        copy.data = @copier.copy(matrix ? page.except(:Parent, :B, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B))
-        # The reader takes a node of a damaged page tree for a page: written as one, it carries no page tree keys.
-        copy.data.delete(:Kids)
-        copy.data.delete(:Count)
+        # A page of a damaged page tree may carry page tree keys: they and what they lead to are left out.
+        copy.data = @copier.copy(matrix ? page.except(:Parent, :B, :Kids, :Count, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B, :Kids, :Count))
         copy.data[:Type] = :Page
         copy.data[:Parent] = @pages_reference
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.

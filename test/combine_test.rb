@@ -274,6 +274,32 @@ d) Tj"
     refute page.key?(:Count)
   end
 
+  def test_a_page_tree_node_whose_type_is_damaged_keeps_its_pages
+    two_pages = classic_pdf({
+      2 => "<< /Type /Pagez /Kids [3 0 R 6 0 R] /Count 2 >>",
+      6 => PAGE.sub("/Contents 4 0 R", "/Contents 7 0 R"),
+      7 => stream("BT /F1 24 Tf 72 700 Td (bob) Tj ET")
+    })
+
+    assert_equal 2, Gamba.page_count(two_pages)
+    assert_equal 2, Gamba.page_count(Gamba.combine([two_pages]))
+  end
+
+  def test_what_page_tree_keys_on_a_page_lead_to_is_not_written
+    page = PAGE.sub("/Type /Page ", "/Type /Page /Kids [6 0 R] /Count 1 ")
+    combined = Gamba.combine([classic_pdf({3 => page, 6 => "<< /Title (unreachable) >>"})])
+
+    refute_includes qpdf(combined, %w[--qdf --object-streams=disable --preserve-unreferenced]), "unreachable"
+  end
+
+  def test_sources_may_be_any_enumerable
+    pageless = classic_pdf({2 => "<< /Type /Pages /Kids [] /Count 0 >>"})
+
+    assert_equal 1, Gamba.page_count(Gamba.combine([document("alice")].each))
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([pageless].each) }
+    assert_raises(ArgumentError) { Gamba.combine([].each) }
+  end
+
   def test_a_source_without_pages_chosen_brings_nothing_along
     bob = Prawn::Document.new do
       text_field "name", at: [0, 700], width: 100, height: 20, value: "Bob"
