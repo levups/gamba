@@ -30,6 +30,7 @@ module Gamba
     # Each source is a PDF (bytes, or an IO), or a Hash: {pdf:, pages: 1..3 or [2, 5] (from 1, in the order given),
     # rotate: a quarter turn clockwise or more (90, 180, 270), outline: a title its bookmarks go under}.
     def call(sources)
+      sources = sources.to_a
       @objects = []
       @kids = []
       @identifiers = {}

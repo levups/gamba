@@ -235,6 +235,12 @@ d) Tj"
     assert_equal 4, Gamba.page_count(Gamba.combine([alice, {pdf: alice, pages: [1]}, StringIO.new(document("bob")), alice]))
   end
 
+  def test_sources_are_walked_once
+    bob = document("bob")
+
+    assert_equal 2, Gamba.page_count(Gamba.combine([1, 2].lazy.map { StringIO.new(bob) }))
+  end
+
   def test_bookmarks_written_in_place_are_copied
     bookmarks = classic_pdf({
       1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
