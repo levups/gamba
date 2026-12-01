@@ -30,7 +30,7 @@ module Gamba
         @stripes = options[:stripes]
         @cell = options.fetch(:cell, {})
         Styles.check_options(@cell, CELL_OPTIONS)
-        check_hyphenate(@cell.fetch(:hyphenate) { @styles.cell_defaults[:hyphenate] })
+        check_hyphenate(@cell[:hyphenate])
       end
 
       def paint(prawn, left, top, width)
@@ -173,6 +173,7 @@ module Gamba
       def prawn_options(prawn, width)
         widths = @columns.each_value.map { |options| options[:width] }
         cell = {**@styles.cell_defaults, **@cell}
+        check_hyphenate(cell[:hyphenate])
         language = cells_language(prawn, cell.delete(:hyphenate))
         cell_style = {sized_in_its_font: true, **prawn_cell_style(cell)}
         cell_style[:hyphenate] = language if language
