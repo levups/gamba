@@ -8,7 +8,7 @@ module Gamba
       OPTIONS = (Node::OPTIONS + %i[columns header stripes cell]).freeze
       COLUMN_OPTIONS = %i[title width align weight italic size color].freeze
       HEADER_OPTIONS = %i[align weight italic size color background].freeze
-      CELL_OPTIONS = %i[padding size font color background borders border_width border_color].freeze
+      CELL_OPTIONS = %i[padding size font color background borders border_width border_color hyphenate].freeze
       DEFAULT_HEADER = {weight: :bold}.freeze
       ROLES = %i[table artifact].freeze
       DEFAULT_ROLE = :table
@@ -30,6 +30,7 @@ module Gamba
         @stripes = options[:stripes]
         @cell = options.fetch(:cell, {})
         Styles.check_options(@cell, CELL_OPTIONS)
+        check_hyphenate(@cell[:hyphenate])
       end
 
       def paint(prawn, left, top, width)
@@ -122,7 +123,7 @@ module Gamba
       def table(prawn, width)
         return @table if @table_width == width
 
-        options = prawn_options(width)
+        options = prawn_options(prawn, width)
         @table = within(prawn, prawn.bounds.absolute_left, width) do
           prawn.make_table(data, options) do |table|
             style_columns(table)
@@ -154,10 +155,14 @@ module Gamba
       end
 
       # Prawn's table measures a cell's text in the document's font and draws it in the cell's: each native cell is
-      # measured in its own (Prawn::Table::Cell#sized_in_its_font=), so it fits what it draws.
-      def prawn_options(width)
+      # measured in its own (Prawn::Table::Cell#sized_in_its_font=), so it fits what it draws. Its words break as a
+      # text's do, in the table's lang: or else the document's.
+      def prawn_options(prawn, width)
         widths = @columns.each_value.map { |options| options[:width] }
-        cell_style = {sized_in_its_font: true, **prawn_cell_style({**@styles.cell_defaults, **@cell})}
+        cell = {**@styles.cell_defaults, **@cell}
+        language = hyphenation_language(prawn, cell.delete(:hyphenate))
+        cell_style = {sized_in_its_font: true, **prawn_cell_style(cell)}
+        cell_style[:hyphenate] = language if language
         options = {header: !@header.nil?, cell_style:}
         options[:row_colors] = @stripes if @stripes
         options[:column_widths] = widths.each_with_index.to_h { |column_width, index| [index, column_width] }.compact

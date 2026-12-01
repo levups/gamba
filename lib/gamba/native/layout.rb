@@ -226,6 +226,25 @@ module Gamba
         stretched_height ? paint(prawn, left, top, width, stretched_height) : paint(prawn, left, top, width)
       end
 
+      def check_hyphenate(hyphenate)
+        return if [nil, true, false].include?(hyphenate) || Hyphenation.supports?(hyphenate)
+
+        raise ArgumentError, "hyphenate is #{hyphenate.inspect}: give true, false, or a language among #{Hyphenation.languages.map(&:inspect).join(", ")}"
+      end
+
+      # A text or a table cell is hyphenated in its box's language, or else the document's, unless hyphenate: false.
+      # Without hyphenate: true, a language no patterns ship for leaves it whole.
+      def hyphenation_language(prawn, hyphenate)
+        return hyphenate if hyphenate.is_a?(String) || hyphenate == false
+
+        language = lang || prawn.send(:language)
+        return language if Hyphenation.supports?(language)
+        return unless hyphenate
+
+        raise ArgumentError, "hyphenate: true hyphenates #{description} in its lang:, or the document's, and " \
+          "#{language ? "no patterns ship for #{language.inspect}" : "neither has one"}: give one among #{Hyphenation.languages.map(&:inspect).join(", ")}"
+      end
+
       def relative(prawn, left, top)
         [left - prawn.bounds.absolute_left, top - prawn.bounds.absolute_bottom]
       end
@@ -266,9 +285,7 @@ module Gamba
         super(**)
         raise ArgumentError, "overflow is #{overflow.inspect}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
-        unless [nil, true, false].include?(hyphenate) || Hyphenation.supports?(hyphenate)
-          raise ArgumentError, "hyphenate is #{hyphenate.inspect}: give true, false, or a language among #{Hyphenation.languages.map(&:inspect).join(", ")}"
-        end
+        check_hyphenate(hyphenate)
 
         @bookmarks = bookmarks if HEADINGS.include?(role)
         @fragments = fragments
@@ -458,21 +475,8 @@ module Gamba
       end
 
       def box(prawn, fragments, at, width, height, **shrink_options)
-        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn), **@text_options,
+        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate), **@text_options,
           **shrink_options})
-      end
-
-      # A text is hyphenated in its own language, or else the document's, unless hyphenate: false. Without
-      # hyphenate: true, a language no patterns ship for leaves it whole.
-      def hyphenation_language(prawn)
-        return @hyphenate if @hyphenate.is_a?(String) || @hyphenate == false
-
-        language = lang || prawn.send(:language)
-        return language if Hyphenation.supports?(language)
-        return unless @hyphenate
-
-        raise ArgumentError, "hyphenate: true hyphenates #{description} in its lang:, or the document's, and " \
-          "#{language ? "no patterns ship for #{language.inspect}" : "neither has one"}: give one among #{Hyphenation.languages.map(&:inspect).join(", ")}"
       end
 
       # What Prawn's text moves the cursor by: the lines, and the gap that separates the last one from what follows.
@@ -1368,9 +1372,9 @@ module Gamba
         @attributes_by_name[name] = attributes.freeze
       end
 
-      # The default style's font, size and colour, which a table's cells start from.
+      # The default style's font, size, colour and hyphenation, which a table's cells start from.
       def cell_defaults
-        @attributes_by_name.fetch(DEFAULT_STYLE, {}).slice(:font, :size, :color)
+        @attributes_by_name.fetch(DEFAULT_STYLE, {}).slice(:font, :size, :color, :hyphenate)
       end
 
       # The font to set around the text, if any, its fragments and the options of the Prawn call. The content is a

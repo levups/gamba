@@ -5,7 +5,8 @@ module Gamba
     class Table
       class Cell
         class Text < Cell
-          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
+          # hyphenate is Gamba's, off unless given, as for text: Prawn's cells do not break words.
+          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size hyphenate].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
 
           TextOptions.each do |option|
             define_method(:"#{option}=") { |value| @text_options[option] = value }

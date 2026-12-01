@@ -102,7 +102,57 @@ class HyphenationTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba.document.text("Hello", hyphenate: "ja") }
   end
 
+  def test_a_prawn_table_hyphenates_its_cells_only_when_asked
+    plain = table_lines(Prawn::Document.new)
+    hyphenated = table_lines(Prawn::Document.new, cell_style: {hyphenate: "en"})
+
+    refute(plain.any? { _1.end_with?("­") })
+    assert(hyphenated.any? { _1.end_with?("­") })
+    assert_operator hyphenated.size, :<=, plain.size
+    assert_equal ENGLISH, hyphenated.join("\n").gsub("­\n", "").split.join(" ")
+    assert_equal hyphenated, table_lines(Prawn::Document.new(lang: "en"), cell_style: {hyphenate: true})
+    assert_equal hyphenated, table_lines(Prawn::Document.new, cell_style: {inline_format: true, hyphenate: "en"})
+  end
+
+  # A cell's widths are those of its text on one line, where no word breaks: hyphenation only changes how a
+  # narrower column wraps it, and so its height.
+  def test_a_cell_is_as_wide_as_without_hyphenation
+    pdf = Prawn::Document.new
+    plain = pdf.make_table([["hyphenation", ENGLISH]])
+    hyphenated = pdf.make_table([["hyphenation", ENGLISH]], cell_style: {hyphenate: "en"})
+
+    assert_equal [plain.cells.min_width, plain.cells.max_width], [hyphenated.cells.min_width, hyphenated.cells.max_width]
+    assert_equal plain.column_widths, hyphenated.column_widths
+    assert_equal Prawn::Document.new(info: {}) { table([["Hello alice"]]) }.render,
+      Prawn::Document.new(info: {}) { table([["Hello alice"]], cell_style: {hyphenate: "en"}) }.render
+  end
+
+  def test_a_native_table_hyphenates_its_cells_in_its_language_unless_told_not_to
+    in_english = native_table_lines(lang: "en")
+
+    assert(in_english.any? { _1.end_with?("­") })
+    assert_equal in_english, native_table_lines(table: {lang: "en"})
+    assert_equal in_english, native_table_lines(table: {cell: {hyphenate: "en"}})
+    refute(native_table_lines.any? { _1.end_with?("­") })
+    refute(native_table_lines(lang: "en", table: {cell: {hyphenate: false}}).any? { _1.end_with?("­") })
+    refute(native_table_lines(lang: "en", default: {hyphenate: false}).any? { _1.end_with?("­") })
+    assert_raises(ArgumentError) { native_table_lines(lang: "ja", table: {cell: {hyphenate: true}}) }
+    assert_raises(ArgumentError) { Gamba.document.table([{text: "Hello"}], cell: {hyphenate: "ja"}) }
+  end
+
   private
+
+  def table_lines(pdf, **options)
+    pdf.table([[ENGLISH]], column_widths: [150], **options)
+    extracted_text(pdf.render).lines.map(&:chomp)
+  end
+
+  def native_table_lines(table: {}, default: nil, **options)
+    document = Gamba.document(page_size: [222, 600], **options)
+    document.style(:default, **default) if default
+    document.table([{text: ENGLISH}], header: false, **table)
+    extracted_text(document.to_s).lines.map(&:chomp)
+  end
 
   def hyphenated(language, word)
     Gamba::Hyphenation.for(language).hyphenate(word).tr("­", "-")
