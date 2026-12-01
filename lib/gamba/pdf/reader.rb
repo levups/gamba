@@ -28,6 +28,7 @@ module Gamba
         LITERAL_ESCAPES = {"n" => "\n", "r" => "\r", "t" => "\t", "b" => "\b", "f" => "\f"}.freeze
         INHERITED_PAGE_KEYS = %i[Resources MediaBox CropBox Rotate].freeze
         TYPE_PAGES = Name.new(value: "Pages")
+        TYPE_PAGE = Name.new(value: "Page")
         TYPE_OBJECT_STREAM = Name.new(value: "ObjStm")
         FLATE = Name.new(value: "FlateDecode")
         TYPE_CATALOG = Name.new(value: "Catalog")
@@ -134,7 +135,8 @@ module Gamba
             next unless node.is_a?(Hash)
 
             kids = resolve(node[:Kids])
-            if node[:Type] == TYPE_PAGES || (node[:Type].nil? && kids.is_a?(Array))
+            # A node with kids is an intermediate one, whatever a damaged /Type says, unless it says /Page.
+            if node[:Type] == TYPE_PAGES || (kids.is_a?(Array) && node[:Type] != TYPE_PAGE && (node[:Type].nil? || !kids.empty?))
               inherited = inherited.merge(node.slice(*INHERITED_PAGE_KEYS))
               Array(kids).reverse_each { |kid| pending << [kid, inherited] }
             else

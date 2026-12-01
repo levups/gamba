@@ -184,7 +184,10 @@ module Gamba
     raise ArgumentError, "every is #{every.inspect}: give a number of pages, 1 or more" unless every.is_a?(Integer) && every.positive?
 
     bytes = pdf.respond_to?(:read) ? pdf.read : pdf.to_s
-    (1..page_count(bytes)).each_slice(every).map { |numbers| combine([{pdf: bytes, pages: numbers}]) }
+    count = page_count(bytes)
+    raise Prawn::Errors::MalformedPDF, "This PDF has no pages" if count.zero?
+
+    (1..count).each_slice(every).map { |numbers| combine([{pdf: bytes, pages: numbers}]) }
   end
 
   # Loads what Gamba otherwise loads on first use, SVG support included: call it before a server forks its
