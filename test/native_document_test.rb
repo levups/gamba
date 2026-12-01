@@ -51,7 +51,7 @@ class NativeDocumentTest < Minitest::Test
     end
     invalid = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document.tap { _1.text "caf\xE9" }.to_s }
 
-    assert_equal '"Ε" (U+0395) is in none of the fonts tried: "Helvetica". Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one.', in_helvetica.message
+    assert_equal 'the text "Hello Ελένη": "Ε" (U+0395) is in none of the fonts tried: "Helvetica". Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one.', in_helvetica.message
     assert_includes in_a_file.message, '"Ж" (U+0416) is in none of the fonts tried: "Dustismo", "Courier".'
     assert_includes in_a_span.message, '"Ж" (U+0416) is in none of the fonts tried: "Dustismo", "Courier".'
     assert_includes invalid.message, "Windows-1252"
