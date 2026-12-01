@@ -22,8 +22,14 @@ class Woff2Test < Minitest::Test
   TEXT = "Hello alice Ελένη café"
   SECONDS_PER_CASE = 10
 
+  # What is refused before Brotli runs, which these tests check without the gem.
+  BROTLI_FREE_TESTS = %w[
+    test_a_woff2_font_without_the_brotli_gem_raises_saying_so test_a_woff2_collection_raises_saying_it_is_not_supported
+    test_malformed_woff2_containers_raise_before_unpacking test_glyf_streams_past_their_limits_raise_before_reconstruction
+  ].freeze
+
   def setup
-    skip "the brotli gem is not installed" unless defined?(Brotli) || name == "test_a_woff2_font_without_the_brotli_gem_raises_saying_so"
+    skip "the brotli gem is not installed" unless defined?(Brotli) || BROTLI_FREE_TESTS.include?(name)
   end
 
   def test_a_woff2_font_unpacks_to_the_tables_the_reference_decoder_gives
@@ -83,6 +89,46 @@ class Woff2Test < Minitest::Test
     assert_match(/collections are not supported/, error.message)
   end
 
+  def test_malformed_woff2_containers_raise_before_unpacking
+    woff2 = File.binread(WOFF2_FONTS.first).b
+    flavor = woff2.unpack1("@4 N")
+    with_header = ->(offset, values) { woff2.dup.tap { _1[offset, 4 * values.size] = values.pack("N*") } }
+    trailing = (woff2 + ("\x00".b * 8)).tap { _1[8, 4] = [woff2.bytesize + 8].pack("N") }
+    cases = {
+      woff2.byteslice(0, 40) => /48 bytes/,
+      woff2 + "\x00".b => /length/,
+      header(flavor, 1, 3) + "\x01\x80\x01".b => /starts with a zero/,
+      header(flavor, 1, 6) + "\x01\xFF\xFF\xFF\xFF\x7F".b => /exceeds 32 bits/,
+      trailing => /ends \d+ bytes after its data/,
+      with_header.call(28, [4, 10]) => /metadata does not follow/,
+      with_header.call(28, [woff2.bytesize, 1000]) => /metadata runs past the file/,
+      with_header.call(40, [woff2.bytesize - 4, 0]) => /private data does not follow/,
+      with_header.call(20, [woff2.bytesize]) => /font data runs past the file/
+    }
+    cases.each do |bytes, message|
+      error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(bytes) }
+      assert_match message, error.message
+    end
+  end
+
+  def test_glyf_streams_past_their_limits_raise_before_reconstruction
+    Gamba::TrueType::Woff2::MAXIMUM_GLYF_STREAM_BYTES.each do |name, limit|
+      sizes = Gamba::TrueType::Woff2::GLYF_STREAMS.map { (_1 == name) ? limit + 1 : 0 }
+
+      error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::Woff2::GlyfReconstruction.new([0, 0, 1, 0].pack("n4") + sizes.pack("N7")) }
+      assert_match(/stream holds #{limit + 1} bytes, more than #{limit}/, error.message)
+    end
+  end
+
+  # Before it was fed in slices, the brotli gem copied the rest of the input at every 64 KiB of output.
+  def test_a_large_incompressible_font_unpacks_in_linear_time
+    head = sfnt_tables(File.binread(TTF))["head"]
+    noise = Random.new(20261201).bytes(8 * 1024 * 1024)
+    woff2 = woff2_container(0x00010000, [["head", 0, head.bytesize, head], ["zzzz", 0, noise.bytesize, noise]])
+
+    assert_equal noise, Timeout.timeout(SECONDS_PER_CASE) { sfnt_tables(Gamba::TrueType::Woff2.decode(woff2))["zzzz"] }
+  end
+
   def test_malformed_woff2_fonts_raise
     woff2 = File.binread(WOFF2_FONTS.first).b
     flavor = woff2.unpack1("@4 N")
@@ -92,15 +138,12 @@ class Woff2Test < Minitest::Test
     head = entries.find { _1.first == "head" }
     with_entry = ->(index, stream) { woff2_container(flavor, entries.dup.tap { _1[index] = _1[index].dup.tap { |entry| entry[3] = stream } }) }
     cases = {
-      woff2.byteslice(0, 40) => /48 bytes/,
-      woff2 + "\x00".b => /length/,
       woff2_container(flavor, [head], compressed: Brotli.deflate("\x00" * 10_000_000)) => /unpacks past its 54 bytes/,
+      woff2_container(flavor, [head], compressed: Brotli.deflate(head[3]) + "\x00".b) => /goes on past its Brotli stream/,
       woff2_container(flavor, [head], compressed: Brotli.deflate("\x00" * 50)) => /unpacks to 50 bytes, not 54/,
       woff2_container(flavor, [head], compressed: Brotli.deflate(head[3]).byteslice(0..-3)) => /does not unpack|ends early/,
       woff2_container(flavor, [head, ["zzzz", 0, 0x4000001, ""]]) => /more than/,
       woff2_container(flavor, [head, ["zzzz", 0, 100_000, ""]]) => /over 100 times the file/,
-      header(flavor, 1, 3) + "\x01\x80\x01".b => /starts with a zero/,
-      header(flavor, 1, 6) + "\x01\xFF\xFF\xFF\xFF\x7F".b => /exceeds 32 bits/,
       woff2_container(flavor, entries.reject { _1.first == "head" }) => /no head table/,
       with_entry.call(glyf, entries[glyf][3].byteslice(0, 2000)) => /glyf.* ends early/,
       with_entry.call(glyf, entries[glyf][3].dup.tap { _1[4, 2] = [1000].pack("n") }) => /glyf and maxp count different glyphs/,

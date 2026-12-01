@@ -41,9 +41,15 @@ module Gamba
           data = bytes.byteslice(offset, compressed_length)
           [tag, (compressed_length == length) ? data : inflate(data, length, tag)]
         end
-        raise Error, "Malformed font: no head table" unless tables.key?("head")
+        validate_head!(tables["head"]&.bytesize)
 
         Subset.assemble(tables, sfnt_version: flavor)
+      end
+
+      # Shorter than its fixed fields, assembling the font would write its checksum adjustment past the table.
+      def self.validate_head!(length)
+        raise Error, "Malformed font: no head table" unless length
+        raise Error, "Malformed font: its head table is too short" if length < File::MINIMUM_TABLE_SIZES["head"]
       end
 
       # Inflated in chunks, stopping once past the length the table declares.

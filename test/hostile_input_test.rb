@@ -88,6 +88,38 @@ class HostileInputTest < Minitest::Test
     assert_operator Gamba::TrueType::File::FILES_BY_KEY.size, :<=, Gamba::TrueType::File::MAXIMUM_CACHED_FILES
   end
 
+  # A slow font, a crafted WOFF 2 among them, is parsed outside the cache's lock: other fonts open meanwhile.
+  def test_a_font_being_parsed_holds_back_no_other
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    parsing = Queue.new
+    release = Queue.new
+    Gamba::TrueType::File.singleton_class.prepend(Module.new do
+      define_method(:new) do |bytes, **options|
+        if Thread.current[:hold_parse]
+          parsing << true
+          release.pop
+        end
+        super(bytes, **options)
+      end
+    end)
+    Gamba::TrueType::File.open(FONT)
+    Dir.mktmpdir do |directory|
+      slow = File.join(directory, "slow.ttf")
+      FileUtils.cp(FONT, slow)
+      thread = Thread.new do
+        Thread.current[:hold_parse] = true
+        Gamba::TrueType::File.open(slow)
+      end
+      parsing.pop
+
+      assert Timeout.timeout(SECONDS) { Gamba::TrueType::File.open(FONT) }
+    ensure
+      release.push(true)
+      thread&.join
+    end
+  end
+
   def test_truncated_or_empty_jpegs_raise_a_format_error
     sof = "\xFF\xD8\xFF\xC0\x00\x11\x08".b
     ["\xFF\xD8\xFF\xE0".b, "\xFF\xD8\xFF\xC0\x00\x11\x08\x00".b, sof + [0, 10, 3].pack("nnC"), sof + [10, 0, 3].pack("nnC"),

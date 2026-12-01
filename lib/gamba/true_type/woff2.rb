@@ -23,9 +23,12 @@ module Gamba
       COLLECTION_FLAVOR = "ttcf".unpack1("N")
       # Brotli turns a few bytes into megabytes: it unpacks 64 KiB at a time, stopping past the declared size.
       BROTLI_CHUNK_BYTES = 64 * 1024
-      # The reference decoder's limit: real fonts unpack to at most about 20 times their WOFF 2 file. Past it, a small
-      # crafted file would hold the glyf reconstruction for seconds.
+      # The reference decoder's limit: real fonts unpack to at most about 20 times their WOFF 2 file.
       MAXIMUM_COMPRESSION_RATIO = 100
+      # Rebuilding glyf costs a few tenths of a microsecond per point (one flags byte each), contour and component:
+      # these keep a crafted font to about a second. gkai00mp, a 4 MB CJK font, holds 1.4 million points in 37 KB of
+      # point counts and no components; DejaVu Sans, 39 KB of components.
+      MAXIMUM_GLYF_STREAM_BYTES = {point_counts: 1024 * 1024, flags: 3_000_000, glyphs: 16 * 1024 * 1024, composites: 1024 * 1024}.freeze
       # The seven streams of a transformed glyf table, in the order of their sizes in its header.
       GLYF_STREAMS = %i[contour_counts point_counts flags glyphs composites bounding_boxes instructions].freeze
       OVERLAP_SIMPLE_BITMAP = 0x0001
@@ -119,7 +122,7 @@ module Gamba
         entries = Array.new(table_count) { read_entry(directory) }
         validate_entries!(entries)
         compressed_offset = HEADER_SIZE + directory.position
-        raise Error, "Malformed font: its WOFF 2 font data runs past the file" if compressed_offset + compressed_size > @bytes.bytesize
+        validate_layout!(compressed_offset, compressed_size)
 
         decompressor = brotli_decompressor
         data = Stream.new(decompress(decompressor, @bytes.byteslice(compressed_offset, compressed_size), entries.sum(&:stream_length)), "font data")
@@ -142,9 +145,7 @@ module Gamba
       def validate_entries!(entries)
         by_tag = entries.to_h { |entry| [entry.tag, entry] }
         raise Error, "Malformed font: its WOFF 2 directory names a table twice" unless by_tag.size == entries.size
-        raise Error, "Malformed font: no head table" unless by_tag.key?("head")
-        # Shorter, assembling the font would write its checksum adjustment past the table.
-        raise Error, "Malformed font: its head table is too short" if by_tag["head"].original_length < File::MINIMUM_TABLE_SIZES["head"]
+        Woff.validate_head!(by_tag["head"]&.original_length)
         raise Error, "Malformed font: its WOFF 2 font holds glyf without loca, or loca without glyf" unless by_tag.key?("glyf") == by_tag.key?("loca")
 
         glyf, loca, hmtx = by_tag.values_at("glyf", "loca", "hmtx")
@@ -162,16 +163,45 @@ module Gamba
         raise Error, "Malformed font: the WOFF 2 tables unpack to #{size} bytes, over #{MAXIMUM_COMPRESSION_RATIO} times the file" if size > MAXIMUM_COMPRESSION_RATIO * @bytes.bytesize
       end
 
-      # Unpacked a chunk at a time, stopping once past the size the directory declares.
-      def decompress(decompressor, compressed, size)
-        output = decompressor.process(compressed, output_buffer_limit: BROTLI_CHUNK_BYTES).b
-        until decompressor.finished?
-          raise Error, "Malformed font: its WOFF 2 font data unpacks past its #{size} bytes" if output.bytesize > size
-          raise Error, "Malformed font: its WOFF 2 font data ends early" if decompressor.can_accept_more_data
+      # The compressed data, then the metadata and private blocks when present, each from a 4-byte boundary, end the
+      # file: anything else in it is refused, as woff2_decompress refuses it.
+      def validate_layout!(compressed_offset, compressed_size)
+        meta_offset, meta_length, _meta_original_length, private_offset, private_length = @bytes.unpack("@28 N5")
+        position = compressed_offset + compressed_size
+        raise Error, "Malformed font: its WOFF 2 font data runs past the file" if position > @bytes.bytesize
 
-          output << decompressor.process("", output_buffer_limit: BROTLI_CHUNK_BYTES)
+        [["metadata", meta_offset, meta_length], ["private data", private_offset, private_length]].each do |name, offset, length|
+          next if offset.zero?
+          raise Error, "Malformed font: its WOFF 2 #{name} does not follow what comes before it" unless offset == round4(position)
+
+          position = offset + length
+          raise Error, "Malformed font: its WOFF 2 #{name} runs past the file" if position > @bytes.bytesize
+        end
+        raise Error, "Malformed font: its WOFF 2 file ends #{@bytes.bytesize - position} bytes after its data" unless round4(position) == round4(@bytes.bytesize)
+      end
+
+      def round4(offset)
+        (offset + 3) & ~3
+      end
+
+      # Fed 64 KiB at a time: the brotli gem copies the input it has not read whenever it stops at the output limit,
+      # which on a whole large stream is quadratic. Unpacked 64 KiB at a time, stopping past the declared size.
+      def decompress(decompressor, compressed, size)
+        output = +"".b
+        position = 0
+        until decompressor.finished?
+          input = "".b
+          if decompressor.can_accept_more_data
+            raise Error, "Malformed font: its WOFF 2 font data ends early" if position >= compressed.bytesize
+
+            input = compressed.byteslice(position, BROTLI_CHUNK_BYTES)
+            position += input.bytesize
+          end
+          output << decompressor.process(input, output_buffer_limit: BROTLI_CHUNK_BYTES)
+          raise Error, "Malformed font: its WOFF 2 font data unpacks past its #{size} bytes" if output.bytesize > size
         end
         raise Error, "Malformed font: its WOFF 2 font data unpacks to #{output.bytesize} bytes, not #{size}" unless output.bytesize == size
+        raise Error, "Malformed font: its WOFF 2 font data goes on past its Brotli stream" unless position == compressed.bytesize && decompressor.unused_data.empty?
 
         output
       rescue Brotli::Error => exception
@@ -233,6 +263,10 @@ module Gamba
           @glyph_count = header.uint16
           @index_format = header.uint16
           sizes = GLYF_STREAMS.map { header.bytes(4).unpack1("N") }
+          GLYF_STREAMS.zip(sizes).each do |name, size|
+            limit = MAXIMUM_GLYF_STREAM_BYTES[name]
+            raise Error, "Malformed font: its WOFF 2 glyf #{name.to_s.tr("_", " ")} stream holds #{size} bytes, more than #{limit}" if limit && size > limit
+          end
           body = Stream.new(transformed.byteslice(header.position..), "glyf")
           @streams = GLYF_STREAMS.zip(sizes).to_h { |name, size| [name, Stream.new(body.bytes(size), "glyf #{name.to_s.tr("_", " ")}")] }
           bitmap_size = 4 * ((@glyph_count + 31) / 32)

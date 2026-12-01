@@ -30,11 +30,14 @@ module Gamba
       # file would otherwise keep every one of them for the life of the process.
       MAXIMUM_CACHED_FILES = 64
 
-      # Parsed fonts are shared by every document of the process, until their file changes.
+      # Parsed fonts are shared by every document of the process, until their file changes. A font is parsed outside
+      # the lock, so that a slow one holds back no other: when two threads parse it at once, the first one kept wins.
       def self.open(path, index: 0, resource: false)
         key = [::File.expand_path(path), index, resource, ::File.mtime(path)]
+        cached = FILES_LOCK.synchronize { FILES_BY_KEY[key] }
+        parsed = cached || new(::File.binread(path), index:, resource:)
         FILES_LOCK.synchronize do
-          file = FILES_BY_KEY.delete(key) || new(::File.binread(path), index:, resource:)
+          file = FILES_BY_KEY.delete(key) || parsed
           FILES_BY_KEY.delete(FILES_BY_KEY.each_key.first) while FILES_BY_KEY.size >= MAXIMUM_CACHED_FILES
           FILES_BY_KEY[key] = file
         end
