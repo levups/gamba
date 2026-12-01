@@ -329,6 +329,24 @@ class NativeLayoutTest < Minitest::Test
     assert_match(/\Arole is :figur \(did you mean :figure\?\): /, assert_raises(ArgumentError) { document.image "alice.png", role: :figur }.message)
     assert_match(/\Aoverflow is :shrink_to_fix \(did you mean :shrink_to_fit\?\): /, assert_raises(ArgumentError) { document.text "Alice", overflow: :shrink_to_fix }.message)
     assert_equal "align is :middle: accepted alignments are :left, :center, :right", assert_raises(ArgumentError) { document.qr_code "alice", align: :middle }.message
+    colour = 'give an RGB hex such as "1a2b3c", [c, m, y, k] or a spot colour'
+    assert_equal %(color is "#ff0000" (did you mean "ff0000"?): #{colour}), assert_raises(ArgumentError) { document.text "Alice", color: "#ff0000" }.message
+    assert_equal %(color is "blue": #{colour}), assert_raises(ArgumentError) { document.text ["Alice", {text: "Bob", color: "blue"}] }.message
+    assert_equal %(background is "#eeeeee" (did you mean "eeeeee"?): #{colour}), assert_raises(ArgumentError) { document.stack(background: "#eeeeee") { nil } }.message
+  end
+
+  # The issue's common failures: content wider than its box, a glyph no font has, an image that is not one, a table
+  # wider than the page.
+  def test_what_prawn_raises_about_a_box_names_the_box
+    wide = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.text "W", size: 900 } }
+    glyph = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.text "Ελλάδα" } }
+    image = assert_raises(Prawn::Errors::UnsupportedImageType) { Gamba.document { _1.image StringIO.new("alice"), role: :artifact } }
+    table = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.table([{name: "alice"}], columns: {name: {width: 900}}) } }
+
+    assert_equal 'page 1: the text "W" has a glyph wider than its box', wide.message
+    assert_match(/\Athe text "Ελλάδα": Your document includes text that's not compatible with the Windows-1252 character set\. "Ε" \(U\+0395\)/, glyph.message)
+    assert_equal "an image (role :artifact): image file is an unrecognised format", image.message
+    assert_equal "page 1: a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
   end
 
   def test_unknown_or_contradictory_options_raise

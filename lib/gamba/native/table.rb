@@ -66,16 +66,17 @@ module Gamba
       end
 
       def description
-        "a table"
+        with_role("a table")
       end
 
       def check_rows_fit(prawn, cursor, width)
         heights = table(prawn, width).row_heights
         header = @header ? heights.first : 0
-        tallest = (@header ? heights.drop(1) : heights).max || 0
+        body = @header ? heights.drop(1) : heights
+        tallest = body.max || 0
         return if header + tallest <= cursor.page_height + FIT_TOLERANCE_POINTS
 
-        raise Prawn::Errors::CannotFit, "#{description} has a row #{tallest.round(1)} pt high#{" under a #{header.round(1)} pt header" if @header}, " \
+        raise Prawn::Errors::CannotFit, "#{description}: its row #{body.index(tallest) + 1} is #{tallest.round(1)} pt high#{" under a #{header.round(1)} pt header" if @header}, " \
           "the page has #{cursor.page_height.to_f.round(1)} pt"
       end
 
@@ -133,6 +134,8 @@ module Gamba
         end
         @table_width = width
         @table
+      rescue Prawn::Errors::CannotFit => exception
+        raise exception.class, "#{description}: #{exception.message}", exception.backtrace
       end
 
       # Once the styling block has had its say: a face a cell asks for and its font lacks says so.

@@ -534,7 +534,7 @@ The contract is Prawn 2.5’s public methods, listed in `test/contract/prawn-2.5
 
 ### Gamba’s own API
 
-`Gamba.document` writes a document without Prawn’s conventions. The block receives the document instead of running inside it, so your own methods and instance variables stay in reach. Options are keywords, and a mistyped one raises an `ArgumentError` that names the closest and lists the accepted ones, where Prawn ignores it. So does a mistyped value, such as `align: :centre`, or style name.
+`Gamba.document` writes a document without Prawn’s conventions. The block receives the document instead of running inside it, so your own methods and instance variables stay in reach. Options are keywords, and a mistyped one raises an `ArgumentError` that names the closest and lists the accepted ones, where Prawn ignores it. So does a mistyped value, such as `align: :centre`, a style name, or a colour written as in CSS, `"#ff0000"`. What Prawn raises about a box, a glyph no font has or an image it cannot read, names the box.
 
 ```ruby
 require "gamba"

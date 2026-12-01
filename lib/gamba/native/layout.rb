@@ -440,7 +440,7 @@ module Gamba
         fitting = bottoms.count { |bottom| bottom <= cursor.remaining + FIT_TOLERANCE_POINTS }
         if fitting.zero?
           if cursor.at_page_top?
-            raise Prawn::Errors::CannotFit, "#{description} has a line #{bottoms.first.round(1)} pt high, the page has #{cursor.remaining.round(1)} pt"
+            raise Prawn::Errors::CannotFit, "#{description} has a line #{bottoms.first.to_f.round(1)} pt high, the page has #{cursor.remaining.round(1)} pt"
           end
 
           return 0
@@ -457,13 +457,19 @@ module Gamba
         "the text #{@fragments.sum("") { _1[:text] }[0, 30].inspect}#{" (#{notes.join(", ")})" if notes.any?}"
       end
 
-      # Prawn's font answers the font, not what its block returns.
+      # Prawn's font answers the font, not what its block returns. What Prawn raises about the text, a glyph no
+      # font has or one wider than the box, names it.
       def with_font(prawn)
         return yield unless @font
 
         returned = nil
         prawn.font(@font, @font_options) { returned = yield }
         returned
+      rescue Prawn::Errors::IncompatibleStringEncoding, Prawn::Errors::CannotFit => exception
+        raise if exception.message.start_with?(description)
+
+        message = (exception.message == exception.class.name) ? " has a glyph wider than its box" : ": #{exception.message}"
+        raise exception.class, "#{description}#{message}", exception.backtrace
       end
 
       def box(prawn, fragments, at, width, height, **shrink_options)
@@ -520,11 +526,17 @@ module Gamba
       end
 
       def description
-        "an image"
+        name = if @source.respond_to?(:to_path) then @source.to_path
+        elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
+        elsif @source.is_a?(String) then @source
+        end
+        with_role(name ? "the image #{name}" : "an image")
       end
 
       def image(prawn)
         @image ||= prawn.build_image_object(@source)
+      rescue Prawn::Errors::UnsupportedImageType, ArgumentError => exception
+        raise exception.class, "#{description}: #{exception.message}", exception.backtrace
       end
 
       def size(prawn, available_width)
@@ -546,7 +558,7 @@ module Gamba
       private
 
       def description
-        "a PDF page"
+        with_role("a PDF page")
       end
 
       def image(prawn)
@@ -592,7 +604,7 @@ module Gamba
       end
 
       def description
-        @symbol.is_a?(Gamba::Barcodes::QRCode) ? "a QR code" : "a DataMatrix"
+        with_role(@symbol.is_a?(Gamba::Barcodes::QRCode) ? "a QR code" : "a DataMatrix")
       end
     end
 
@@ -632,7 +644,7 @@ module Gamba
       end
 
       def description
-        "a barcode"
+        with_role("a barcode")
       end
     end
 
@@ -778,7 +790,7 @@ module Gamba
         elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
         elsif @source.is_a?(String) && !@source.byteslice(0, MARKUP_PROBE_BYTES).b.match?(MARKUP) then @source
         end
-        name ? "the SVG #{name}" : "an SVG"
+        with_role(name ? "the SVG #{name}" : "an SVG")
       end
     end
 
@@ -873,6 +885,8 @@ module Gamba
         if height && @padding_top + @padding_bottom >= height
           raise ArgumentError, "padding leaves no room in a height of #{height} pt: its top and bottom are #{@padding_top + @padding_bottom} pt"
         end
+        Styles.check_color(:background, background)
+        Styles.check_color(:border_color, border_color)
         @background = background
         @border_width = border_width || (0.5 if border_color)
         @border_color = border_color || DEFAULT_BORDER_COLOR
@@ -1353,6 +1367,15 @@ module Gamba
         raise ArgumentError, "unknown option#{"s" if unknown.size > 1} #{named}: accepted options are #{accepted.map(&:inspect).join(", ")}"
       end
 
+      # The colours Prawn takes: an RGB hex, [c, m, y, k] or a spot colour. A CSS hex names the same colour without its #.
+      def self.check_color(name, color)
+        return if color.nil? || color.is_a?(Gamba::SpotColor) || (color.is_a?(Array) && [3, 4].include?(color.size))
+        return if color.is_a?(String) && color.match?(/\A\h{6}\z/)
+
+        suggestion = (color.is_a?(String) && color.match?(/\A#\h{6}\z/)) ? " (did you mean #{color.delete_prefix("#").inspect}?)" : ""
+        raise ArgumentError, "#{name} is #{color.inspect}#{suggestion}: give an RGB hex such as \"1a2b3c\", [c, m, y, k] or a spot colour"
+      end
+
       # Prawn's name for a weight and a slant.
       def self.font_style(weight, italic)
         weight ||= :normal
@@ -1393,6 +1416,7 @@ module Gamba
         font = attributes.delete(:font)
         font_options = single_face?(font) ? {features: @default_font_features} : {}
         color = attributes.delete(:color)
+        self.class.check_color(:color, color)
         text_options = text_options(attributes)
         fragments = if content.is_a?(Array)
           span_fragments(content, font, color, text_options.delete(:style))
@@ -1482,6 +1506,7 @@ module Gamba
           end
 
           self.class.check_options(span, SPAN_ATTRIBUTES)
+          self.class.check_color(:color, span[:color])
           font_style = self.class.font_style(span.fetch(:weight) { text_bold ? :bold : :normal }, span.fetch(:italic, text_italic))
           check_face(span[:font] || font, font_style)
           {text: span[:text], font: span[:font]&.to_s, size: span[:size], color: span[:color] || color, styles: FRAGMENT_STYLES.fetch(font_style)}.compact
