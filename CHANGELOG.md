@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 **New**
-- `text "AMPLIFIERS", trim: :cap` trims a text to its capitals, as CSS's `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, so a box given a height centres what the eye sees, where Prawn's centring leaves capitals low. A trimmed text neither shrinks nor breaks across pages.
+- `text "AMPLIFIERS", trim: :cap` trims a text to its capitals, as CSS's `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, so a box given a height centres what the eye sees, where Prawn's centring leaves capitals low. The capitals are those of its first span. A trimmed text neither shrinks nor breaks across pages.
+- `font.capital_height` gives how high a font's capitals rise above the baseline, at its size, from its OS/2 table or its AFM metrics.
 - `image path, width: 60, height: 60, fit: :fill` stretches an image to its width and height, as Prawn does when given both; images still keep their proportions unless told.
 
 ## [3.3.1] — 2026-12-01

@@ -31,6 +31,27 @@ class NativeTrimTest < Minitest::Test
     end
   end
 
+  # The capitals of the first span, at its own size, are what the box centres.
+  def test_a_trimmed_text_of_spans_is_centred_on_the_capitals_of_its_first_span
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    native = Gamba.document(margin: 36) do |document|
+      document.register_font "Bodoni", normal: FONT, features: []
+      document.stack(height: BAND_HEIGHT, valign: :center) do |band|
+        band.text [{text: "ALICE", size: 30}, " AND BOB"], font: "Bodoni", size: 20, trim: :cap
+      end
+    end
+    prawn = Prawn::Document.new(margin: 36) do |pdf|
+      pdf.font_families.update("Bodoni" => {normal: FONT})
+      pdf.font("Bodoni", size: 30) do
+        first_baseline = pdf.bounds.top - (BAND_HEIGHT - pdf.font.capital_height) / 2 - pdf.font.capital_height
+        pdf.formatted_text_box [{text: "ALICE", size: 30}, {text: " AND BOB", size: 20}], at: [0, first_baseline + pdf.font.ascender], width: pdf.bounds.width
+      end
+    end
+
+    assert_same_pages prawn.render, native.to_s, "spans"
+  end
+
   def test_a_trimmed_text_is_as_high_as_its_capitals_on_the_page_and_moves_whole_to_the_next
     cursors = []
     document = Gamba.document(margin: 36) do |yielded|
@@ -47,8 +68,8 @@ class NativeTrimTest < Minitest::Test
     assert_equal 2, document.prawn.page_count
   end
 
-  # A line between two rules, the rules level with the middle of the capitals.
-  def test_a_row_centres_a_rule_on_the_middle_of_the_capitals_of_a_trimmed_text
+  # A rule beside it: the row is as high as the capitals, not as the line.
+  def test_a_trimmed_text_makes_a_row_as_high_as_its_capitals
     rule_tops = []
     Gamba.document(margin: 36) do |document|
       document.row(gap: 10) do |row|

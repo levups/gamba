@@ -266,6 +266,8 @@ module Gamba
 
       OVERFLOWS = %i[shrink_to_fit].freeze
       TRIMS = %i[cap].freeze
+      # The face of a span's Prawn styles.
+      FIRST_SPAN_STYLES = {[] => :normal, [:bold] => :bold, [:italic] => :italic, %i[bold italic] => :bold_italic}.freeze
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
       def initialize(fragments:, font:, font_options:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
@@ -426,15 +428,19 @@ module Gamba
         (@measured_width == width) ? @measured_box : with_font(prawn) { laid_out(prawn, @fragments, width) }
       end
 
-      # How far the top of the capitals sits below the top of the first line, at the text's size and weight.
+      # How far the top of the capitals sits below the top of the first line: those of its first span, in that span's
+      # font, size and weight.
       def trimmed_above(prawn, box)
+        first_span = @fragments.first
+        style = first_span.key?(:styles) ? FIRST_SPAN_STYLES.fetch(first_span[:styles].sort, :normal) : (@text_options[:style] || :normal)
         capital_height = nil
         with_font(prawn) do
-          face = prawn.font.family ? prawn.find_font(prawn.font.family, style: @text_options[:style] || :normal) : prawn.font
+          family = first_span[:font] || prawn.font.family
+          face = family ? prawn.find_font(family, style:) : prawn.font
           # Prawn's font_size returns the size it restores, not what its block returns.
-          prawn.font_size(@text_options[:size] || prawn.font_size) { capital_height = face.capital_height }
+          prawn.font_size(first_span[:size] || @text_options[:size] || prawn.font_size) { capital_height = face.capital_height }
         end
-        box.ascender - capital_height
+        box.first_baseline_depth - capital_height
       end
 
       # A trimmed text moves whole to the next page when the rest of this one is too short.

@@ -610,7 +610,7 @@ Gamba.document(page_size: [288, 432], margin: 0) do |document|
 end
 ```
 
-Capitals have no descender, so a word in capitals centred that way sits low in its box. `trim: :cap` trims a text to them, as CSS’s `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, at the text’s own size and weight, and a box centres what the eye sees. A trimmed text does not shrink and does not break: on the page, it moves whole to the next one.
+Capitals have no descender, so a word in capitals centred that way sits low in its box. `trim: :cap` trims a text to them, as CSS’s `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, at the size and weight of its first span, and a box centres what the eye sees. `font.capital_height` gives the same height in Prawn’s API. A trimmed text does not shrink and does not break: on the page, it moves whole to the next one.
 
 ```ruby
 document.stack(height: 37, valign: :center, background: "213058", radius: 8) do |banner|
