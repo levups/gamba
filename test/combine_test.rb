@@ -258,13 +258,28 @@ d) Tj"
 
     assert_raises(ArgumentError) { Gamba.combine([]) }
     assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages: []}, {pdf: alice, pages: 2..1}]) }
-    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([alice, pageless]) }
-    assert_equal 1, Gamba.page_count(Gamba.combine([alice, {pdf: alice, pages: []}]))
+    assert_raises(ArgumentError) { Gamba.combine([pageless]) }
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.split(pageless) }
+    assert_equal 1, Gamba.page_count(Gamba.combine([alice, pageless]))
+  end
+
+  def test_a_source_without_pages_chosen_brings_nothing_along
+    bob = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 100, height: 20, value: "Bob"
+      outline.define { page(title: "Bob", destination: 1) }
+    end.render
+
+    catalog = PdfObjects.new(Gamba.combine([document("alice"), {pdf: bob, pages: [], outline: "Bob’s file"}])).catalog
+
+    assert_nil catalog["/Outlines"]
+    assert_nil catalog["/AcroForm"]
   end
 
   def test_unknown_options_are_refused
-    assert_raises(ArgumentError) { Gamba.combine([], orientation: :sideways) }
-    assert_raises(ArgumentError) { Gamba.combine([], page_size: "B42") }
+    alice = document("alice")
+
+    assert_match(/orientation/, assert_raises(ArgumentError) { Gamba.combine([alice], orientation: :sideways) }.message)
+    assert_match(/page size/, assert_raises(ArgumentError) { Gamba.combine([alice], page_size: "B42") }.message)
   end
 
   def test_damaged_files_fail_cleanly
@@ -279,6 +294,9 @@ d) Tj"
       Timeout.timeout(10) { Gamba.combine([damaged], page_size: LABEL, orientation: :portrait) }
     rescue Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF
       nil
+    rescue ArgumentError => exception
+      # A file damaged into one without pages adds none, so there is nothing to write.
+      failures << "case #{index}: ArgumentError: #{exception.message}" unless exception.message.start_with?("no pages to combine")
     rescue Exception => exception # rubocop:disable Lint/RescueException -- a timeout or any crash is the finding
       failures << "case #{index}: #{exception.class}: #{exception.message[0, 200]}\n  #{exception.backtrace&.first}"
     end

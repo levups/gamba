@@ -90,11 +90,11 @@ module Gamba
     def copy_source(pdf:, pages: nil, rotate: 0, outline: nil)
       reader = PDF::Core::Reader.new(source_bytes(pdf))
       all_pages = reader.pages
-      raise Prawn::Errors::MalformedPDF, "This PDF has no pages" if all_pages.empty?
-
       numbers = page_numbers(pages, all_pages.size)
       selected = numbers.map { all_pages[_1 - 1] }
       copies = copy_pages(reader, selected, all_pages, rotate % 360)
+      return reader.version if copies.empty?
+
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
       copy_structure(reader, copies)

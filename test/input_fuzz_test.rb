@@ -79,10 +79,12 @@ class InputFuzzTest < Minitest::Test
   end
 
   # PDFs with bookmarks, links, fields and tags, corrupted or not, combined with random pages, turns and outline
-  # titles, or split: each call gives a PDF with the pages asked for, or fails with an error Gamba names. Streams are
-  # copied as they were encoded, so qpdf checks every object of what clean sources give, and only the file structure
-  # of what corrupted ones give.
+  # titles, or split: each call gives a PDF with the pages asked for, or fails with an error Gamba names; clean sources
+  # with options Gamba takes must succeed, and an option it refuses must fail. Streams are copied as they were encoded,
+  # so qpdf checks every object of what clean sources give, and only the file structure of what corrupted ones give.
   def test_corrupted_pdfs_combine_and_split_cleanly
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
+
     samples = combine_samples
     corrupter = CorruptInputs.new(SEED)
     picker = Random.new(SEED)
@@ -93,19 +95,19 @@ class InputFuzzTest < Minitest::Test
         corrupted = picker.rand(3).zero?
         source = {pdf: corrupted ? corrupter.corrupt(pdf) : pdf, pages: random_pages(count, picker), rotate: ROTATIONS.sample(random: picker),
                   outline: OUTLINES.sample(random: picker)}.compact
-        source.merge!(REFUSED_OPTIONS.sample(random: picker)) if picker.rand(10).zero?
-        [source, source.except(:pdf).merge(sample: name, corrupted:)]
+        refused = picker.rand(10).zero?
+        source.merge!(REFUSED_OPTIONS.sample(random: picker)) if refused
+        [source, source.except(:pdf).merge(sample: name, corrupted:, refused:, selected: corrupted ? nil : selected_pages(source[:pages], count))]
       end
       sources, descriptions = described.transpose
-      strict = descriptions.none? { _1[:corrupted] }
       if picker.rand(4).zero?
         every = picker.rand(1..3)
-        failure = split_failure(sources.first[:pdf], every, strict:)
+        failure = split_failure(sources.first[:pdf], every, strict: !descriptions.first[:corrupted])
         "case #{index}, split every #{every} of #{descriptions.first.slice(:sample, :corrupted)}: #{failure}" if failure
       else
         options = {page_size: [nil, "A4", [288, 432]].sample(random: picker), orientation: [nil, :portrait, :landscape].sample(random: picker)}
-        failure = combine_failure(sources, options, strict:)
-        "case #{index}, combine #{descriptions.inspect} #{options.inspect}: #{failure}" if failure
+        failure = combine_failure(sources, options, descriptions)
+        "case #{index}, combine #{descriptions.map { _1.except(:selected) }.inspect} #{options.inspect}: #{failure}" if failure
       end
     end
     assert_empty failures, "seed #{SEED}"
@@ -113,8 +115,7 @@ class InputFuzzTest < Minitest::Test
 
   private
 
-  # Each with its number of pages: bookmarks and a named link destination, fields over two pages, and with the corpus,
-  # a tagged document.
+  # Each with its number of pages: bookmarks and a named link destination, fields over two pages, a tagged document.
   def combine_samples
     linked = Prawn::Document.new(compress: true) do
       text "alice 1"
@@ -132,9 +133,7 @@ class InputFuzzTest < Minitest::Test
       start_new_page
       check_box "agree", at: [0, 700], checked: true
     end.render
-    samples = {"linked" => [linked, 3], "form" => [form, 2]}
-    samples["tagged"] = [tagged_sample, 2] if File.directory?(DATA_DIRECTORY)
-    samples
+    {"linked" => [linked, 3], "form" => [form, 2], "tagged" => [tagged_sample, 2]}
   end
 
   def tagged_sample
@@ -158,30 +157,42 @@ class InputFuzzTest < Minitest::Test
     end
   end
 
-  def combine_failure(sources, options, strict:)
-    combined = nil
-    failure = attempt { combined = Gamba.combine(sources, **options) }
-    return failure unless combined
+  def selected_pages(pages, count)
+    case pages
+    when nil then count
+    when Range then pages.count
+    else Array(pages).size
+    end
+  end
 
-    expected_pages = sources.sum do |source|
-      case source[:pages]
-      when nil then Gamba.page_count(source[:pdf])
-      when Range then source[:pages].count
-      else Array(source[:pages]).size
+  # Clean sources with options Gamba takes and pages to copy must give a PDF; any error is a finding.
+  def combine_failure(sources, options, descriptions)
+    refused = descriptions.any? { _1[:refused] }
+    strict = !refused && descriptions.none? { _1[:corrupted] } && descriptions.sum { _1[:selected] }.positive?
+    problem = nil
+    failure = attempt(refusals: strict ? [] : COMBINE_REFUSALS, expected: strict ? [] : EXPECTED_ERRORS) do
+      combined = Gamba.combine(sources, **options)
+      problem = if refused
+        "accepted #{descriptions.select { _1[:refused] }.inspect}"
+      else
+        output_problem(combined, sources.sum { selected_pages(_1[:pages], Gamba.page_count(_1[:pdf])) }, strict:)
       end
     end
-    output_problem(combined, expected_pages, strict:)
+    failure || problem
   end
 
   def split_failure(pdf, every, strict:)
-    parts = nil
-    failure = attempt { parts = Gamba.split(pdf, every:) }
-    return failure unless parts
-
-    sizes = (1..Gamba.page_count(pdf)).each_slice(every).map(&:size)
-    return "split in #{parts.size} parts instead of #{sizes.size}" unless parts.size == sizes.size
-
-    parts.zip(sizes).filter_map { |part, size| output_problem(part, size, strict:) }.first
+    problem = nil
+    failure = attempt(refusals: strict ? [] : COMBINE_REFUSALS, expected: strict ? [] : EXPECTED_ERRORS) do
+      parts = Gamba.split(pdf, every:)
+      sizes = (1..Gamba.page_count(pdf)).each_slice(every).map(&:size)
+      problem = if parts.size == sizes.size
+        parts.zip(sizes).filter_map { |part, size| output_problem(part, size, strict:) }.first
+      else
+        "split in #{parts.size} parts instead of #{sizes.size}"
+      end
+    end
+    failure || problem
   end
 
   # --show-npages reads the cross-reference data and the page tree, and warns if it has to repair either.
@@ -239,17 +250,18 @@ class InputFuzzTest < Minitest::Test
     end.render
   end
 
-  def attempt
+  # Errors of the expected classes, and ArgumentErrors whose message starts with one of the refusals, are clean.
+  def attempt(refusals: SIGNING_REFUSALS, expected: EXPECTED_ERRORS)
     Timeout.timeout(SECONDS_PER_CASE) { yield }
     nil
-  rescue *EXPECTED_ERRORS
+  rescue *expected
     nil
   rescue Timeout::Error
     "took more than #{SECONDS_PER_CASE} s"
   rescue StandardError, NoMemoryError, SystemStackError => exception
     # Prawn's own error for a JPEG of 2 or 5+ channels, kept as is.
     return if exception.instance_of?(ArgumentError) && exception.message == "JPG uses an unsupported number of channels"
-    return if exception.instance_of?(ArgumentError) && exception.message.start_with?(*SIGNING_REFUSALS, *COMBINE_REFUSALS)
+    return if exception.instance_of?(ArgumentError) && exception.message.start_with?(*refusals)
 
     "#{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"
   end
