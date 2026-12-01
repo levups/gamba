@@ -40,7 +40,9 @@ module Gamba
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
-      version = sources.map { copy_source(**source_options(_1)) }.max || 1.3
+      version = sources.map { copy_source(**source_options(_1)) }.max
+      raise ArgumentError, "no pages to combine: a PDF needs one" if @kids.empty?
+
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
@@ -88,6 +90,8 @@ module Gamba
     def copy_source(pdf:, pages: nil, rotate: 0, outline: nil)
       reader = PDF::Core::Reader.new(source_bytes(pdf))
       all_pages = reader.pages
+      raise Prawn::Errors::MalformedPDF, "This PDF has no pages" if all_pages.empty?
+
       numbers = page_numbers(pages, all_pages.size)
       selected = numbers.map { all_pages[_1 - 1] }
       copies = copy_pages(reader, selected, all_pages, rotate % 360)

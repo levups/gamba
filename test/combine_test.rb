@@ -252,6 +252,16 @@ d) Tj"
     assert_raises(ArgumentError) { Gamba.combine([{pages: [1]}]) }
   end
 
+  def test_a_combination_without_pages_is_refused_instead_of_written
+    alice = document("alice")
+    pageless = classic_pdf({2 => "<< /Type /Pages /Kids [] /Count 0 >>"})
+
+    assert_raises(ArgumentError) { Gamba.combine([]) }
+    assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages: []}, {pdf: alice, pages: 2..1}]) }
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([alice, pageless]) }
+    assert_equal 1, Gamba.page_count(Gamba.combine([alice, {pdf: alice, pages: []}]))
+  end
+
   def test_unknown_options_are_refused
     assert_raises(ArgumentError) { Gamba.combine([], orientation: :sideways) }
     assert_raises(ArgumentError) { Gamba.combine([], page_size: "B42") }

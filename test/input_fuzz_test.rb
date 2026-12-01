@@ -4,6 +4,7 @@ require_relative "test_helper"
 require_relative "support/corrupt_inputs"
 require "gamba/prawn"
 require "timeout"
+require "open3"
 
 # Images, fonts, PDFs and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
 # inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
@@ -22,6 +23,12 @@ class InputFuzzTest < Minitest::Test
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
   SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
+  # Gamba.combine's refusals of a source's options, a page outside a corrupted file included.
+  COMBINE_REFUSALS = ["pages ", "rotate is ", "outline is ", "no pages to combine"].freeze
+  ROTATIONS = [nil, 0, 90, 180, 270, 360, -90, 450].freeze
+  OUTLINES = [nil, nil, "Alice’s file", "Post (1) <draft>"].freeze
+  REFUSED_OPTIONS = [{pages: 0}, {pages: [-1]}, {pages: 99}, {pages: "1"}, {pages: 1.5}, {rotate: 45}, {rotate: "90"},
+    {rotate: nil}, {outline: ""}, {outline: :report}].freeze
   SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2
@@ -71,7 +78,127 @@ class InputFuzzTest < Minitest::Test
     assert_empty failures, "seed #{SEED}"
   end
 
+  # PDFs with bookmarks, links, fields and tags, corrupted or not, combined with random pages, turns and outline
+  # titles, or split: each call gives a PDF with the pages asked for, or fails with an error Gamba names. Streams are
+  # copied as they were encoded, so qpdf checks every object of what clean sources give, and only the file structure
+  # of what corrupted ones give.
+  def test_corrupted_pdfs_combine_and_split_cleanly
+    samples = combine_samples
+    corrupter = CorruptInputs.new(SEED)
+    picker = Random.new(SEED)
+    failures = CASES.times.filter_map do |index|
+      described = Array.new(picker.rand(1..3)) do
+        name = samples.keys.sample(random: picker)
+        pdf, count = samples.fetch(name)
+        corrupted = picker.rand(3).zero?
+        source = {pdf: corrupted ? corrupter.corrupt(pdf) : pdf, pages: random_pages(count, picker), rotate: ROTATIONS.sample(random: picker),
+                  outline: OUTLINES.sample(random: picker)}.compact
+        source.merge!(REFUSED_OPTIONS.sample(random: picker)) if picker.rand(10).zero?
+        [source, source.except(:pdf).merge(sample: name, corrupted:)]
+      end
+      sources, descriptions = described.transpose
+      strict = descriptions.none? { _1[:corrupted] }
+      if picker.rand(4).zero?
+        every = picker.rand(1..3)
+        failure = split_failure(sources.first[:pdf], every, strict:)
+        "case #{index}, split every #{every} of #{descriptions.first.slice(:sample, :corrupted)}: #{failure}" if failure
+      else
+        options = {page_size: [nil, "A4", [288, 432]].sample(random: picker), orientation: [nil, :portrait, :landscape].sample(random: picker)}
+        failure = combine_failure(sources, options, strict:)
+        "case #{index}, combine #{descriptions.inspect} #{options.inspect}: #{failure}" if failure
+      end
+    end
+    assert_empty failures, "seed #{SEED}"
+  end
+
   private
+
+  # Each with its number of pages: bookmarks and a named link destination, fields over two pages, and with the corpus,
+  # a tagged document.
+  def combine_samples
+    linked = Prawn::Document.new(compress: true) do
+      text "alice 1"
+      start_new_page
+      text "alice 2"
+      add_dest("second", dest_fit(state.page))
+      start_new_page
+      text "alice 3"
+      go_to_page(1)
+      link_annotation([0, 0, 100, 100], Subtype: :Link, Dest: PDF::Core::LiteralString.new("second"))
+      outline.define { section("Alice", destination: 1) { page(title: "Second", destination: 2) } }
+    end.render
+    form = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 100, height: 20, value: "Bob"
+      start_new_page
+      check_box "agree", at: [0, 700], checked: true
+    end.render
+    samples = {"linked" => [linked, 3], "form" => [form, 2]}
+    samples["tagged"] = [tagged_sample, 2] if File.directory?(DATA_DIRECTORY)
+    samples
+  end
+
+  def tagged_sample
+    document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Post"})
+    document.register_font "DejaVu", normal: "#{DATA_DIRECTORY}/fonts/DejaVuSans.ttf"
+    document.style :default, font: "DejaVu"
+    document.text "Post", role: :h1
+    document.text "Alice wrote it."
+    document.page_break
+    document.text "Comments", role: :h1
+    document.to_s
+  end
+
+  # Pages of the file before corruption, a page twice or none at all included.
+  def random_pages(count, random)
+    case random.rand(4)
+    when 0 then nil
+    when 1 then random.rand(1..count)
+    when 2 then (first = random.rand(1..count))..random.rand((first - 1)..count)
+    else Array.new(random.rand(0..4)) { random.rand(1..count) }
+    end
+  end
+
+  def combine_failure(sources, options, strict:)
+    combined = nil
+    failure = attempt { combined = Gamba.combine(sources, **options) }
+    return failure unless combined
+
+    expected_pages = sources.sum do |source|
+      case source[:pages]
+      when nil then Gamba.page_count(source[:pdf])
+      when Range then source[:pages].count
+      else Array(source[:pages]).size
+      end
+    end
+    output_problem(combined, expected_pages, strict:)
+  end
+
+  def split_failure(pdf, every, strict:)
+    parts = nil
+    failure = attempt { parts = Gamba.split(pdf, every:) }
+    return failure unless parts
+
+    sizes = (1..Gamba.page_count(pdf)).each_slice(every).map(&:size)
+    return "split in #{parts.size} parts instead of #{sizes.size}" unless parts.size == sizes.size
+
+    parts.zip(sizes).filter_map { |part, size| output_problem(part, size, strict:) }.first
+  end
+
+  # --show-npages reads the cross-reference data and the page tree, and warns if it has to repair either.
+  def output_problem(pdf, expected_pages, strict:)
+    pages = Gamba.page_count(pdf)
+    return "#{pages} pages instead of #{expected_pages}" unless pages == expected_pages
+    return unless system("qpdf", "--version", out: File::NULL)
+
+    Tempfile.create(["combined", ".pdf"]) do |file|
+      file.binmode
+      file.write(pdf)
+      file.close
+      check = strict ? "--check" : "--show-npages"
+      output, errors, status = Open3.capture3("qpdf", check, file.path)
+      "qpdf #{check}: #{(errors + output).lines.grep(/error|warning/i).first(3).join.strip}" unless status.success? && errors.empty?
+    end
+  end
 
   def draw_svg(stylesheet)
     body = %w[a b imported nested heading].map { %(<rect class="#{_1}" id="#{_1}" width="10" height="10"/><text class="#{_1}">Post</text>) }.join
@@ -122,7 +249,7 @@ class InputFuzzTest < Minitest::Test
   rescue StandardError, NoMemoryError, SystemStackError => exception
     # Prawn's own error for a JPEG of 2 or 5+ channels, kept as is.
     return if exception.instance_of?(ArgumentError) && exception.message == "JPG uses an unsupported number of channels"
-    return if exception.instance_of?(ArgumentError) && exception.message.start_with?(*SIGNING_REFUSALS)
+    return if exception.instance_of?(ArgumentError) && exception.message.start_with?(*SIGNING_REFUSALS, *COMBINE_REFUSALS)
 
     "#{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"
   end
