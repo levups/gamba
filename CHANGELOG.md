@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed**
+- An `svg` or an `image` given a `width` in a stack or on the document is aligned as `align:` says: it took no more than its own width there, so `:center` and `:right` left it on the left. In a row, its `width` still reserves its share of the row.
+
 ## [3.3.0] — 2026-11-30
 
 SVGs are boxes of Gamba's own API, texts take spans of their own style, words break at line ends in six languages, and `Gamba.sign` signs existing PDFs visibly and encrypted ones with their password.
