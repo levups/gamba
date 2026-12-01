@@ -4,6 +4,7 @@ require_relative "test_helper"
 require_relative "support/corrupt_inputs"
 require "gamba/prawn"
 require "timeout"
+require "open3"
 
 # Images, fonts, PDFs and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
 # inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
@@ -22,6 +23,21 @@ class InputFuzzTest < Minitest::Test
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
   SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
+  NO_PAGES = "no pages to combine"
+  # What Gamba.combine and Gamba.split may raise on a corrupted source.
+  DAMAGE_ERRORS = [Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF].freeze
+  QPDF_SUMMARY = /\Aqpdf: (?:operation succeeded with warnings|errors detected)/
+  ROTATIONS = [nil, 0, 90, 180, 270, 360, -90, 450].freeze
+  OUTLINES = [nil, nil, "Alice’s file", "Post (1) <draft>"].freeze
+  # Each option Gamba.combine refuses, with the start of the message it refuses it with.
+  REFUSED_OPTIONS = {
+    {pages: 0} => "pages [0]:", {pages: [-1]} => "pages [-1]:", {pages: 99} => "pages [99]:", {pages: "1"} => 'pages is "1":',
+    {pages: 1.5} => "pages is 1.5:", {rotate: 45} => "rotate is 45:", {rotate: "90"} => 'rotate is "90":',
+    {rotate: nil} => "rotate is nil:", {outline: ""} => 'outline is "":', {outline: :report} => "outline is :report:"
+  }.freeze
+  # What qpdf --check reports of the streams of a corrupted source: Gamba copies them as they were encoded.
+  COPIED_STREAM_DAMAGE = /content stream|decoding stream|stream will be re-processed|\(content, offset \d+\)|input stream is complete|stream or an array of streams|non-stream in an array of streams/
+  QPDF = system("qpdf", "--version", out: File::NULL, err: File::NULL)
   SIGNER = OpenSSL::PKey::EC.generate("prime256v1").then do |key|
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2
@@ -71,7 +87,198 @@ class InputFuzzTest < Minitest::Test
     assert_empty failures, "seed #{SEED}"
   end
 
+  # PDFs with bookmarks, links, fields and tags, corrupted or not, combined with random pages, turns and outline
+  # titles, or split: each call gives a PDF qpdf --check accepts, with the pages asked for, or fails with an error Gamba
+  # names. Clean sources must give a PDF when they choose pages and options Gamba takes, and otherwise the refusal
+  # those call for.
+  def test_corrupted_pdfs_combine_and_split_cleanly
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
+    warn "qpdf is missing (brew install qpdf): combined PDFs are not checked with it" unless QPDF
+
+    samples = combine_samples
+    corrupter = CorruptInputs.new(SEED)
+    picker = Random.new(SEED)
+    failures = CASES.times.filter_map do |index|
+      described = Array.new(picker.rand(1..3)) do
+        name = samples.keys.sample(random: picker)
+        pdf, count = samples.fetch(name)
+        corrupted = picker.rand(3).zero?
+        source = {pdf: corrupted ? corrupter.corrupt(pdf) : pdf, pages: random_pages(count, picker), rotate: ROTATIONS.sample(random: picker),
+                  outline: OUTLINES.sample(random: picker)}.compact
+        refused, refusal = REFUSED_OPTIONS.to_a.sample(random: picker) if picker.rand(10).zero?
+        source.merge!(refused) if refused
+        [source, source.except(:pdf).merge(sample: name, corrupted:, refusal:, selected: corrupted ? nil : selected_pages(source[:pages], count)).compact]
+      end
+      sources, descriptions = described.transpose
+      if picker.rand(4).zero?
+        every = picker.rand(1..3)
+        failure = split_failure(sources.first[:pdf], every, corrupted: descriptions.first[:corrupted])
+        "case #{index}, split every #{every} of #{descriptions.first.slice(:sample, :corrupted)}: #{failure}" if failure
+      else
+        options = {page_size: [nil, "A4", [288, 432]].sample(random: picker), orientation: [nil, :portrait, :landscape].sample(random: picker)}
+        failure = combine_failure(sources, options, descriptions)
+        "case #{index}, combine #{descriptions.map { _1.except(:selected) }.inspect} #{options.inspect}: #{failure}" if failure
+      end
+    end
+    assert_empty failures, "seed #{SEED}"
+  end
+
   private
+
+  # Each with its number of pages: bookmarks and a named link destination, fields over two pages, a tagged document.
+  def combine_samples
+    linked = Prawn::Document.new(compress: true) do
+      text "alice 1"
+      start_new_page
+      text "alice 2"
+      add_dest("second", dest_fit(state.page))
+      start_new_page
+      text "alice 3"
+      go_to_page(1)
+      link_annotation([0, 0, 100, 100], Subtype: :Link, Dest: PDF::Core::LiteralString.new("second"))
+      outline.define { section("Alice", destination: 1) { page(title: "Second", destination: 2) } }
+    end.render
+    form = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 100, height: 20, value: "Bob"
+      start_new_page
+      check_box "agree", at: [0, 700], checked: true
+    end.render
+    {"linked" => [linked, 3], "form" => [form, 2], "tagged" => [tagged_sample, 2]}
+  end
+
+  def tagged_sample
+    document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Post"})
+    document.register_font "DejaVu", normal: "#{DATA_DIRECTORY}/fonts/DejaVuSans.ttf"
+    document.style :default, font: "DejaVu"
+    document.text "Post", role: :h1
+    document.text "Alice wrote it."
+    document.page_break
+    document.text "Comments", role: :h1
+    document.to_s
+  end
+
+  # Pages of the file before corruption, a page twice or none at all included.
+  def random_pages(count, random)
+    case random.rand(4)
+    when 0 then nil
+    when 1 then random.rand(1..count)
+    when 2 then (first = random.rand(1..count))..random.rand((first - 1)..count)
+    else Array.new(random.rand(0..4)) { random.rand(1..count) }
+    end
+  end
+
+  def selected_pages(pages, count)
+    case pages
+    when nil then count
+    when Range then pages.count
+    else Array(pages).size
+    end
+  end
+
+  # Clean sources refuse exactly as their options or their empty selection call for, and otherwise give a PDF: any
+  # other error is a finding. A corrupted one may make the call fail as damaged, or choose pages it no longer has; the
+  # clean sources beside it must still combine on their own.
+  def combine_failure(sources, options, descriptions)
+    corrupted = descriptions.any? { _1[:corrupted] }
+    refusal = descriptions.filter_map { _1[:refusal] }.first
+    refusal ||= NO_PAGES unless corrupted || descriptions.sum { _1[:selected] }.positive?
+    refusals = corrupted ? ["pages ", NO_PAGES, refusal].compact : [refusal].compact
+    combined, error = outcome(refusals:, expected: corrupted ? DAMAGE_ERRORS : []) { Gamba.combine(sources, **options) }
+    return error if error.is_a?(String)
+    return clean_sources_failure(sources.zip(descriptions), options) if DAMAGE_ERRORS.any? { error.is_a?(_1) }
+    return if error
+    return "accepted what it refuses with #{refusal.inspect}" if refusal
+
+    pages = Gamba.page_count(combined)
+    expected_pages = sources.sum { selected_pages(_1[:pages], Gamba.page_count(_1[:pdf])) }
+    return "#{pages} pages instead of #{expected_pages}" unless pages == expected_pages
+
+    qpdf_problem(combined, sources.zip(descriptions).filter_map { |source, description| source[:pdf] if description[:corrupted] })
+  rescue => exception
+    "reading the result: #{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"
+  end
+
+  def clean_sources_failure(described, options)
+    clean = described.reject { |_, description| description[:corrupted] }
+    return if clean.empty? || clean.any? { |_, description| description[:refusal] } || clean.sum { |_, description| description[:selected] }.zero?
+
+    _, error = outcome(refusals: [], expected: []) { Gamba.combine(clean.map(&:first), **options) }
+    "the clean sources alone fail: #{error}" if error
+  end
+
+  def split_failure(pdf, every, corrupted:)
+    parts, error = outcome(refusals: [], expected: corrupted ? DAMAGE_ERRORS : []) { Gamba.split(pdf, every:) }
+    return error if error.is_a?(String)
+    return if error
+
+    pages = parts.map { Gamba.page_count(_1) }
+    expected_pages = (1..Gamba.page_count(pdf)).each_slice(every).map(&:size)
+    return "parts of #{pages} pages instead of #{expected_pages}" unless pages == expected_pages
+
+    parts.filter_map { qpdf_problem(_1, corrupted ? [pdf] : []) }.first
+  rescue => exception
+    "reading the result: #{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"
+  end
+
+  # Every problem qpdf --check finds, but the damage of a stream copied as it was from a corrupted source.
+  def qpdf_problem(pdf, corrupted_sources)
+    return unless QPDF
+
+    Tempfile.create(["combined", ".pdf"]) do |file|
+      file.binmode
+      file.write(pdf)
+      file.close
+      output, status = Open3.capture2e("qpdf", "--check", file.path)
+      next if status.success?
+
+      reader = PDF::Core::Reader.new(pdf)
+      problems = output.lines.grep(/\A(?:WARNING|ERROR|qpdf:)/).grep_v(QPDF_SUMMARY)
+      problems = problems.reject { copied_damage?(_1, pdf, reader, corrupted_sources) }
+      "qpdf --check: #{problems.first(3).join.strip}" unless problems.empty?
+    end
+  end
+
+  # Whether the line reports damage in a stream whose bytes come as they are from a corrupted source, compressed
+  # again by the writer when the corruption broke their /Filter, or in /Contents that a corrupted source pointed at
+  # something else than streams.
+  def copied_damage?(line, pdf, reader, corrupted_sources)
+    return false if corrupted_sources.empty? || !line.match?(COPIED_STREAM_DAMAGE)
+
+    numbers = line.scan(/(?:object|stream) (\d+) \d+/).flatten.map(&:to_i)
+    numbers << pdf.byteslice(0, Integer($1)).scan(/(\d+) \d+ obj\b/).last&.first.to_i if line =~ /\.pdf \(offset (\d+)\)/
+    numbers.any? do |number|
+      value = reader.object(number)
+      case value
+      when PDF::Core::Reader::Stream
+        copies = [value.data.b, inflated(value.data)].compact
+        corrupted_sources.any? { |source| copies.any? { source.b.include?(_1) } }
+      when Hash then Array(reader.resolve(value[:Contents])).any? { !reader.resolve(_1).is_a?(PDF::Core::Reader::Stream) }
+      else false
+      end
+    end
+  end
+
+  def inflated(bytes)
+    Zlib::Inflate.inflate(bytes).b
+  rescue Zlib::Error
+    nil
+  end
+
+  # The value of the block and nil, or nil and what it raised: an error of the expected classes, an ArgumentError
+  # whose message starts with one of the refusals, or else a description of the failure.
+  def outcome(refusals:, expected:)
+    [Timeout.timeout(SECONDS_PER_CASE) { yield }, nil]
+  rescue *expected => exception
+    [nil, exception]
+  rescue Timeout::Error
+    [nil, "took more than #{SECONDS_PER_CASE} s"]
+  rescue StandardError, NoMemoryError, SystemStackError => exception
+    # Prawn's own error for a JPEG of 2 or 5+ channels, kept as is.
+    return [nil, exception] if exception.instance_of?(ArgumentError) && exception.message == "JPG uses an unsupported number of channels"
+    return [nil, exception] if exception.instance_of?(ArgumentError) && exception.message.start_with?(*refusals)
+
+    [nil, "#{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"]
+  end
 
   def draw_svg(stylesheet)
     body = %w[a b imported nested heading].map { %(<rect class="#{_1}" id="#{_1}" width="10" height="10"/><text class="#{_1}">Post</text>) }.join
@@ -112,18 +319,10 @@ class InputFuzzTest < Minitest::Test
     end.render
   end
 
-  def attempt
-    Timeout.timeout(SECONDS_PER_CASE) { yield }
-    nil
-  rescue *EXPECTED_ERRORS
-    nil
-  rescue Timeout::Error
-    "took more than #{SECONDS_PER_CASE} s"
-  rescue StandardError, NoMemoryError, SystemStackError => exception
-    # Prawn's own error for a JPEG of 2 or 5+ channels, kept as is.
-    return if exception.instance_of?(ArgumentError) && exception.message == "JPG uses an unsupported number of channels"
-    return if exception.instance_of?(ArgumentError) && exception.message.start_with?(*SIGNING_REFUSALS)
-
-    "#{exception.class}: #{exception.message[0, 100]} at #{exception.backtrace.first}"
+  # Errors of the expected classes, and ArgumentErrors whose message starts with one of the refusals, are clean.
+  # Nil, or a description of an unclean failure.
+  def attempt(&)
+    _, error = outcome(refusals: SIGNING_REFUSALS, expected: EXPECTED_ERRORS, &)
+    error if error.is_a?(String)
   end
 end

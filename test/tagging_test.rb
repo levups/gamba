@@ -315,6 +315,15 @@ class TaggingTest < Minitest::Test
     assert_nil document.prawn.default_font_family
   end
 
+  def test_a_tagged_source_with_no_page_chosen_tags_nothing
+    alice = Prawn::Document.new { text "alice" }.render
+    catalog = PdfObjects.new(Gamba.combine([alice, {pdf: tagged_pages("bob", 1), pages: []}])).catalog
+
+    assert_nil catalog["/StructTreeRoot"]
+    assert_nil catalog["/MarkInfo"]
+    assert_nil catalog["/Lang"]
+  end
+
   def test_combined_tagged_documents_keep_their_structure_and_drop_what_sat_on_pages_left_out
     alice = tagged_pages("alice", 2)
     bob = tagged_pages("bob", 3)

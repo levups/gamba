@@ -38,11 +38,17 @@ module Gamba
       @outline_items = []
       @form = nil
       @structure = nil
+      @pages_found = false
       count_io_uses(sources)
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
       version = sources.filter_map { copy_source(**source_options(_1)) }.max || 1.3
+      if @kids.empty?
+        raise Prawn::Errors::MalformedPDF, "This PDF has no pages" unless sources.empty? || @pages_found
+        raise ArgumentError, "no pages to combine: a PDF needs one"
+      end
+
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
@@ -108,13 +114,16 @@ module Gamba
     def copy_source(pdf:, pages: nil, rotate: 0, outline: nil)
       reader = PDF::Core::Reader.new(source_bytes(pdf))
       all_pages = reader.pages
+      @pages_found ||= !all_pages.empty?
       numbers = page_numbers(pages, all_pages.size)
       selected = numbers.map { all_pages[_1 - 1] }
       copies = copy_pages(reader, selected, all_pages, rotate % 360)
+      return if copies.empty?
+
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
       copy_structure(reader, copies)
-      reader.version unless copies.empty?
+      reader.version
     end
 
     # The source's structure tree under one root shared by all sources, its elements in order after the earlier
@@ -247,7 +256,7 @@ module Gamba
 
       numbers = case pages
       when Integer then [pages]
-      when Range then pages.to_a
+      when Range then range_numbers(pages, count)
       when Array then pages
       else raise ArgumentError, "pages is #{pages.inspect}: give a Range, an Array or an Integer, from 1"
       end
@@ -255,6 +264,16 @@ module Gamba
       raise ArgumentError, "pages #{outside.inspect}: this PDF has pages 1 to #{count}" unless outside.empty?
 
       numbers
+    end
+
+    # A range is checked by its ends before it is listed: one without an end, or reaching far past the file, would be
+    # listed forever or at length. What it lists is checked page by page after.
+    def range_numbers(range, count)
+      first, last = range.begin, range.end
+      listable = first.is_a?(Integer) && last.is_a?(Numeric) && last.finite? && (first > last || (first >= 0 && last <= count + 1))
+      raise ArgumentError, "pages #{range.inspect}: this PDF has pages 1 to #{count}" unless listable
+
+      range.to_a
     end
 
     def reference(data)
@@ -280,7 +299,9 @@ module Gamba
       annotations_to_move = []
       pages.each do |copy, page|
         matrix, *sizes = transformation(page)
-        copy.data = @copier.copy(matrix ? page.except(:Parent, :B, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B))
+        # A page of a damaged page tree may carry page tree keys: they and what they lead to are left out.
+        copy.data = @copier.copy(matrix ? page.except(:Parent, :B, :Kids, :Count, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B, :Kids, :Count))
+        copy.data[:Type] = :Page
         copy.data[:Parent] = @pages_reference
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.
         copy.data[:Resources] ||= {}
