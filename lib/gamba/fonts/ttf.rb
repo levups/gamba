@@ -181,6 +181,11 @@ module Gamba
 
         private
 
+        # A font whose OS/2 table gives no capital height has its ascender stand in.
+        def normalized_capital_height
+          @normalized_capital_height ||= @ttf.os2[:cap_height].to_i.then { |height| height.zero? ? @ascender : height * scale_factor }
+        end
+
         def read_ttf_file
           Gamba::TrueType::File.open(@name)
         end
