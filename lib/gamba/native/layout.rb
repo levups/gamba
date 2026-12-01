@@ -572,8 +572,6 @@ module Gamba
       ROLES = %i[figure artifact].freeze
       DEFAULT_ROLE = :figure
       KIND = "an image"
-      # Linux's PATH_MAX: a longer String is no path.
-      MAX_PATH_BYTES = 4096
 
       def initialize(source, height: nil, align: :left, fit: :contain, **)
         raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}" unless ALIGNMENTS.include?(align)
@@ -612,8 +610,8 @@ module Gamba
         with_role(@source.is_a?(String) ? "an image (#{@source.bytesize} bytes)" : "an image")
       end
 
-      # Its path or file name. A String is a path when it reads as one: UTF-8 text, no control character, a directory
-      # or an extension, or a file that exists; otherwise it holds the image's bytes, and has none.
+      # Its path or file name. A String is a path when it is UTF-8 text without a NUL byte; otherwise it holds the
+      # image's bytes, and has none.
       def source_name
         if @source.respond_to?(:to_path) then @source.to_path
         elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
@@ -622,10 +620,7 @@ module Gamba
       end
 
       def path?(string)
-        text = string.dup.force_encoding(Encoding::UTF_8)
-        return false unless string.bytesize <= MAX_PATH_BYTES && text.valid_encoding? && !text.match?(/[[:cntrl:]]/)
-
-        text.match?(%r{[/.]}) || File.exist?(text)
+        string.dup.force_encoding(Encoding::UTF_8).valid_encoding? && !string.include?("\0")
       end
 
       def image(prawn)

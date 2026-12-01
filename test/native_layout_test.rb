@@ -338,7 +338,7 @@ class NativeLayoutTest < Minitest::Test
     assert_equal %(background is "#eeeeee" (did you mean "eeeeee"?): #{colour}), assert_raises(ArgumentError) { document.table([{name: "alice"}], header: {background: "#eeeeee"}) }.message
     assert_match(/\Aalign is :centre \(did you mean :center\?\)/, assert_raises(ArgumentError) { document.table([{name: "alice"}], columns: {name: {align: :centre}}) }.message)
     assert_equal %(color is "#000000" (did you mean "000000"?): #{colour}), assert_raises(ArgumentError) { document.qr_code "alice", color: "#000000" }.message
-    assert_equal %(color is "black": #{colour}), assert_raises(ArgumentError) { document.barcode "ALICE", type: :code_128, color: "black" }.message
+    assert_equal %(color is "black": #{colour}), assert_raises(ArgumentError) { document.barcode "ALICE", type: :code128, color: "black" }.message
   end
 
   def test_the_right_value_in_the_wrong_type_names_its_accepted_form
@@ -382,11 +382,13 @@ class NativeLayoutTest < Minitest::Test
     cell_encoding = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.table([{name: "Ελλάδα"}]) } }
 
     assert_match(/\Athe text "Ελλάδαcaf��": /, mixed.message)
-    assert_match(/\Apage 1: a table: its header is [\d.]+ pt high, the page has 28\.0 pt\z/, header.message)
+    assert_match(/\Aa table: its header is [\d.]+ pt high, the page has 28\.0 pt\z/, header.message)
     assert_equal "an image (15 bytes) is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)", bytes.message
     assert_nil jpeg.cause
     assert_equal "an image: Truncated JPEG", jpeg.message
     assert_equal "the image missing.png is not found", missing.message
+    assert_equal "the image logo is not found", assert_raises(ArgumentError) { Gamba.document { _1.image "logo" } }.message
+    assert_equal "", Gamba::Suggestion.for("Helvetic\xFF", %w[Helvetica])
     assert_match(/\Aa PDF page: /, pdf.message)
     assert_equal "a table has a glyph wider than its cell", cell_glyph.message
     assert_match(/\Aa table: Your document includes text/, cell_encoding.message)
@@ -405,7 +407,7 @@ class NativeLayoutTest < Minitest::Test
     assert_equal %(border_color is "green": #{colour}), border.message
     assert_equal %(style :default: color is "#333333" (did you mean "333333"?): #{colour}), default.message
     assert_equal "style :title: align is :centre (did you mean :center?): accepted alignments are :left, :center, :right, :justify", named.message
-    Gamba.document { _1.table([{name: "alice"}], stripes: %w[ffffff eeeeee], cell: {border_color: %w[ff0000 00ff00]}) }.to_s
+    Gamba.document { _1.table([{name: "alice"}], stripes: %w[ffffff eeeeee], cell: {border_color: %w[ff0000 00ff00 0000ff]}) }.to_s
   end
 
   def test_a_code_without_a_colour_is_drawn_black
@@ -415,7 +417,7 @@ class NativeLayoutTest < Minitest::Test
       yielded.barcode "ALICE", type: :code128, color: nil
     end
 
-    assert_match(/%PDF/, document.to_s)
+    assert_equal ["0.0 0.0 0.0 scn"] * 3, page_contents(document.to_s).first.scan(/^.* scn$/)
   end
 
   # Only what fails where the cursor is names a page: a box measured before it is placed may end up on another one.

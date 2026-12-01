@@ -47,13 +47,17 @@ module Gamba
   module Suggestion
     # " (did you mean …?)" for a name close to one of the candidates, or nothing.
     def self.for(name, candidates)
+      # DidYouMean compares UTF-8 text: a name in another encoding, or broken, is close to none.
+      text = name.to_s.dup.force_encoding(Encoding::UTF_8)
+      return "" unless text.valid_encoding?
+
       require "did_you_mean"
       names_by_text = candidates.to_h { [_1.to_s, _1] }
       # The right name in the wrong type, "center" for :center: no other name is closer.
       same_name = names_by_text[name.to_s]
       return " (did you mean #{same_name.inspect}?)" if same_name && same_name != name
 
-      closest = DidYouMean::SpellChecker.new(dictionary: names_by_text.keys).correct(name.to_s).first
+      closest = DidYouMean::SpellChecker.new(dictionary: names_by_text.keys).correct(text).first
       closest ? " (did you mean #{names_by_text.fetch(closest).inspect}?)" : ""
     end
   end

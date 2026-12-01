@@ -81,7 +81,7 @@ module Gamba
         what = if body.empty? then "its header is #{header.to_f.round(1)} pt high"
         else "its row #{body.index(tallest) + 1} is #{tallest.to_f.round(1)} pt high#{" under a #{header.to_f.round(1)} pt header" if @header}"
         end
-        raise Prawn::Errors::CannotFit, "page #{cursor.page_number}: #{description}: #{what}, the page has #{cursor.page_height.to_f.round(1)} pt"
+        raise Prawn::Errors::CannotFit, "#{description}: #{what}, the page has #{cursor.page_height.to_f.round(1)} pt"
       end
 
       # Without columns, a table of hashes has those of its first row.
@@ -113,9 +113,10 @@ module Gamba
         stripes
       end
 
-      # One colour for every side, as prawn-table takes it, or [vertical, horizontal] or [top, right, bottom, left].
+      # One colour for every side, or one per side as prawn-table takes them: [vertical, horizontal], [top, horizontal,
+      # bottom] or [top, right, bottom, left].
       def check_border_color(color)
-        return Styles.check_color(:border_color, color) unless color.is_a?(Array) && [2, 4].include?(color.size)
+        return Styles.check_color(:border_color, color) unless color.is_a?(Array) && (2..4).cover?(color.size)
 
         color.each { |side| Styles.check_color(:border_color, side) }
       end
