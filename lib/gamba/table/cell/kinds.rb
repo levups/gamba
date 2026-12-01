@@ -53,8 +53,16 @@ module Gamba
             @font
           end
 
+          # Gamba's own tables draw a character the cell's font lacks in a fallback font (Gamba::Layout::AutomaticFallback).
+          # Not a cell option: Prawn's tables keep Prawn's behaviour.
+          def automatic_fallback!
+            @automatic_fallback = true
+            @natural_content_width = nil
+            @min_width = @max_width = nil unless @width
+          end
+
           def natural_content_width
-            @natural_content_width ||= [styled_width_of(@content), @pdf.bounds.width].min
+            @natural_content_width ||= [@automatic_fallback ? fallback_content_width : styled_width_of(@content), @pdf.bounds.width].min
           end
 
           def natural_content_height
@@ -115,9 +123,9 @@ module Gamba
             if inline_format
               options = drawn_text_options.except(:inline_format).merge(extra_options).merge(document: @pdf)
               array = @pdf.text_formatter.format(@content, *(inline_format.is_a?(Array) ? inline_format : []))
-              Prawn::Text::Formatted::Box.new(array, options)
+              automatic_fallback(Prawn::Text::Formatted::Box.new(array, options))
             else
-              Prawn::Text::Box.new(@content, drawn_text_options.merge(extra_options).merge(document: @pdf))
+              automatic_fallback(Prawn::Text::Box.new(@content, drawn_text_options.merge(extra_options).merge(document: @pdf)))
             end
           end
 
@@ -125,6 +133,19 @@ module Gamba
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
             with_font { @pdf.width_of(text, drawn_text_options) }
+          end
+
+          def automatic_fallback(box)
+            @automatic_fallback ? box.extend(Gamba::Layout::AutomaticFallback) : box
+          end
+
+          def fallback_content_width
+            fallback = Gamba::Layout::AutomaticFallback
+            text = fallback.utf8_or_nil(@content)
+            # Inline formatting names fonts and faces of its own: each run is measured in its own.
+            return styled_width_of(@content) if text.nil? || (!@text_options[:inline_format] && with_font { fallback.covers?(@pdf.font, text) })
+
+            with_font { fallback.width_of(@pdf, @content, drawn_text_options) }
           end
 
           private

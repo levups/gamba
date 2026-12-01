@@ -248,7 +248,9 @@ Gamba.eager_load!
 `Gamba.combine` takes the bytes of each PDF and returns the bytes of the merged one. It reads the cross-reference
 formats PDF writers use, including incremental updates, and files encrypted with an owner password only (RC4,
 AES-128 and AES-256). A file that needs a password to open raises `Prawn::Errors::EncryptedPDF`, and a damaged one
-it cannot repair raises `Prawn::Errors::MalformedPDF`.
+it cannot repair raises `Prawn::Errors::MalformedPDF`. A file without pages adds none; when no source has a page,
+`Gamba.combine`, `Gamba.fill` and `Gamba.split` raise `Prawn::Errors::MalformedPDF`, and when the pages chosen leave
+none, `Gamba.combine` raises `ArgumentError`, since a PDF needs one.
 
 Pages are copied as they were encoded, and resources several files share, like a carrier's fonts and logo, are
 written once. With `page_size`, each page is scaled from its lower left corner to fit, keeping its proportions.
@@ -535,7 +537,7 @@ The contract is Prawn 2.5’s public methods, listed in `test/contract/prawn-2.5
 
 ### Gamba’s own API
 
-`Gamba.document` writes a document without Prawn’s conventions. The block receives the document instead of running inside it, so your own methods and instance variables stay in reach. Options are keywords, and a mistyped one raises an `ArgumentError` that lists the accepted ones, where Prawn ignores it.
+`Gamba.document` writes a document without Prawn’s conventions. The block receives the document instead of running inside it, so your own methods and instance variables stay in reach. Options are keywords, and a mistyped one raises an `ArgumentError` that names the closest and lists the accepted ones, where Prawn ignores it. So does a mistyped value, such as `align: :centre`, a style name, or a colour written as in CSS, `"#ff0000"`. What Prawn raises about a box, a glyph no font has or an image it cannot read, names the box.
 
 ```ruby
 require "gamba"
@@ -552,7 +554,7 @@ end
 document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 ```
 
-A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
+A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks, then the font `Gamba.last_resort_font = "fonts/NotoSans-Regular.ttf"` sets once for the whole application, in every face; a character none of them has raises, naming it, its code point and the fonts tried, instead of drawing an empty box. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
 
 A text takes spans in place of a string, for words set apart in one paragraph: each span is a string, or a hash of its `text` and the attributes it changes (`font`, `size`, `weight`, `italic`, `color`), the others coming from the text. They draw what Prawn’s `inline_format` draws from the same words in markup, without a markup to escape. A span given a `size` keeps it when its text shrinks, as in Prawn.
 
@@ -619,7 +621,7 @@ document.stack(height: 37, valign: :center, background: "213058", radius: 8) do 
 end
 ```
 
-A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` or a `height` move whole to the next page when the rest of this one is too short. One kept together that is higher than a page starts on a new one, unless it is the first thing on its page or follows boxes kept with it, which then go to the next page with its first lines when this one is too short for them; it breaks there as if it were not kept, like CSS’s `break-inside: avoid`; the boxes kept together inside it still move whole. A row, a line of a grid, or a box given a `height` that is higher than a page cannot be split: it raises `Prawn::Errors::CannotFit`, saying which box and by how much. A row never breaks, so one holding a stack higher than a page raises too: indent such a stack with a plain stack’s `padding` instead.
+A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` or a `height` move whole to the next page when the rest of this one is too short. One kept together that is higher than a page starts on a new one, unless it is the first thing on its page or follows boxes kept with it, which then go to the next page with its first lines when this one is too short for them; it breaks there as if it were not kept, like CSS’s `break-inside: avoid`; the boxes kept together inside it still move whole. A row, a line of a grid, or a box given a `height` that is higher than a page cannot be split: it raises `Prawn::Errors::CannotFit`, saying the page it does not fit on, which box (a text by its first words, its style and its role), and by how much. A row never breaks, so one holding a stack higher than a page raises too: indent such a stack with a plain stack’s `padding` instead.
 
 Pages break where a reader expects them. A paragraph never leaves fewer than `orphans` lines at the bottom of a page, nor fewer than `widows` at the top of the next: 2 each unless told, 1 to break anywhere. A paragraph too short to keep both moves whole to the next page; one that starts a page fills it whatever its rules.
 
@@ -780,7 +782,7 @@ svg File.read("logo.svg"), width: 120, position: :right
 
 ### Fonts
 
-Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises.
+Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) and WOFF 2 (`.woff2`) are unpacked into the font they hold, and draw the same document. WOFF 2 needs the `brotli` gem, 0.8 or later, which Gamba leaves optional: add `gem "brotli"` to the Gemfile to read them, or a WOFF 2 font raises saying so. WOFF 2 collections raise too: use the `.ttc`.
 
 A parsed font is shared by every document of the process, and every thread, until its file changes: a server reads `Inter.ttf` once, not once per PDF.
 

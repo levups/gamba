@@ -5,7 +5,7 @@ require "zlib"
 module Gamba
   module TrueType
     # WOFF 1.0 (W3C, 2012): an sfnt font whose tables are each compressed with zlib, read back into the TrueType or
-    # OpenType font it holds. WOFF 2.0 needs Brotli, which Ruby lacks: it raises.
+    # OpenType font it holds. WOFF 2.0 fonts go to Woff2.
     module Woff
       SIGNATURE = "wOFF".b
       SIGNATURE_2 = "wOF2".b
@@ -22,7 +22,7 @@ module Gamba
 
       # The sfnt bytes of a WOFF font.
       def self.decode(bytes)
-        raise Error, "WOFF 2 fonts need Brotli, which Ruby lacks: convert the font to TTF, OTF or WOFF 1" if bytes.start_with?(SIGNATURE_2)
+        return Woff2.decode(bytes) if bytes.start_with?(SIGNATURE_2)
         raise Error, "Malformed font: a WOFF header is 44 bytes" if bytes.bytesize < HEADER_SIZE
 
         flavor, length, table_count, _reserved, sfnt_size = bytes.unpack("@4 N N n n N")
@@ -41,9 +41,15 @@ module Gamba
           data = bytes.byteslice(offset, compressed_length)
           [tag, (compressed_length == length) ? data : inflate(data, length, tag)]
         end
-        raise Error, "Malformed font: no head table" unless tables.key?("head")
+        validate_head!(tables["head"]&.bytesize)
 
         Subset.assemble(tables, sfnt_version: flavor)
+      end
+
+      # Shorter than its fixed fields, assembling the font would write its checksum adjustment past the table.
+      def self.validate_head!(length)
+        raise Error, "Malformed font: no head table" unless length
+        raise Error, "Malformed font: its head table is too short" if length < File::MINIMUM_TABLE_SIZES["head"]
       end
 
       # Inflated in chunks, stopping once past the length the table declares.

@@ -102,6 +102,14 @@ module Gamba
           @basename ||= @ttf.postscript_name
         end
 
+        def bold?
+          @ttf.mac_style.anybits?(1)
+        end
+
+        def italic?
+          @ttf.mac_style.anybits?(2)
+        end
+
         def stem_v
           0
         end
@@ -168,6 +176,13 @@ module Gamba
 
         def glyph_present?(character)
           cmap[character.codepoints.first].positive?
+        end
+
+        def glyphs_present?(text)
+          text = text.encode(::Encoding::UTF_8) unless text.encoding == ::Encoding::UTF_8
+          text.valid_encoding? && text.each_codepoint.all? { cmap[_1].positive? }
+        rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
+          false
         end
 
         # Glyphs, which character spacing applies to: fewer than characters once ligatures join some.
@@ -374,7 +389,11 @@ module Gamba
       class TTC < TTF
         def self.font_names(file)
           collection = ::File.binread(file)
-          Array.new(collection.unpack1("@8 N")) { |index| Gamba::TrueType::File.new(collection, index:).font_name }
+          raise Gamba::TrueType::Error, "Not a TrueType collection: #{file}" unless collection.start_with?(Gamba::TrueType::File::COLLECTION_TAG)
+
+          # Each font's offset takes 4 bytes after the 12-byte header: a larger count is the file lying.
+          font_count = [collection.unpack1("@8 N").to_i, (collection.bytesize - 12) / 4].min.clamp(0..)
+          Array.new(font_count) { |index| Gamba::TrueType::File.new(collection, index:).font_name }
         end
 
         private

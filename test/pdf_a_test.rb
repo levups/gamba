@@ -60,6 +60,18 @@ class PdfATest < Minitest::Test
     assert_valid_pdf_a pdf
   end
 
+  def test_a_page_imported_from_pdf_2_0_leaves_the_document_pdf_1_7
+    data = DATA_DIRECTORY
+    page = Prawn::Document.new do
+      font "#{data}/fonts/DejaVuSans.ttf"
+      text "Post"
+    end.render.sub(/\A%PDF-\d\.\d/, "%PDF-2.0")
+    pdf = Prawn::Document.new(pdf_a: true) { pdf_page page }.render
+
+    assert pdf.start_with?("%PDF-1.7\n")
+    assert_valid_pdf_a pdf
+  end
+
   def test_a_factur_x_invoice_rendered_twice_embeds_its_xml_and_metadata_once
     data = DATA_DIRECTORY
     document = Prawn::Document.new(pdf_a: true) do

@@ -248,7 +248,9 @@ Gamba.eager_load!
 `Gamba.combine` takes the bytes of each PDF and returns the bytes of the merged one. It reads the cross-reference
 formats PDF writers use, including incremental updates, and files encrypted with an owner password only (RC4,
 AES-128 and AES-256). A file that needs a password to open raises `Prawn::Errors::EncryptedPDF`, and a damaged one
-it cannot repair raises `Prawn::Errors::MalformedPDF`.
+it cannot repair raises `Prawn::Errors::MalformedPDF`. A file without pages adds none; when no source has a page,
+`Gamba.combine`, `Gamba.fill` and `Gamba.split` raise `Prawn::Errors::MalformedPDF`, and when the pages chosen leave
+none, `Gamba.combine` raises `ArgumentError`, since a PDF needs one.
 
 Pages are copied as they were encoded, and resources several files share, like a carrier's fonts and logo, are
 written once. With `page_size`, each page is scaled from its lower left corner to fit, keeping its proportions.

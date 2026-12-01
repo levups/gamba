@@ -6,6 +6,8 @@ Gamba:
   ".document": [keyrest options]
   ".eager_load!": []
   ".fill": [req pdf, opt values, key flatten, keyrest named]
+  ".last_resort_font": []
+  ".last_resort_font=": [req file]
   ".page_count": [req pdf]
   ".sign": [req pdf, keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance, key password]
   ".split": [req pdf, key every]

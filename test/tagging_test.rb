@@ -204,6 +204,21 @@ class TaggingTest < Minitest::Test
     assert kept.instance_variable_get(:@kept), "a style placed the box waiting for the next one"
   end
 
+  def test_a_page_imported_from_pdf_2_0_leaves_a_pdf_ua_document_pdf_1_7
+    data = DATA_DIRECTORY
+    page = Prawn::Document.new do
+      font "#{data}/fonts/DejaVuSans.ttf"
+      text "Post"
+    end.render.sub(/\A%PDF-\d\.\d/, "%PDF-2.0")
+    document = dejavu(Gamba.document(**TAGGED.except(:pdf_a)))
+    document.text "Report", role: :h1
+    document.pdf_page(page, alt: "A post")
+    pdf = document.to_s
+
+    assert pdf.start_with?("%PDF-1.7\n")
+    assert_valid "ua1", pdf
+  end
+
   def test_lists_imported_pages_annotations_and_attribute_values_are_checked
     document = dejavu(Gamba.document(**TAGGED.except(:pdf_a)))
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list item in a list/) { document.text "Alone", role: :list_item }
@@ -298,6 +313,15 @@ class TaggingTest < Minitest::Test
     assert document.to_s.start_with?("%PDF")
     document.style :default, size: 9
     assert_nil document.prawn.default_font_family
+  end
+
+  def test_a_tagged_source_with_no_page_chosen_tags_nothing
+    alice = Prawn::Document.new { text "alice" }.render
+    catalog = PdfObjects.new(Gamba.combine([alice, {pdf: tagged_pages("bob", 1), pages: []}])).catalog
+
+    assert_nil catalog["/StructTreeRoot"]
+    assert_nil catalog["/MarkInfo"]
+    assert_nil catalog["/Lang"]
   end
 
   def test_combined_tagged_documents_keep_their_structure_and_drop_what_sat_on_pages_left_out

@@ -185,7 +185,7 @@ module Gamba
           def normalize_encoding
             formatted_text = original_text
             hyphenate(formatted_text) if @hyphenation
-            formatted_text = formatted_text.flat_map { fragments_by_fallback_font(_1) } unless @fallback_fonts.empty?
+            formatted_text = formatted_text.flat_map { fragments_by_fallback_font(_1) } if splits_by_font?
             formatted_text.each do |hash|
               if hash[:font]
                 @document.font(hash[:font]) { hash[:text] = @document.font.normalize_encoding(hash[:text]) }
@@ -222,6 +222,10 @@ module Gamba
             soft_hyphen = fragment.format_state[:normalized_soft_hyphen]
             font = @document.font
             font.map_soft_hyphen if soft_hyphen && font.is_a?(Fonts::AFM) && fragment.text.end_with?(soft_hyphen)
+          end
+
+          def splits_by_font?
+            !@fallback_fonts.empty?
           end
 
           def fragments_by_fallback_font(hash)
