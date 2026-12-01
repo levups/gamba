@@ -13,4 +13,4 @@ gem "rspec-core"
 gem "rspec-expectations"
 gem "rubocop-performance", require: false
 gem "standard", require: false
-gem "vernier"
+gem "vernier", platforms: :mri

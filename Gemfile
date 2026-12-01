@@ -5,7 +5,7 @@ source "https://rubygems.org"
 gemspec
 
 group :development, :test do
-  gem "brotli", platforms: :mri, require: false # WOFF 2 fonts need it, and Gamba leaves it optional; TruffleRuby cannot build it
+  gem "brotli", platforms: :mri, require: false # WOFF 2 fonts need it, and Gamba leaves it optional; JRuby cannot build it
   gem "minitest"
   gem "railties" # test/rails boots an application on it
   gem "rake"
@@ -14,7 +14,7 @@ group :development, :test do
   gem "rspec-expectations"
   gem "rubocop-performance", require: false
   gem "standard", require: false
-  gem "vernier"
+  gem "vernier", platforms: :mri # a C extension JRuby cannot build
 end
 
 group :development do
