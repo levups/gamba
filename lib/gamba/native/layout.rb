@@ -184,6 +184,12 @@ module Gamba
         false
       end
 
+      # How wide the box is in a stack or on the page, nil for the whole width: its width unless it is drawn
+      # narrower than the box and aligned in it. In a row, its width is its share of the row's.
+      def stacked_width
+        width
+      end
+
       # The least of this box that can start a page of page_height: all of it, unless it can be split.
       def first_height(prawn, width, _page_height)
         height(prawn, width)
@@ -506,6 +512,11 @@ module Gamba
         prawn.embed_image(*image(prawn), at: relative(prawn, left + offset, top), width: image_width, height: image_height)
       end
 
+      # Its width is the size it is drawn at: it takes the whole width, to be aligned in it.
+      def stacked_width
+        nil
+      end
+
       private
 
       def measure(prawn, width)
@@ -675,6 +686,11 @@ module Gamba
         report(drawn[:warnings])
       rescue Prawn::Errors::PdfAViolation, Prawn::Errors::PdfUaViolation => exception
         raise exception.class, "#{description}: #{exception.message}"
+      end
+
+      # Its width is the size it is drawn at, as an image's: it takes the whole width, to be aligned in it.
+      def stacked_width
+        nil
       end
 
       private
@@ -1137,7 +1153,7 @@ module Gamba
       def child_width(child, width)
         raise ArgumentError, "grow shares the width of a row: it means nothing in a stack" if child.grow
 
-        [child.width || inner_width(width), inner_width(width)].min
+        [child.stacked_width || inner_width(width), inner_width(width)].min
       end
     end
 
