@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "automatic_fallback"
+
 module Gamba
   # Boxes described first, measured, then placed: a stack puts its children one under the other and breaks pages
   # between them, a row puts them side by side on one page.
@@ -541,7 +543,7 @@ module Gamba
 
       def box(prawn, fragments, at, width, height, **shrink_options)
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn), **@text_options,
-          **shrink_options})
+          **shrink_options}).extend(AutomaticFallback)
       end
 
       # A text is hyphenated in its own language, or else the document's, unless hyphenate: false. Without

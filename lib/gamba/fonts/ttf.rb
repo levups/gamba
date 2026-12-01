@@ -102,6 +102,14 @@ module Gamba
           @basename ||= @ttf.postscript_name
         end
 
+        def bold?
+          @ttf.mac_style.anybits?(1)
+        end
+
+        def italic?
+          @ttf.mac_style.anybits?(2)
+        end
+
         def stem_v
           0
         end
@@ -168,6 +176,13 @@ module Gamba
 
         def glyph_present?(character)
           cmap[character.codepoints.first].positive?
+        end
+
+        def glyphs_present?(text)
+          text = text.encode(::Encoding::UTF_8) unless text.encoding == ::Encoding::UTF_8
+          text.valid_encoding? && text.each_codepoint.all? { cmap[_1].positive? }
+        rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError
+          false
         end
 
         # Glyphs, which character spacing applies to: fewer than characters once ligatures join some.

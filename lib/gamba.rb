@@ -148,6 +148,37 @@ module Gamba
     document
   end
 
+  class << self
+    # A font file, set once for the whole application, that Gamba's own API draws a character with when the
+    # text's font and the document's fallback_fonts all lack it.
+    attr_reader :last_resort_font
+
+    def last_resort_font=(file)
+      unless file.nil? || last_resort_font?(file)
+        raise ArgumentError, "last_resort_font takes the path of a TrueType, OpenType, TrueType collection or WOFF font file, " \
+          "named for what it holds (.ttf or .otf, .ttc, .woff), such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none"
+      end
+
+      @last_resort_font = file && ::File.expand_path(file)
+    end
+
+    private
+
+    # What the first bytes say the file holds, and the extensions Prawn loads that from: a collection read as a
+    # single font never finishes rendering.
+    EXTENSIONS_BY_SIGNATURE = {
+      "\x00\x01\x00\x00".b => %w[.ttf .otf], "true".b => %w[.ttf .otf], "OTTO".b => %w[.otf .ttf], "ttcf".b => %w[.ttc], "wOFF".b => %w[.woff]
+    }.freeze
+    private_constant :EXTENSIONS_BY_SIGNATURE
+
+    def last_resort_font?(file)
+      return false if !file.is_a?(String) && !file.respond_to?(:to_path)
+      return false unless ::File.file?(file)
+
+      EXTENSIONS_BY_SIGNATURE.fetch(::File.binread(file, 4).to_s.b, []).include?(::File.extname(file).downcase)
+    end
+  end
+
   # The pages of other PDF files, one after the other in a new one:
   # Gamba.combine([label, {pdf: report, pages: 1..3, rotate: 90, outline: "Report"}], page_size: [288, 432]).
   # See Gamba::Combine#initialize and #call for the options.
