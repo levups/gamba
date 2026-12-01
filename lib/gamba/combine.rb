@@ -35,12 +35,14 @@ module Gamba
       @identifiers = {}
       @shared = {}
       @outline_items = []
+      @outline_count = 0
       @form = nil
       @structure = nil
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
-      version = sources.map { copy_source(**source_options(_1)) }.max || 1.3
+      # A source's header or /Version can claim any number: the output declares one that exists.
+      version = (sources.map { copy_source(**source_options(_1)) }.max || 1.3).clamp(1.0, 2.0).floor(1)
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
@@ -355,7 +357,6 @@ module Gamba
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
     def outline_items(item, depth)
       items = []
-      @outline_count ||= 0
       visited = {}
       while item.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
         break if visited[item.object_id]

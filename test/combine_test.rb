@@ -204,6 +204,28 @@ d) Tj"
     assert_equal 4, Gamba.page_count(combined)
   end
 
+  def test_the_version_written_is_one_that_exists
+    huge = classic_pdf({1 => "<< /Type /Catalog /Pages 2 0 R /Version /1e999 >>"})
+    future = classic_pdf({}).sub("%PDF-1.4", "%PDF-9.9")
+
+    assert Gamba.combine([huge]).start_with?("%PDF-2.0\n")
+    assert Gamba.combine([future]).start_with?("%PDF-2.0\n")
+  end
+
+  # Two bookmarks, each holding both: the walk stops at Combine::MAX_OUTLINE_ITEMS, counted for one call only.
+  def test_a_combine_used_again_counts_bookmarks_afresh
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First 7 0 R >>",
+      7 => "<< /Title (Alice) /Next 8 0 R /First 7 0 R >>",
+      8 => "<< /Title (Bob) /First 7 0 R >>"
+    })
+    combine = Gamba::Combine.new
+    combine.call([bookmarks])
+
+    assert PDF::Core::Reader.new(combine.call([bookmarks])).catalog[:Outlines]
+  end
+
   def test_bookmarks_and_named_link_destinations_land_on_the_copies
     alice = Prawn::Document.new do
       text "alice 1"
