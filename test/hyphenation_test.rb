@@ -296,12 +296,13 @@ class HyphenationTest < Minitest::Test
     hyphenate_by_cell = nil
     document = Gamba.document(lang: "fr")
     document.stack(lang: "ja") do |box|
-      box.table([{text: {content: ENGLISH, hyphenate: "de"}, note: {content: ENGLISH, hyphenate: true}, other: ENGLISH}], header: false, cell: {hyphenate: "en"}) do |table|
-        hyphenate_by_cell = (0..2).map { table.cells[0, _1].hyphenate }
+      row = {text: {content: ENGLISH, hyphenate: "de"}, note: {content: ENGLISH, hyphenate: true}, other: ENGLISH, unset: {content: ENGLISH, hyphenate: nil}}
+      box.table([row], header: false, cell: {hyphenate: "en"}) do |table|
+        hyphenate_by_cell = (0..3).map { table.cells[0, _1].hyphenate }
       end
     end
 
-    assert_equal ["de", false, "en"], hyphenate_by_cell
+    assert_equal ["de", false, "en", "en"], hyphenate_by_cell
   end
 
   def test_an_explicit_nil_lang_cancels_the_default_style_lang

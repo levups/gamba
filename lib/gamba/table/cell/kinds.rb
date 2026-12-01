@@ -33,7 +33,7 @@ module Gamba
 
           # Gamba's own tables: their language, unless the cell's hash gave a hyphenate of its own.
           def default_hyphenate=(value)
-            @text_options[:hyphenate] = value unless @text_options.key?(:hyphenate)
+            @text_options[:hyphenate] = value if @text_options[:hyphenate].nil?
           end
 
           def font
