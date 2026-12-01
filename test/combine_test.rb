@@ -204,26 +204,58 @@ d) Tj"
     assert_equal 4, Gamba.page_count(combined)
   end
 
+  # Combined or drawn with pdf_page, a page declares a version that exists; Gamba writes 1.5 at least.
   def test_the_version_written_is_one_that_exists
-    huge = classic_pdf({1 => "<< /Type /Catalog /Pages 2 0 R /Version /1e999 >>"})
-    future = classic_pdf({}).sub("%PDF-1.4", "%PDF-9.9")
+    {["1.4", "/1.75"] => "1.7", ["1.9", nil] => "2.0", ["9.9", nil] => "2.0", ["1.4", "/1e999"] => "1.5"}.each do |(header, version), written|
+      source = classic_pdf({1 => "<< /Type /Catalog /Pages 2 0 R #{"/Version #{version}" if version} >>"}).sub("%PDF-1.4", "%PDF-#{header}")
 
-    assert Gamba.combine([huge]).start_with?("%PDF-2.0\n")
-    assert Gamba.combine([future]).start_with?("%PDF-2.0\n")
+      assert_equal "%PDF-#{written}", Gamba.combine([source])[0, 8], [header, version].inspect
+      assert_equal "%PDF-#{written}", Prawn::Document.new { pdf_page source }.render[0, 8], [header, version].inspect
+    end
   end
 
-  # Two bookmarks, each holding both: the walk stops at Combine::MAX_OUTLINE_ITEMS, counted for one call only.
+  def test_a_source_giving_no_page_sets_no_version
+    future = classic_pdf({}).sub("%PDF-1.4", "%PDF-2.0")
+
+    assert Gamba.combine([document("alice"), {pdf: future, pages: []}]).start_with?("%PDF-1.5\n")
+  end
+
+  def test_an_io_given_twice_is_read_twice
+    alice = StringIO.new(document("alice"))
+
+    assert_equal 2, Gamba.page_count(Gamba.combine([alice, alice]))
+  end
+
   def test_a_combine_used_again_counts_bookmarks_afresh
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First 7 0 R >>",
+      7 => "<< /Title (Alice) /Next 8 0 R >>",
+      8 => "<< /Title (Bob) >>"
+    })
+    limit = Gamba::Combine::MAX_OUTLINE_ITEMS
+    Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
+    Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, 1)
+    combine = Gamba::Combine.new
+    Timeout.timeout(5) { combine.call([bookmarks]) }
+
+    assert PDF::Core::Reader.new(Timeout.timeout(5) { combine.call([bookmarks]) }).catalog[:Outlines]
+  ensure
+    Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
+    Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, limit)
+  end
+
+  # Two bookmarks, each holding both: each is copied once, instead of 2 to the power of the depth.
+  def test_bookmarks_linked_in_a_loop_are_copied_once
     bookmarks = classic_pdf({
       1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
       6 => "<< /Type /Outlines /First 7 0 R >>",
       7 => "<< /Title (Alice) /Next 8 0 R /First 7 0 R >>",
       8 => "<< /Title (Bob) /First 7 0 R >>"
     })
-    combine = Gamba::Combine.new
-    combine.call([bookmarks])
 
-    assert PDF::Core::Reader.new(combine.call([bookmarks])).catalog[:Outlines]
+    combined = Timeout.timeout(5) { Gamba.combine([bookmarks]) }
+    assert_equal 2, mutool(combined, "outline").lines.size
   end
 
   def test_bookmarks_and_named_link_destinations_land_on_the_copies

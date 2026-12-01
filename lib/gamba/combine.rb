@@ -35,14 +35,12 @@ module Gamba
       @identifiers = {}
       @shared = {}
       @outline_items = []
-      @outline_count = 0
       @form = nil
       @structure = nil
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
-      # A source's header or /Version can claim any number: the output declares one that exists.
-      version = (sources.map { copy_source(**source_options(_1)) }.max || 1.3).clamp(1.0, 2.0).floor(1)
+      version = sources.filter_map { copy_source(**source_options(_1)) }.max || 1.3
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
@@ -67,8 +65,12 @@ module Gamba
       [width.to_f, height.to_f]
     end
 
+    # An IO given twice is read from its start each time.
     def source_bytes(source)
-      source.respond_to?(:read) ? source.read : source.to_s
+      return source.to_s unless source.respond_to?(:read)
+
+      source.rewind if source.respond_to?(:rewind)
+      source.read
     end
 
     def source_options(source)
@@ -87,6 +89,7 @@ module Gamba
       source
     end
 
+    # The source's version, or nil when it gives no page: the version follows what is copied.
     def copy_source(pdf:, pages: nil, rotate: 0, outline: nil)
       reader = PDF::Core::Reader.new(source_bytes(pdf))
       all_pages = reader.pages
@@ -96,7 +99,7 @@ module Gamba
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
       copy_structure(reader, copies)
-      reader.version
+      reader.version unless copies.empty?
     end
 
     # The source's structure tree under one root shared by all sources, its elements in order after the earlier
@@ -342,9 +345,12 @@ module Gamba
     end
 
     # The source's bookmarks, with their destinations on the copies, after those of the sources before it; under one
-    # item titled outline, leading to the source's first page, when it is given.
+    # item titled outline, leading to the source's first page, when it is given. Each source walks its tree with a
+    # budget of MAX_OUTLINE_ITEMS and visits each item once, however many times its file links to it.
     def copy_outline(reader, title, first_page)
       outlines = reader.resolve(reader.catalog[:Outlines])
+      @outline_count = 0
+      @outline_visited = {}.compare_by_identity
       items = outlines.is_a?(Hash) ? outline_items(reader.resolve(outlines[:First]), 0) : []
       @copier.finish
       if title
@@ -357,11 +363,10 @@ module Gamba
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
     def outline_items(item, depth)
       items = []
-      visited = {}
       while item.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
-        break if visited[item.object_id]
+        break if @outline_visited[item]
 
-        visited[item.object_id] = true
+        @outline_visited[item] = true
         title = @reader.resolve(item[:Title])
         entry = {Title: title.is_a?(String) ? title : PDF::Core::ByteString.new(""), children: outline_items(@reader.resolve(item[:First]), depth + 1)}
         action = @reader.resolve(item[:A])

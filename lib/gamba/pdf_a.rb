@@ -60,7 +60,8 @@ module Gamba
     private
 
     def finalize_pdf_a
-      min_version(1.7)
+      # PDF/A-3 is PDF 1.7, whatever version an imported page came from.
+      @version = 1.7
       icc_profile = (@icc_profile ||= ref!({N: 3}, PdfA::SrgbProfile.bytes))
       @root.data[:OutputIntents] = [{
         Type: :OutputIntent, S: :GTS_PDFA1, OutputConditionIdentifier: PDF::Core::LiteralString.new(SrgbProfile::DESCRIPTION),
