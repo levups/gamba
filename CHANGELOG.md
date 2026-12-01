@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [3.3.1] — 2026-12-01
+
+An SVG or an image given a width is aligned where `align:` says, in a stack or on the page.
+
+**Fixed**
+- An `svg` or an `image` given a `width` in a stack or on the document is aligned as `align:` says: it took no more than its own width there, so `:center` and `:right` left it on the left. In a row, its `width` still reserves its share of the row.
+
 ## [3.3.0] — 2026-11-30
 
 SVGs are boxes of Gamba's own API, texts take spans of their own style, words break at line ends in six languages, and `Gamba.sign` signs existing PDFs visibly and encrypted ones with their password.
@@ -234,7 +241,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v3.3.1...HEAD
+[3.3.1]: https://github.com/levups/gamba/compare/v3.3.0...v3.3.1
 [3.3.0]: https://github.com/levups/gamba/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/levups/gamba/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/levups/gamba/compare/v3.0.0...v3.1.0
