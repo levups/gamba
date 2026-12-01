@@ -176,7 +176,7 @@ module Gamba
           return [[family, family_face], drawn] if drawn
         end
         # A space no font has is still a space, a no-break one kept from breaking.
-        return [OWN, NO_BREAK_SPACES.include?(cluster) ? " " : " "] if SPACE.match?(cluster)
+        return [OWN, (NO_BREAK_SPACES.include?(cluster) && own_font.glyph_present?("\u00A0")) ? "\u00A0" : " "] if SPACE.match?(cluster)
 
         tried = [own_font.family || own_font.name, *fallback_families].map { (_1 == LAST_RESORT_FAMILY) ? Gamba.last_resort_font.inspect : _1.inspect }
         code_points = cluster.codepoints.map { format("U+%04X", _1) }.join(" ")

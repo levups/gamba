@@ -400,6 +400,17 @@ class NativeDocumentTest < Minitest::Test
     assert_equal "Helvetica", glyphs.find { _1.first == "-" }[1]
   end
 
+  # A .notdef would be as wide as an ideograph, 12 pt here; a space is 6 pt.
+  def test_a_no_break_space_no_font_has_is_a_plain_space_in_a_font_without_one
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI_FONT)
+
+    document = Gamba.document
+    document.register_font "Kai", normal: KAI_FONT
+    document.text "10 000", font: "Kai"
+
+    assert_equal [["1", 36.0], ["0", 42.0], [" ", 48.0], ["0", 54.0]], glyphs(document.to_s).first(4).map { [_1[0], _1[3]] }
+  end
+
   def test_a_truetype_font_reads_text_in_any_encoding_as_unicode
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
