@@ -364,7 +364,7 @@ class NativeLayoutTest < Minitest::Test
     table = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.table([{name: "alice"}], columns: {name: {width: 900}}) } }
 
     assert_equal 'the text "W" has a glyph wider than its box', wide.message
-    assert_match(/\Athe text "Ελλάδα": Your document includes text that's not compatible with the Windows-1252 character set\. "Ε" \(U\+0395\)/, glyph.message)
+    assert_match(/\Athe text "Ελλάδα": "Ε" \(U\+0395\) is in none of the fonts tried: /, glyph.message)
     assert_equal "an image (role :artifact): image file is an unrecognised format", image.message
     assert_equal "a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
   end
@@ -391,7 +391,7 @@ class NativeLayoutTest < Minitest::Test
     assert_equal "", Gamba::Suggestion.for("Helvetic\xFF", %w[Helvetica])
     assert_match(/\Aa PDF page: /, pdf.message)
     assert_equal "a table has a glyph wider than its cell", cell_glyph.message
-    assert_match(/\Aa table: Your document includes text/, cell_encoding.message)
+    assert_match(/\Aa table: "Ε" \(U\+0395\) is in none of the fonts tried: /, cell_encoding.message)
   end
 
   def test_errors_name_what_holds_the_refused_value
