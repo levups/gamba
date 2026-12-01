@@ -85,12 +85,30 @@ class NativeSpansTest < Minitest::Test
     assert_same_text prawn, native
   end
 
+  def test_a_span_links_and_underlines_its_words_as_prawn_inline_format_does
+    markup = "Terms of sale on <link href='https://example.com/terms'><u>example.com/terms</u></link>, call <b><link href='tel:+33100000000'>+33 1 00 00 00 00</link></b>"
+    spans = [
+      "Terms of sale on ",
+      {text: "example.com/terms", link: "https://example.com/terms", underline: true},
+      ", call ",
+      {text: "+33 1 00 00 00 00", link: "tel:+33100000000", weight: :bold}
+    ]
+    prawn = Prawn::Document.new(margin: 36) { text markup, inline_format: true }.render
+    native = Gamba.document(margin: 36) { _1.text spans }.to_s
+
+    assert_same_text prawn, native
+    assert_equal links(prawn), links(native)
+    assert_equal ["https://example.com/terms", "tel:+33100000000"], links(native)
+  end
+
   def test_wrong_spans_raise
     {
       "the spans are empty: give at least one, a String or a Hash with text:" => [],
       "a span is 12: give a String, or a Hash with text: and the attributes it changes" => ["Lane ", 12],
       "a span is #{{size: 20}.inspect}: give a String, or a Hash with text: and the attributes it changes" => [{size: 20}],
-      "unknown option :leading: accepted options are :text, :font, :size, :weight, :italic, :color" => [{text: "A", leading: 2}],
+      "unknown option :leading: accepted options are :text, :font, :size, :weight, :italic, :color, :link, :underline" => [{text: "A", leading: 2}],
+      "link is nil: give the URI the words open, such as \"https://example.com\"" => [{text: "A", link: nil}],
+      "underline is \"yes\": give true or false" => [{text: "A", underline: "yes"}],
       "weight is :heavy: accepted weights are :normal, :bold" => [{text: "A", weight: :heavy}]
     }.each do |message, spans|
       assert_equal message, assert_raises(ArgumentError) { Gamba.document { _1.text spans } }.message
@@ -106,6 +124,13 @@ class NativeSpansTest < Minitest::Test
   end
 
   private
+
+  # The URIs the first page links to, in drawing order.
+  def links(pdf)
+    reader = PDF::Core::Reader.new(pdf)
+    _, page = reader.pages.first
+    Array(reader.resolve(page[:Annots])).map { reader.resolve(reader.resolve(_1)[:A])[:URI].to_s }
+  end
 
   # The same glyphs at the same places and sizes, and the same pixels.
   def assert_same_text(expected, actual)
