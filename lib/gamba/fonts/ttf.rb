@@ -102,6 +102,14 @@ module Gamba
           @basename ||= @ttf.postscript_name
         end
 
+        def bold?
+          @ttf.mac_style.anybits?(1)
+        end
+
+        def italic?
+          @ttf.mac_style.anybits?(2)
+        end
+
         def stem_v
           0
         end

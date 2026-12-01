@@ -112,6 +112,11 @@ module Gamba
         table("post")&.unpack1("@4 N")
       end
 
+      # The head table's macStyle: bit 0 bold, bit 1 italic.
+      def mac_style
+        table("head").unpack1("@44 n")
+      end
+
       def fixed_pitch?
         table("post")&.unpack1("@12 N").to_i != 0
       end

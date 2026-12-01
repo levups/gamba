@@ -11,6 +11,7 @@ class NativeDocumentTest < Minitest::Test
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
   BOLD_FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans-Bold.ttf")
   LATIN_FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/Dustismo_Roman.ttf")
+  KAI_FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/gkai00mp.ttf")
 
   def test_an_unknown_style_or_font_names_the_nearest_one
     document = Gamba.document
@@ -293,6 +294,62 @@ class NativeDocumentTest < Minitest::Test
     document.text "alice Ελένη", font: "Courier-Bold"
 
     assert_equal ["DejaVuSans-Bold"], glyphs(document.to_s).last(5).map { _1[1] }.uniq
+  end
+
+  def test_a_joiner_stays_in_the_run_of_the_character_it_follows
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI_FONT)
+
+    document = Gamba.document(fallback_fonts: [KAI_FONT])
+    document.register_font "DejaVu", normal: FONT
+    document.text "中‍文", font: "DejaVu"
+
+    assert_equal [["中", "GBZenKai-Medium"], ["文", "GBZenKai-Medium"]], glyphs(document.to_s).map { _1.first(2) }
+  end
+
+  def test_a_zero_width_space_after_a_fallback_run_still_breaks_the_line
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI_FONT)
+
+    document = Gamba.document(fallback_fonts: [KAI_FONT])
+    document.stack(width: 100) { |stack| stack.text "Жанна​Жанна​Жанна" }
+
+    assert_equal %w[Жанна Жанна Жанна], lines(document.to_s)
+  end
+
+  def test_a_span_in_a_bold_face_falls_back_in_bold_whichever_call_loaded_it
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(BOLD_FONT)
+
+    document = Gamba.document
+    document.register_font "DejaVu", normal: FONT, bold: BOLD_FONT
+    document.fallback_fonts "DejaVu"
+    document.prawn.font("Courier-Bold", style: :normal)
+    document.text ["alice ", {text: "Ελένη", font: "Courier-Bold"}]
+
+    assert_equal ["DejaVuSans-Bold"], glyphs(document.to_s).last(5).map { _1[1] }.uniq
+    assert Prawn::Document.new.find_font(BOLD_FONT).bold?
+    refute Prawn::Document.new.find_font(FONT).bold?
+  end
+
+  def test_separators_and_spaces_a_font_lacks_never_raise
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    document = Gamba.document
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.text "alice bob carol dan", font: "Dustismo"
+
+    assert_equal "alicebobcarol dan", lines(document.to_s).join.delete("^a-z ")
+  end
+
+  def test_combining_marks_stay_with_their_base_and_compose_when_the_font_needs_it
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Gamba.last_resort_font = FONT
+    document = Gamba.document
+    document.text "café Έλένη"
+
+    assert_equal "café Έλένη", glyphs(document.to_s).map(&:first).join
+    assert_equal %w[Helvetica Helvetica Helvetica Helvetica], glyphs(document.to_s).first(4).map { _1[1] }
+  ensure
+    Gamba.last_resort_font = nil
   end
 
   def test_a_truetype_font_reads_text_in_any_encoding_as_unicode

@@ -8,8 +8,13 @@ module Gamba
     # never does: there, a character the font lacks draws as an empty box, as in Prawn.
     module AutomaticFallback
       # Laid out by the text box itself: controls, and the break opportunities a Unicode font strips or hyphenates.
-      LAID_OUT = /[\p{Cc}​­]/
+      # Line and paragraph separators break where a font lacks them as where it has them.
+      LAID_OUT = /[\p{Cc}​­  ]/
       INVISIBLE = /\p{Default_Ignorable_Code_Point}/
+      NEVER_DRAWN = /\A(?:#{LAID_OUT}|#{INVISIBLE})+\z/
+      ONLY_LAID_OUT = /\A#{LAID_OUT}+\z/
+      SPACE = /\A\p{Zs}\z/
+      NO_BREAK_SPACE = " "
       STYLES_BY_FACE = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       # Registered only while a box of Gamba's own API uses it: Prawn's code never finds it in font_families.
       LAST_RESORT_FAMILY = "Gamba.last_resort_font"
@@ -44,14 +49,18 @@ module Gamba
         end
       end
 
-      # Bold or italic: the face a font was registered as, or else the one its name says.
+      # Bold or italic: the face a font was registered as, or else the one it declares (a TrueType font in its head
+      # table, a standard one in its name), whichever call loaded it first.
       def self.face_of(font)
         style = font.options[:style]
-        return STYLES_BY_FACE.key?(style) ? style : :normal if style
+        return style if style != :normal && STYLES_BY_FACE.key?(style)
 
-        name = font.is_a?(Prawn::Fonts::TTF) ? font.basename : font.name.to_s
-        bold = name.match?(/bold/i)
-        italic = name.match?(/italic|oblique/i)
+        bold, italic =
+          if font.is_a?(Prawn::Fonts::TTF)
+            [font.bold?, font.italic?]
+          else
+            [font.name.to_s.match?(/bold/i), font.name.to_s.match?(/italic|oblique/i)]
+          end
         if bold && italic then :bold_italic
         elsif bold then :bold
         elsif italic then :italic
@@ -131,40 +140,58 @@ module Gamba
         end
       end
 
-      # Runs of characters drawn in the same font: OWN, or a fallback family and its face.
+      # Runs of characters drawn in the same font: OWN, or a fallback family and its face. A grapheme cluster (a base
+      # and its combining marks, an emoji and its joiners and selectors) is never split between fonts.
       def font_runs(text, own_font, face)
-        font_by_character = {}
+        font_and_drawn_by_cluster = {}
         pairs = []
-        text.each_char do |character|
-          font =
-            if LAID_OUT.match?(character) || INVISIBLE.match?(character)
-              invisible_font(character, pairs.last&.first, own_font)
+        text.each_grapheme_cluster do |cluster|
+          font, drawn =
+            if NEVER_DRAWN.match?(cluster)
+              [invisible_font(cluster, pairs.last&.first, own_font), cluster]
+            elsif SPACE.match?(cluster) && !own_font.glyph_present?(cluster)
+              [OWN, own_font.glyph_present?(NO_BREAK_SPACE) ? NO_BREAK_SPACE : " "]
             else
-              font_by_character[character] ||= visible_font(character, own_font, face)
+              font_and_drawn_by_cluster[cluster] ||= visible_font(cluster, own_font, face)
             end
-          pairs << [font, character] unless font == DROPPED
+          pairs << [font, drawn] unless font == DROPPED
         end
         pairs.chunk_while { |previous, pair| previous[0] == pair[0] }.map { |run| [run[0][0], run.map(&:last).join] }
       end
 
-      def visible_font(character, own_font, face)
-        return OWN if own_font.glyph_present?(character)
+      # The first font that draws the cluster, and the cluster as it draws it.
+      def visible_font(cluster, own_font, face)
+        drawn = drawn_cluster(own_font, cluster)
+        return [OWN, drawn] if drawn
 
-        fallback = fallback_faces(face).find { |family, family_face| @document.font(family, style: family_face).glyph_present?(character) }
-        return fallback if fallback
-
+        fallback_faces(face).each do |family, family_face|
+          drawn = drawn_cluster(@document.font(family, style: family_face), cluster)
+          return [[family, family_face], drawn] if drawn
+        end
         tried = [own_font.family || own_font.name, *fallback_families].map { (_1 == LAST_RESORT_FAMILY) ? Gamba.last_resort_font.inspect : _1.inspect }
-        raise Prawn::Errors::IncompatibleStringEncoding, "#{character.inspect} (U+#{format("%04X", character.ord)}) is in none of the fonts tried: #{tried.join(", ")}. " \
+        code_points = cluster.codepoints.map { format("U+%04X", _1) }.join(" ")
+        raise Prawn::Errors::IncompatibleStringEncoding, "#{cluster.inspect} (#{code_points}) is in none of the fonts tried: #{tried.join(", ")}. " \
           "Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one."
       end
 
-      # Never drawn: a Unicode font lays out controls and break opportunities itself; anything else stays with the
-      # run before it when that font holds it, and is dropped otherwise rather than pulling in a font.
-      def invisible_font(character, previous, own_font)
-        return OWN if own_font.glyph_present?(character) || (own_font.unicode? && LAID_OUT.match?(character))
-        return DROPPED if previous.nil? || previous == OWN
+      # The cluster whole, or composed when the font has only the precomposed character. Joiners and selectors need
+      # no glyph: the font keeps those it has and leaves the others out, which would draw as empty boxes.
+      def drawn_cluster(font, cluster)
+        [cluster, cluster.unicode_normalize(:nfc)].uniq.each do |candidate|
+          return candidate.gsub(INVISIBLE) { font.glyph_present?(_1) ? _1 : "" } if font.glyphs_present?(candidate.gsub(INVISIBLE, ""))
+        end
+        nil
+      end
 
-        @document.font(previous[0], style: previous[1]).glyph_present?(character) ? previous : DROPPED
+      # Never drawn: a Unicode font lays out controls and break opportunities itself, in the run before them when
+      # that is a fallback run, so that a line still breaks there. Anything else stays with that run, or the text's
+      # own font, when it holds it, and is dropped otherwise rather than pulling in a font.
+      def invisible_font(cluster, previous, own_font)
+        candidates = (previous.nil? || previous == OWN) ? [OWN] : [previous, OWN]
+        candidates.find do |font|
+          candidate_font = (font == OWN) ? own_font : @document.font(font[0], style: font[1])
+          candidate_font.glyphs_present?(cluster) || (candidate_font.unicode? && ONLY_LAID_OUT.match?(cluster))
+        end || DROPPED
       end
 
       # Each fallback family in the text's face, or in its regular when it has not that face.
