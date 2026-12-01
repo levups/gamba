@@ -458,7 +458,7 @@ module Gamba
       end
 
       def box(prawn, fragments, at, width, height, **shrink_options)
-        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn), **@text_options,
+        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn), fallback: :auto, **@text_options,
           **shrink_options})
       end
 

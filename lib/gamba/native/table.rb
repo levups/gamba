@@ -157,7 +157,7 @@ module Gamba
       # measured in its own (Prawn::Table::Cell#sized_in_its_font=), so it fits what it draws.
       def prawn_options(width)
         widths = @columns.each_value.map { |options| options[:width] }
-        cell_style = {sized_in_its_font: true, **prawn_cell_style({**@styles.cell_defaults, **@cell})}
+        cell_style = {sized_in_its_font: true, fallback: :auto, **prawn_cell_style({**@styles.cell_defaults, **@cell})}
         options = {header: !@header.nil?, cell_style:}
         options[:row_colors] = @stripes if @stripes
         options[:column_widths] = widths.each_with_index.to_h { |column_width, index| [index, column_width] }.compact

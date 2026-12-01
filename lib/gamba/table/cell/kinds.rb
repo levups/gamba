@@ -5,7 +5,7 @@ module Gamba
     class Table
       class Cell
         class Text < Cell
-          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
+          TextOptions = %i[inline_format kerning size align valign rotate rotate_around leading single_line skip_encoding overflow min_font_size fallback].freeze # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
 
           TextOptions.each do |option|
             define_method(:"#{option}=") { |value| @text_options[option] = value }
@@ -107,7 +107,25 @@ module Gamba
           def styled_width_of(text)
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
-            with_font { @pdf.width_of(text, drawn_text_options) }
+            with_font do
+              next @pdf.width_of(text, drawn_text_options) if @text_options[:fallback] != :auto || @pdf.font.glyphs_present?(text)
+
+              fallback_runs(text).sum { |run| width_in_its_font(run) }
+            end
+          end
+
+          # The text split as fallback: :auto draws it, each run in the font that has its characters.
+          def fallback_runs(text)
+            Prawn::Text::Box.new(text, drawn_text_options.merge(document: @pdf)).send(:normalize_encoding)
+          end
+
+          # Prawn's font answers the font, not what its block returns.
+          def width_in_its_font(run)
+            return @pdf.width_of(run[:text], drawn_text_options) unless run[:font]
+
+            width = nil
+            @pdf.font(run[:font]) { width = @pdf.width_of(run[:text], drawn_text_options) }
+            width
           end
 
           private

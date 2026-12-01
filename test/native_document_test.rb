@@ -10,6 +10,7 @@ require "stringio"
 class NativeDocumentTest < Minitest::Test
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
   BOLD_FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans-Bold.ttf")
+  LATIN_FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/Dustismo_Roman.ttf")
 
   def test_an_unknown_style_or_font_names_the_nearest_one
     document = Gamba.document
@@ -32,9 +33,68 @@ class NativeDocumentTest < Minitest::Test
 
       assert_match(%r{/F1\.0 12 Tf\n\[\(Hello alice \)\] TJ.*/F2\.\d 12 Tf}m, objects.content(objects.pages.first))
     end
-    error = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document.tap { _1.text "Ελένη" }.to_s }
-    assert_includes error.message, '"Ε" (U+0395) is not one of them.'
     assert_raises(ArgumentError) { Gamba.document.fallback_fonts(:DejaVu) }
+  end
+
+  def test_a_character_no_font_has_raises_naming_it_and_the_fonts_tried
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    in_helvetica = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document.tap { _1.text "Hello Ελένη" }.to_s }
+    in_a_file = assert_raises(Prawn::Errors::IncompatibleStringEncoding) do
+      Gamba.document(fallback_fonts: ["Courier"]).tap { |document|
+        document.register_font "Dustismo", normal: LATIN_FONT
+        document.text "Жанна", font: "Dustismo"
+      }.to_s
+    end
+
+    assert_equal '"Ε" (U+0395) is in none of the fonts tried: "Helvetica". Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one.', in_helvetica.message
+    assert_includes in_a_file.message, '"Ж" (U+0416) is in none of the fonts tried: "Dustismo", "Courier".'
+  end
+
+  def test_the_last_resort_font_draws_what_every_other_font_lacks_in_every_face_and_box
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Gamba.last_resort_font = Pathname.new(FONT)
+    document = Gamba.document(fallback_fonts: ["Courier"])
+    document.header { |header| header.text "Ελένη" }
+    document.text "Hello alice Ελένη"
+    document.text "Ελένη", weight: :bold, italic: true
+    document.table([{name: "Ελένη"}])
+    pdf = document.to_s
+
+    assert_equal 1, uncompressed(pdf).b.scan(%r{/BaseFont /\w{6}\+DejaVuSans\b}n).size
+    assert_equal "Hello alice ΕλένηΕλένηNameΕλένηΕλένη", glyphs(pdf).map(&:first).join
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
+  def test_the_last_resort_font_is_a_font_file
+    assert_raises(ArgumentError) { Gamba.last_resort_font = "missing.ttf" }
+    assert_raises(ArgumentError) { Gamba.last_resort_font = 3 }
+    assert_nil Gamba.last_resort_font
+  end
+
+  def test_lines_tabs_and_break_opportunities_need_no_glyph
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    document = Gamba.document
+    document.register_font "Dustismo", normal: LATIN_FONT
+    document.text "alice\tbob\r\ncarol​dan­eve", font: "Dustismo"
+
+    assert_equal "alicebobcaroldaneve", glyphs(document.to_s).map(&:first).join.delete("^a-z")
+  end
+
+  # Prawn draws a character its font lacks as an empty box: fallback: :auto opts in.
+  def test_prawn_code_keeps_drawing_what_its_font_lacks_unless_it_opts_in
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
+
+    prawn = Prawn::Document.new { font LATIN_FONT }
+    prawn.text "Жанна"
+    prawn.gamba.text "alice"
+    prawn.text "Жанна"
+
+    assert_raises(Prawn::Errors::IncompatibleStringEncoding) { prawn.text "Жанна", fallback: :auto }
+    assert_raises(ArgumentError) { prawn.text "Жанна", fallback: true }
   end
 
   def test_the_block_receives_the_document_and_keeps_its_own_self

@@ -170,6 +170,10 @@ module Gamba
           cmap[character.codepoints.first].positive?
         end
 
+        def glyphs_present?(text)
+          text.each_codepoint.all? { cmap[_1].positive? }
+        end
+
         # Glyphs, which character spacing applies to: fewer than characters once ligatures join some.
         def character_count(string)
           return string.length unless @layout

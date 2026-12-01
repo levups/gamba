@@ -101,6 +101,7 @@ module Gamba
         rescue Errors::IncompatibleStringEncoding
           false
         end
+        alias_method :glyphs_present?, :glyph_present?
 
         # WinAnsiEncoding draws a soft hyphen as a hyphen, which text extraction then reads as one. A text box that
         # hyphenates gives the font a ToUnicode map, which Prawn's standard fonts never have, to keep the soft

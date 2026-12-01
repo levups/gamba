@@ -147,6 +147,19 @@ module Gamba
     document
   end
 
+  class << self
+    # A font file, set once for the whole application, that Gamba's own API draws a character with when the
+    # text's font and the document's fallback_fonts all lack it.
+    attr_reader :last_resort_font
+
+    def last_resort_font=(file)
+      path = file.is_a?(String) || file.respond_to?(:to_path)
+      raise ArgumentError, "last_resort_font takes the path of a font file, such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none" if !file.nil? && !(path && ::File.file?(file))
+
+      @last_resort_font = file && ::File.expand_path(file)
+    end
+  end
+
   # The pages of other PDF files, one after the other in a new one:
   # Gamba.combine([label, {pdf: report, pages: 1..3, rotate: 90, outline: "Report"}], page_size: [288, 432]).
   # See Gamba::Combine#initialize and #call for the options.
