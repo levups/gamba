@@ -33,6 +33,10 @@ module Gamba
         y == @page_top
       end
 
+      def page_number
+        @prawn.page_number
+      end
+
       # Whether the next box opens its page: above it are only the top padding of the stacks holding it and the
       # boxes kept with it.
       def opening?
@@ -153,7 +157,7 @@ module Gamba
       def initialize(width: nil, grow: nil, keep_with_next: false, role: self.class::DEFAULT_ROLE, alt: nil, lang: nil)
         raise ArgumentError, "width and grow exclude each other: a box is as wide as told, or shares what is left" if width && grow
         accepted = self.class::ROLES + (self.class::DEFAULT_ROLE ? [] : [nil])
-        raise ArgumentError, "role is #{role.inspect}: #{self.class::KIND} takes #{self.class::ROLES.map(&:inspect).join(", ")}" unless accepted.include?(role)
+        raise ArgumentError, "role is #{role.inspect}#{Gamba::Suggestion.for(role, self.class::ROLES)}: #{self.class::KIND} takes #{self.class::ROLES.map(&:inspect).join(", ")}" unless accepted.include?(role)
         raise ArgumentError, "alt is the alternative text of a figure: give it with role: :figure, not #{role.inspect}" if alt && role != :figure
         alt = Gamba::Tagging.text(alt)
         raise ArgumentError, "alt is #{alt.inspect}: give the text a reader hears in place of the figure" if alt && !Gamba::Tagging.visible_text?(alt)
@@ -217,7 +221,7 @@ module Gamba
         height = height(prawn, width)
         cursor.next_page unless cursor.fits?(height) || cursor.at_page_top?
         unless cursor.fits?(height)
-          raise Prawn::Errors::CannotFit, "#{description} is #{height.round(1)} pt high, the page has #{cursor.remaining.round(1)} pt: it cannot be split"
+          raise Prawn::Errors::CannotFit, "page #{cursor.page_number}: #{description} is #{height.to_f.round(1)} pt high, the page has #{cursor.remaining.to_f.round(1)} pt: it cannot be split"
         end
 
         paint(prawn, left, cursor.y, width)
@@ -234,6 +238,11 @@ module Gamba
 
       def relative(prawn, left, top)
         [left - prawn.bounds.absolute_left, top - prawn.bounds.absolute_bottom]
+      end
+
+      # What an error calls the box, and its role when it was given one.
+      def with_role(description)
+        (role && role != self.class::DEFAULT_ROLE) ? "#{description} (role #{role.inspect})" : description
       end
 
       # Without a role, a box makes no element unless it says its language; a list item's content goes in its body.
@@ -271,14 +280,14 @@ module Gamba
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
       def initialize(fragments:, font:, font_options:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
-        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, **)
+        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, **)
         super(**)
-        raise ArgumentError, "overflow is #{overflow.inspect}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
-        raise ArgumentError, "trim is #{trim.inspect}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
+        raise ArgumentError, "overflow is #{overflow.inspect}#{Gamba::Suggestion.for(overflow, OVERFLOWS)}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
+        raise ArgumentError, "trim is #{trim.inspect}#{Gamba::Suggestion.for(trim, TRIMS)}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
         raise ArgumentError, "trim: :cap measures a text at its own size: it cannot shrink with overflow: :shrink_to_fit" if trim && overflow
         raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
         unless [nil, true, false].include?(hyphenate) || Hyphenation.supports?(hyphenate)
-          raise ArgumentError, "hyphenate is #{hyphenate.inspect}: give true, false, or a language among #{Hyphenation.languages.map(&:inspect).join(", ")}"
+          raise ArgumentError, "hyphenate is #{hyphenate.inspect}#{Gamba::Suggestion.for(hyphenate, Hyphenation.languages)}: give true, false, or a language among #{Hyphenation.languages.map(&:inspect).join(", ")}"
         end
 
         @bookmarks = bookmarks if HEADINGS.include?(role)
@@ -291,6 +300,7 @@ module Gamba
         @shrink_options = {overflow:, min_font_size: min_size}.compact if overflow
         @hyphenate = hyphenate
         @trim = trim
+        @style = style
       end
 
       def shrinks?
@@ -331,12 +341,14 @@ module Gamba
         bookmark(prawn, top)
         at = relative(prawn, left, top)
         with_font(prawn) do
-          if room && shrinks?
-            box(prawn, @fragments, at, width, room, **@shrink_options).render
-          elsif @measured_width == width && @measured_box.layout_reusable?
-            @measured_box.render_laid_out(at)
-          else
-            box(prawn, @fragments, at, width, MEASURING_HEIGHT_POINTS).render
+          located do
+            if room && shrinks?
+              box(prawn, @fragments, at, width, room, **@shrink_options).render
+            elsif @measured_width == width && @measured_box.layout_reusable?
+              @measured_box.render_laid_out(at)
+            else
+              box(prawn, @fragments, at, width, MEASURING_HEIGHT_POINTS).render
+            end
           end
         end
       end
@@ -352,7 +364,7 @@ module Gamba
             at = relative(prawn, left, cursor.y)
             # The rest fits whole: no rule can apply, and nothing needs to be wrapped twice.
             if rest_height && cursor.fits?(rest_height)
-              cursor.y -= advance(box(prawn, fragments, at, width, MEASURING_HEIGHT_POINTS).tap(&:render))
+              cursor.y -= advance(located { box(prawn, fragments, at, width, MEASURING_HEIGHT_POINTS).tap(&:render) })
               break
             end
 
@@ -367,13 +379,13 @@ module Gamba
             bookmark(prawn, cursor.y) if fragments.equal?(@fragments)
             # Most paragraphs fit whole: the lines wrapped to place them are drawn as they are.
             if height == MEASURING_HEIGHT_POINTS && probe.layout_reusable?
-              probe.render_laid_out(at)
+              located { probe.render_laid_out(at) }
               cursor.y -= advance(probe)
               break
             end
 
             box = box(prawn, fragments, at, width, height)
-            unprinted = box.render
+            unprinted = located { box.render }
             cursor.y -= advance(box)
             break if unprinted.empty?
 
@@ -447,7 +459,7 @@ module Gamba
       def flow_whole(prawn, cursor, left, width)
         needed = height(prawn, width)
         unless cursor.fits?(needed)
-          raise Prawn::Errors::CannotFit, "#{description} trimmed to its capitals is higher than the page" if cursor.at_page_top?
+          raise Prawn::Errors::CannotFit, "page #{cursor.page_number}: #{description} trimmed to its capitals is #{needed.to_f.round(1)} pt high, the page has #{cursor.remaining.to_f.round(1)} pt" if cursor.at_page_top?
 
           cursor.next_page
         end
@@ -461,7 +473,7 @@ module Gamba
         (@shrunk_box_by_room ||= {})[[width, room]] ||= with_font(prawn) do
           box = box(prawn, @fragments, [0, 0], width, room, **@shrink_options)
           begin
-            box.render(dry_run: true)
+            located { box.render(dry_run: true) }
           rescue Prawn::Errors::CannotFit
             # Prawn's loop raises, without trying a smaller size, on a glyph wider than the box: its text_box would too.
             raise Prawn::Errors::CannotFit, "#{description} has a glyph wider than its #{width.round(1)} pt at its own size"
@@ -477,7 +489,7 @@ module Gamba
       # The fragments wrapped at this width, with no height to stop them, their lines kept.
       def laid_out(prawn, fragments, width)
         box = box(prawn, fragments, [0, 0], width, MEASURING_HEIGHT_POINTS)
-        box.render(dry_run: true, keep_layout: true)
+        located { box.render(dry_run: true, keep_layout: true) }
         box
       end
 
@@ -490,7 +502,9 @@ module Gamba
         bottoms = probe.line_bottoms
         fitting = bottoms.count { |bottom| bottom <= cursor.remaining + FIT_TOLERANCE_POINTS }
         if fitting.zero?
-          raise Prawn::Errors::CannotFit, "#{description} has a line higher than the page" if cursor.at_page_top?
+          if cursor.at_page_top?
+            raise Prawn::Errors::CannotFit, "page #{cursor.page_number}: #{description} has a line #{bottoms.first.to_f.round(1)} pt high, the page has #{cursor.remaining.to_f.round(1)} pt"
+          end
 
           return 0
         end
@@ -502,7 +516,10 @@ module Gamba
       end
 
       def description
-        "the text #{@fragments.sum("") { _1[:text] }[0, 30].inspect}"
+        notes = [("style #{@style.inspect}" if @style), ("role #{role.inspect}" unless role == DEFAULT_ROLE)].compact
+        # Spans may mix encodings, which joining them as they are would refuse.
+        excerpt = @fragments.map { _1[:text].to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace) }.join[0, 30]
+        "the text #{excerpt.inspect}#{" (#{notes.join(", ")})" if notes.any?}"
       end
 
       # Prawn's font answers the font, not what its block returns.
@@ -512,6 +529,14 @@ module Gamba
         returned = nil
         prawn.font(@font, @font_options) { returned = yield }
         returned
+      end
+
+      # What Prawn's text box raises about the text, a glyph no font has or one wider than the box, names it.
+      def located
+        yield
+      rescue Prawn::Errors::IncompatibleStringEncoding, Prawn::Errors::CannotFit => exception
+        message = (exception.message == exception.class.name) ? " has a glyph wider than its box" : ": #{exception.message}"
+        raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
 
       def box(prawn, fragments, at, width, height, **shrink_options)
@@ -549,8 +574,8 @@ module Gamba
       KIND = "an image"
 
       def initialize(source, height: nil, align: :left, fit: :contain, **)
-        raise ArgumentError, "align is #{align.inspect}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}" unless ALIGNMENTS.include?(align)
-        raise ArgumentError, "fit is #{fit.inspect}: accepted fits are #{FITS.map(&:inspect).join(", ")}" unless FITS.include?(fit)
+        raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}" unless ALIGNMENTS.include?(align)
+        raise ArgumentError, "fit is #{fit.inspect}#{Gamba::Suggestion.for(fit, FITS)}: accepted fits are #{FITS.map(&:inspect).join(", ")}" unless FITS.include?(fit)
 
         super(**)
         raise ArgumentError, "fit: :fill stretches #{self.class::KIND} to a width and a height: give both" if fit == :fill && !(width && height)
@@ -579,11 +604,34 @@ module Gamba
       end
 
       def description
-        "an image"
+        name = source_name
+        return with_role("the image #{name}") if name
+
+        with_role(@source.is_a?(String) ? "an image (#{@source.bytesize} bytes)" : "an image")
+      end
+
+      # Its path or file name. A String is a path when it is UTF-8 text without a NUL byte; otherwise it holds the
+      # image's bytes, and has none.
+      def source_name
+        if @source.respond_to?(:to_path) then @source.to_path
+        elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
+        elsif @source.is_a?(String) && path?(@source) then @source
+        end
+      end
+
+      def path?(string)
+        string.dup.force_encoding(Encoding::UTF_8).valid_encoding? && !string.include?("\0")
       end
 
       def image(prawn)
         @image ||= prawn.build_image_object(@source)
+      rescue Prawn::Errors::UnsupportedImageType, Prawn::Images::JPG::FormatError, ArgumentError => exception
+        message = if !exception.is_a?(ArgumentError) || !(@source.is_a?(String) || @source.is_a?(Pathname)) then ": #{exception.message}"
+        elsif !source_name then " is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)"
+        elsif !File.file?(source_name) then " is not found"
+        else ": #{exception.message}"
+        end
+        raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
 
       def size(prawn, available_width)
@@ -607,11 +655,13 @@ module Gamba
       private
 
       def description
-        "a PDF page"
+        with_role("a PDF page")
       end
 
       def image(prawn)
         @image ||= prawn.build_pdf_page_object(@source, @page)
+      rescue Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF, ArgumentError => exception
+        raise exception.class, "#{description}: #{exception.message}", exception.backtrace, cause: nil
       end
     end
 
@@ -622,16 +672,19 @@ module Gamba
       ROLES = Image::ROLES
       DEFAULT_ROLE = :figure
       KIND = "a code"
+      # As Prawn draws its codes; color: nil or false draws them so too.
+      DEFAULT_COLOR = "000000"
 
-      def initialize(symbol, size: nil, module_size: Prawn::Barcodes::DEFAULT_MODULE_SIZE, quiet_zone: true, color: "000000", align: :left, **)
-        raise ArgumentError, "align is #{align.inspect}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+      def initialize(symbol, size: nil, module_size: Prawn::Barcodes::DEFAULT_MODULE_SIZE, quiet_zone: true, color: DEFAULT_COLOR, align: :left, **)
+        raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, Image::ALIGNMENTS)}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        Styles.check_color(:color, color)
 
         super(**)
         @symbol = symbol
         @size = size
         @module_size = module_size
         @quiet_zone = quiet_zone
-        @color = color
+        @color = color || DEFAULT_COLOR
         @align = align
       end
 
@@ -653,7 +706,7 @@ module Gamba
       end
 
       def description
-        @symbol.is_a?(Gamba::Barcodes::QRCode) ? "a QR code" : "a DataMatrix"
+        with_role(@symbol.is_a?(Gamba::Barcodes::QRCode) ? "a QR code" : "a DataMatrix")
       end
     end
 
@@ -666,11 +719,13 @@ module Gamba
       KIND = "a barcode"
 
       def initialize(data, type:, align: :left, **options)
-        raise ArgumentError, "align is #{align.inspect}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, Image::ALIGNMENTS)}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        Styles.check_color(:color, options[:color])
 
         super(**options.slice(*Node::OPTIONS))
         @symbol = Gamba::Barcodes::Linear.new(data, type:)
         @options = options.except(*Node::OPTIONS)
+        @options[:color] = MatrixCode::DEFAULT_COLOR if @options.key?(:color) && !@options[:color]
         @align = align
       end
 
@@ -693,7 +748,7 @@ module Gamba
       end
 
       def description
-        "a barcode"
+        with_role("a barcode")
       end
     end
 
@@ -712,8 +767,8 @@ module Gamba
       MARKUP_PROBE_BYTES = 1024
 
       def initialize(source, height: nil, align: :left, warnings: :warn, **options)
-        raise ArgumentError, "align is #{align.inspect}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
-        raise ArgumentError, "warnings is #{warnings.inspect}: accepted values are #{WARNINGS.map(&:inspect).join(", ")}" unless WARNINGS.include?(warnings)
+        raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, Image::ALIGNMENTS)}: accepted alignments are #{Image::ALIGNMENTS.map(&:inspect).join(", ")}" unless Image::ALIGNMENTS.include?(align)
+        raise ArgumentError, "warnings is #{warnings.inspect}#{Gamba::Suggestion.for(warnings, WARNINGS)}: accepted values are #{WARNINGS.map(&:inspect).join(", ")}" unless WARNINGS.include?(warnings)
 
         super(**options.slice(*Node::OPTIONS))
         {width:, height:}.each do |name, size|
@@ -742,7 +797,7 @@ module Gamba
         prawn.y = y
         report(drawn[:warnings])
       rescue Prawn::Errors::PdfAViolation, Prawn::Errors::PdfUaViolation => exception
-        raise exception.class, "#{description}: #{exception.message}"
+        raise exception.class, "#{description}: #{exception.message}", exception.backtrace, cause: nil
       end
 
       # Its width is the size it is drawn at, as an image's: it takes the whole width, to be aligned in it.
@@ -805,7 +860,7 @@ module Gamba
         rescue REXML::ParseException => exception
           raise Prawn::SVG::Document::InvalidSVGData, "#{description} is not valid XML: #{exception.message.lines.first.strip}"
         rescue Prawn::SVG::Document::InvalidSVGData => exception
-          raise exception.class, "#{description}: #{exception.message}"
+          raise exception.class, "#{description}: #{exception.message}", exception.backtrace, cause: nil
         end
         raise Prawn::SVG::Document::InvalidSVGData, "#{description} holds no element" unless root
         raise Prawn::SVG::Document::InvalidSVGData, "#{description} is a <#{root.name}>, not an <svg>" unless root.name == "svg"
@@ -824,7 +879,7 @@ module Gamba
           @source
         else
           path = Pathname.new(@source)
-          raise ArgumentError, "#{path} not found" unless path.file?
+          raise ArgumentError, "#{description} is not found" unless path.file?
 
           path.binread
         end
@@ -844,7 +899,7 @@ module Gamba
         elsif @source.respond_to?(:filename) then @source.filename.to_s # an Active Storage attachment
         elsif @source.is_a?(String) && !@source.byteslice(0, MARKUP_PROBE_BYTES).b.match?(MARKUP) then @source
         end
-        name ? "the SVG #{name}" : "an SVG"
+        with_role(name ? "the SVG #{name}" : "an SVG")
       end
     end
 
@@ -928,7 +983,7 @@ module Gamba
       def initialize(styles, height: nil, valign: :top, gap: 0, padding: 0, background: nil, border_width: nil, border_color: nil, radius: nil, **)
         super(**)
         raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" if height && !(height.is_a?(Numeric) && height.finite? && height.positive?)
-        raise ArgumentError, "valign is #{valign.inspect}: accepted alignments are #{VERTICAL_SHARES.keys.map(&:inspect).join(", ")}" unless VERTICAL_SHARES.key?(valign)
+        raise ArgumentError, "valign is #{valign.inspect}#{Gamba::Suggestion.for(valign, VERTICAL_SHARES.keys)}: accepted alignments are #{VERTICAL_SHARES.keys.map(&:inspect).join(", ")}" unless VERTICAL_SHARES.key?(valign)
         raise ArgumentError, "radius is #{radius.inspect}: give a radius in points, 0 or more" if radius && !(radius.is_a?(Numeric) && radius.finite? && !radius.negative?)
 
         @styles = styles
@@ -939,6 +994,8 @@ module Gamba
         if height && @padding_top + @padding_bottom >= height
           raise ArgumentError, "padding leaves no room in a height of #{height} pt: its top and bottom are #{@padding_top + @padding_bottom} pt"
         end
+        Styles.check_color(:background, background)
+        Styles.check_color(:border_color, border_color)
         @background = background
         @border_width = border_width || (0.5 if border_color)
         @border_color = border_color || DEFAULT_BORDER_COLOR
@@ -1204,7 +1261,7 @@ module Gamba
       end
 
       def description
-        "a stack given a height"
+        with_role("a stack given a height")
       end
 
       def child_width(child, width)
@@ -1269,14 +1326,14 @@ module Gamba
       end
 
       def description
-        @fixed_height ? "a row given a height" : "a row"
+        with_role(@fixed_height ? "a row given a height" : "a row")
       end
 
       # Children told their width take it; the others share what is left by their grow, 1 unless told.
       def child_widths(width)
         shared = inner_width(width) - (@gap * [@children.size - 1, 0].max) - @children.sum { |child| child.width || 0 }
         total_grow = @children.sum { |child| child.width ? 0 : child.grow || 1 }
-        raise Prawn::Errors::CannotFit, "a row's children are #{-shared.round(1)} pt wider than the row" if shared.negative?
+        raise Prawn::Errors::CannotFit, "a row's children are #{-shared.to_f.round(1)} pt wider than the row: their widths and gaps take #{(inner_width(width) - shared).to_f.round(1)} pt of its #{inner_width(width).to_f.round(1)} pt" if shared.negative?
 
         @children.map { |child| child.width || (shared * (child.grow || 1) / total_grow.to_f) }
       end
@@ -1312,7 +1369,7 @@ module Gamba
       end
 
       def description
-        "a grid given a height"
+        with_role("a grid given a height")
       end
 
       def grid_gaps(gap)
@@ -1364,7 +1421,7 @@ module Gamba
 
         def child_widths(width)
           gaps = @gap * (@columns - 1)
-          raise Prawn::Errors::CannotFit, "a grid's gaps are #{(gaps - width).round(1)} pt wider than the grid" if gaps > width
+          raise Prawn::Errors::CannotFit, "a grid's gaps are #{(gaps - width).to_f.round(1)} pt wider than the grid: they take #{gaps.to_f.round(1)} pt of its #{width.to_f.round(1)} pt" if gaps > width
 
           Array.new(@children.size, (width - gaps) / @columns.to_f)
         end
@@ -1409,6 +1466,7 @@ module Gamba
       FRAGMENT_STYLES = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       FONT_STYLES = %i[normal bold italic bold_italic].freeze
       DEFAULT_STYLE = :default
+      ALIGNMENTS = %i[left center right justify].freeze
 
       def self.check_options(given, accepted)
         unknown = given.keys - accepted
@@ -1418,10 +1476,33 @@ module Gamba
         raise ArgumentError, "unknown option#{"s" if unknown.size > 1} #{named}: accepted options are #{accepted.map(&:inspect).join(", ")}"
       end
 
+      # The colours Prawn draws: an RGB hex, [c, m, y, k] or a spot colour; false or nil for none. A CSS hex names the
+      # same colour without its #.
+      def self.check_color(name, color)
+        return if !color || color.is_a?(Gamba::SpotColor) || (color.is_a?(Array) && color.size == 4 && color.all?(Numeric))
+        return if color.is_a?(String) && color.match?(/\A\h{6}\z/)
+
+        suggestion = (color.is_a?(String) && color.match?(/\A#\h{6}\z/)) ? " (did you mean #{color.delete_prefix("#").inspect}?)" : ""
+        raise ArgumentError, "#{name} is #{color.inspect}#{suggestion}: give an RGB hex such as \"1a2b3c\", [c, m, y, k] or a spot colour"
+      end
+
+      def self.check_align(align)
+        return if align.nil? || ALIGNMENTS.include?(align)
+
+        raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}"
+      end
+
+      # What a table's columns, header and cells take that a text does too.
+      def self.check_cell(options)
+        check_align(options[:align])
+        check_color(:color, options[:color])
+        check_color(:background, options[:background])
+      end
+
       # Prawn's name for a weight and a slant.
       def self.font_style(weight, italic)
         weight ||= :normal
-        raise ArgumentError, "weight is #{weight.inspect}: accepted weights are :normal, :bold" unless %i[normal bold].include?(weight)
+        raise ArgumentError, "weight is #{weight.inspect}#{Gamba::Suggestion.for(weight, %i[normal bold])}: accepted weights are :normal, :bold" unless %i[normal bold].include?(weight)
 
         FONT_STYLES[((weight == :bold) ? 1 : 0) + (italic ? 2 : 0)]
       end
@@ -1445,13 +1526,18 @@ module Gamba
 
       # The default style's font, size and colour, which a table's cells start from.
       def cell_defaults
-        @attributes_by_name.fetch(DEFAULT_STYLE, {}).slice(:font, :size, :color)
+        defaults = @attributes_by_name.fetch(DEFAULT_STYLE, {})
+        check_style(DEFAULT_STYLE, defaults)
+        defaults.slice(:font, :size, :color)
       end
 
       # The font to set around the text, if any, its fragments and the options of the Prawn call. The content is a
       # string, or an array of spans: strings, or hashes of a text and the attributes it changes.
       def text_arguments(content, style, attributes)
         self.class.check_options(attributes, TEXT_ATTRIBUTES)
+        check_style(DEFAULT_STYLE, @attributes_by_name.fetch(DEFAULT_STYLE, {}))
+        check_style(style, named(style)) if style
+        self.class.check_cell(attributes)
         attributes = {**@attributes_by_name.fetch(DEFAULT_STYLE, {}), **named(style), **attributes}
         layout = attributes.slice(*LAYOUT_ATTRIBUTES)
         attributes = attributes.except(*LAYOUT_ATTRIBUTES)
@@ -1465,7 +1551,7 @@ module Gamba
           check_face(font, text_options[:style])
           [{text: content, color:}.compact]
         end
-        {fragments:, font:, font_options:, text_options:, bookmarks: @bookmarks, **layout}
+        {fragments:, font:, font_options:, text_options:, bookmarks: @bookmarks, style:, **layout}
       end
 
       # A font given by its file, or by the name of one standard face (Courier-Bold), rather than a family.
@@ -1523,6 +1609,13 @@ module Gamba
         [family, in_table ? "with #{options} in its columns" : "with #{options}"]
       end
 
+      # A value a style holds names the style when it is refused.
+      def check_style(name, attributes)
+        self.class.check_cell(attributes)
+      rescue ArgumentError => exception
+        raise ArgumentError, "style #{name.inspect}: #{exception.message}", cause: nil
+      end
+
       def named(name)
         return {} unless name
 
@@ -1547,6 +1640,7 @@ module Gamba
           end
 
           self.class.check_options(span, SPAN_ATTRIBUTES)
+          self.class.check_color(:color, span[:color])
           font_style = self.class.font_style(span.fetch(:weight) { text_bold ? :bold : :normal }, span.fetch(:italic, text_italic))
           check_face(span[:font] || font, font_style)
           {text: span[:text], font: span[:font]&.to_s, size: span[:size], color: span[:color] || color, styles: FRAGMENT_STYLES.fetch(font_style)}.compact

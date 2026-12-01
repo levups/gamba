@@ -84,7 +84,7 @@ class NativeSvgTest < Minitest::Test
     assert_equal [680.0, 680.0], cursors
     assert_equal 2, document.prawn.page_count
     error = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.svg %(<svg viewBox="0 0 10 20"/>) } }
-    assert_match(/\Aan SVG is 1080\.0 pt high, the page has 720\.0 pt/, error.message)
+    assert_match(/\Apage 1: an SVG is 1080\.0 pt high, the page has 720\.0 pt/, error.message)
   end
 
   def test_an_svg_is_a_box_of_stacks_rows_grids_and_headers
@@ -129,7 +129,7 @@ class NativeSvgTest < Minitest::Test
   def test_what_is_wrong_with_an_svg_says_which_and_why
     document = Gamba.document
 
-    assert_raises_with(ArgumentError, "missing.svg not found") { document.svg "missing.svg" }
+    assert_raises_with(ArgumentError, "the SVG missing.svg is not found") { document.svg "missing.svg" }
     assert_raises_with(Gamba::Prawn::SVG::Document::InvalidSVGData, /\Aan SVG is not valid XML: /) { document.svg "<svg><rect></svg>" }
     assert_raises_with(Gamba::Prawn::SVG::Document::InvalidSVGData, "an SVG is a <html>, not an <svg>") { document.svg "<html/>" }
     assert_raises_with(Gamba::Prawn::SVG::Document::InvalidSVGData, %(an SVG has the viewBox "0 0 10": give four numbers, a width and a height above 0)) do
