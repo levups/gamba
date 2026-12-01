@@ -124,8 +124,8 @@ font "Inter.ttf", features: %i[liga kern]
 ```
 
 Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
-and in Gamba's for every text and table cell whose language, its `lang` or the document's, has patterns
-(`hyphenate: false` keeps its words whole):
+and in Gamba's for every text and table cell whose language, its `lang`, its container's or the document's, has
+patterns (`hyphenate: false` keeps a text's words whole, `cell: {hyphenate: false}` a table's):
 
 ```ruby
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
@@ -800,7 +800,7 @@ end
 
 Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it, and a table’s cells through `cell_style: {hyphenate: "en"}` or the cell’s own `hyphenate`. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
 
-Gamba’s own API hyphenates every text in its language, its `lang:` or else the document’s, when patterns ship for it: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text has no language with patterns. A table hyphenates its cells the same way, in its `lang:` or else the document’s; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
+Gamba’s own API hyphenates every text in its language when patterns ship for it: its `lang:` (a named style’s included), or else that of the nearest stack, row or grid around it that has one, the `:default` style’s, or the document’s: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text has no language with patterns. A table hyphenates its cells the same way, in its `lang:` or else its containers’, the `:default` style’s or the document’s, and so does `cells.hyphenate = true` in its block; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
 
 ### Images
 

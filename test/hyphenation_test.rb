@@ -170,6 +170,79 @@ class HyphenationTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba.document.table([{text: "Hello"}], cell: {hyphenate: "ja"}) }
   end
 
+  # A header's titles, made from the columns' Symbols, are US-ASCII.
+  def test_a_native_table_hyphenates_its_header
+    document = Gamba.document(page_size: [100, 400], lang: "en")
+    document.table([{internationalization: "alice"}])
+
+    assert_equal "hy­phen­ation", Gamba::Hyphenation.for("en").hyphenate(+"hyphenation".encode(Encoding::US_ASCII))
+    assert_match(/\A[[:alpha:]]+­\z/, extracted_text(document.to_s).lines.first.chomp)
+  end
+
+  def test_a_table_takes_the_language_of_its_containers
+    in_english = native_table_lines(lang: "en")
+
+    assert_equal in_english, native_table_lines(stack: {lang: "en"})
+    assert_equal in_english, native_table_lines(lang: "fr", stack: {lang: "en"})
+    refute(native_table_lines(lang: "en", stack: {lang: "ja"}).any? { _1.end_with?("­") })
+  end
+
+  def test_a_table_takes_the_language_of_the_default_style_after_its_containers
+    in_english = native_table_lines(lang: "en")
+
+    assert_equal in_english, native_table_lines(default: {lang: "en", hyphenate: true})
+    assert_equal in_english, native_table_lines(default: {lang: "fr"}, stack: {lang: "en"})
+  end
+
+  def test_hyphenate_true_in_a_styling_block_takes_the_language_of_the_table
+    assert_equal native_table_lines(lang: "en"), native_table_lines(table: {lang: "en", cell: {hyphenate: false}}) { |table| table.cells.hyphenate = true }
+  end
+
+  def test_a_text_takes_the_language_of_its_containers_before_the_default_style
+    in_english = native_lines(lang: "en")
+
+    assert_equal in_english, native_lines(stack: {lang: "en"})
+    assert_equal in_english, native_lines(lang: "fr", stack: {lang: "en"})
+    assert_equal in_english, native_lines(default: {lang: "fr"}, stack: {lang: "en"})
+    assert_equal in_english, native_lines(default: {lang: "en"})
+    grid = Gamba.document(page_size: [222, 600])
+    grid.grid(columns: 1, lang: "en") { |box| box.text(ENGLISH) }
+    assert_equal in_english, extracted_text(grid.to_s).lines.map(&:chomp)
+    refute(native_lines(lang: "en", stack: {lang: "ja"}).any? { _1.end_with?("­") })
+  end
+
+  def test_an_empty_hyphenate_raises_the_validation_error
+    assert_raises(ArgumentError) { Gamba::Hyphenation.for("") }
+    refute Gamba::Hyphenation.supports?("")
+    error = assert_raises(ArgumentError) { Gamba.document.text("Hello", hyphenate: "") }
+    assert_includes error.message, 'hyphenate is ""'
+  end
+
+  def test_a_table_checks_the_hyphenate_of_the_default_style_as_a_text_does
+    document = Gamba.document
+    document.style(:default, hyphenate: "ja")
+    text_error = assert_raises(ArgumentError) { document.text("Hello") }
+    table_error = assert_raises(ArgumentError) { document.table([{text: "Hello"}]) }
+
+    assert_equal text_error.message, table_error.message
+  end
+
+  # A column narrower than a syllable and its hyphen breaks the syllable by letter rather than end it unmarked.
+  def test_a_break_where_the_patterns_allow_always_shows_its_hyphen
+    pdf = Prawn::Document.new
+    width = pdf.width_of("hy") + 1
+    pdf.bounding_box([0, pdf.cursor], width:) { pdf.text("hyphenation", hyphenate: "en") }
+    lines = extracted_text(pdf.render).lines.map(&:chomp)
+    breaks = Gamba::Hyphenation.for("en").breaks("hyphenation")
+    position = 0
+
+    assert_equal "hyphenation", lines.join.delete("­")
+    lines[0...-1].each do |line|
+      position += line.delete("­").length
+      assert line.end_with?("­"), "#{lines.inspect} ends a line unmarked at #{position}" if breaks.include?(position)
+    end
+  end
+
   private
 
   def table_lines(pdf, **options)
@@ -177,10 +250,14 @@ class HyphenationTest < Minitest::Test
     extracted_text(pdf.render).lines.map(&:chomp)
   end
 
-  def native_table_lines(table: {}, default: nil, **options)
+  def native_table_lines(table: {}, default: nil, stack: nil, **options, &styling)
     document = Gamba.document(page_size: [222, 600], **options)
     document.style(:default, **default) if default
-    document.table([{text: ENGLISH}], header: false, **table)
+    if stack
+      document.stack(**stack) { |box| box.table([{text: ENGLISH}], header: false, **table, &styling) }
+    else
+      document.table([{text: ENGLISH}], header: false, **table, &styling)
+    end
     extracted_text(document.to_s).lines.map(&:chomp)
   end
 
@@ -200,9 +277,14 @@ class HyphenationTest < Minitest::Test
     extracted_text(pdf.render)
   end
 
-  def native_lines(text: {}, **options)
+  def native_lines(text: {}, default: nil, stack: nil, **options)
     document = Gamba.document(page_size: [222, 600], **options)
-    document.text(ENGLISH, **text)
+    document.style(:default, **default) if default
+    if stack
+      document.stack(**stack) { |box| box.text(ENGLISH, **text) }
+    else
+      document.text(ENGLISH, **text)
+    end
     extracted_text(document.to_s).lines.map(&:chomp)
   end
 

@@ -224,13 +224,26 @@ module Gamba
           end
 
           def wrap_by_char(segment)
+            added_widths = []
             segment.each_char do |character|
               character_width = @document.width_of(character)
               break unless @accumulated_width + character_width <= @width
 
               @accumulated_width += character_width
               @fragment_output << character
+              added_widths << character_width if @hyphenated
             end
+            drop_unmarked_hyphenation_break(segment, added_widths) if @hyphenated
+          end
+
+          # A syllable that fits without the hyphen its break needs would end the line as if the word ended there: its
+          # last letter moves to the next line too, a break by letter as in any word too long for its line.
+          def drop_unmarked_hyphenation_break(segment, added_widths)
+            soft_hyphen = BREAKS_BY_ENCODING[segment.encoding].soft_hyphen
+            return unless soft_hyphen && added_widths.size > 1 && added_widths.size == segment.length - 1 && segment.end_with?(soft_hyphen)
+
+            @fragment_output.chop!
+            @accumulated_width -= added_widths.last
           end
         end
       end

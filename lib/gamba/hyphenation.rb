@@ -35,7 +35,7 @@ module Gamba
       private
 
       def primary(language)
-        language.split("-", 2).first.downcase if language.is_a?(String)
+        language.split("-", 2).first&.downcase if language.is_a?(String)
       end
     end
 
@@ -57,12 +57,14 @@ module Gamba
       @word_pattern = /(?<![#{JOINED}.-])[\p{L}\p{M}](?:[\p{L}\p{M}#{apostrophes}]*[\p{L}\p{M}])?(?![#{JOINED}]|[.:-][\p{L}\p{N}])/
     end
 
-    # The text with a soft hyphen at each place its words may break. Text in another encoding than UTF-8 is left
-    # as it is, for the font to raise on as it would.
+    # The text with a soft hyphen at each place its words may break. Text in another encoding than UTF-8, unless
+    # it is plain ASCII (a Symbol's name is US-ASCII), is left as it is, for the font to raise on as it would.
     def hyphenate(text)
-      return text unless text.encoding == ::Encoding::UTF_8 && text.valid_encoding?
+      source = (text.encoding != ::Encoding::UTF_8 && text.ascii_only?) ? text.dup.force_encoding(::Encoding::UTF_8) : text
+      return text unless source.encoding == ::Encoding::UTF_8 && source.valid_encoding?
 
-      text.gsub(@word_pattern) { |word| hyphenate_word(word) }
+      hyphenated = source.gsub(@word_pattern) { |word| hyphenate_word(word) }
+      (source.equal?(text) || hyphenated != source) ? hyphenated : text
     end
 
     # The indices of the characters a word may break before.

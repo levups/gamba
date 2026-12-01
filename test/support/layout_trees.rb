@@ -3,7 +3,8 @@
 # Random documents of native boxes from a seed, as Ruby source: stacks, rows and grids nested a few levels deep,
 # with gaps, paddings, backgrounds, borders and page break rules, holding texts, tables and SVGs. Every word of a
 # text, a cell or an SVG's label is its id, t0001, c0001 or s0001, so each line drawn says which box it belongs to: a
-# word broken across lines leaves pieces too short to pass for an id. English words, hyphenated, may follow a text's ids.
+# word broken across lines leaves pieces too short to pass for an id. English words, hyphenated, may follow the ids
+# of a text or a cell.
 class LayoutTrees
   PAGE_SIZES = ["LETTER", "A5", [400, 300]].freeze
   MAX_DEPTH = 3

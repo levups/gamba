@@ -30,7 +30,7 @@ module Gamba
         @stripes = options[:stripes]
         @cell = options.fetch(:cell, {})
         Styles.check_options(@cell, CELL_OPTIONS)
-        check_hyphenate(@cell[:hyphenate])
+        check_hyphenate(@cell.fetch(:hyphenate) { @styles.cell_defaults[:hyphenate] })
       end
 
       def paint(prawn, left, top, width)
@@ -130,6 +130,7 @@ module Gamba
             style(table.row(0), @header) if @header
             @styling&.call(table)
             check_faces(table)
+            resolve_hyphenate_true(prawn, table)
           end
         end
         @table_width = width
@@ -146,6 +147,18 @@ module Gamba
         end
       end
 
+      # A cell the styling block gave hyphenate = true takes the table's language, as the table's own cells do.
+      def resolve_hyphenate_true(prawn, table)
+        table.cells.each do |cell|
+          cell.hyphenate = cells_language(prawn, true) if cell.is_a?(Prawn::Table::Cell::Text) && cell.hyphenate == true
+        end
+      end
+
+      # The table's lang:, or else its nearest container's, the :default style's or the document's.
+      def cells_language(prawn, hyphenate)
+        hyphenation_language(prawn, hyphenate, default_lang: @styles.default_lang)
+      end
+
       # The header's own face, and how to drop it: a cell of the first row in that face may take a regular header.
       def header_hint
         return unless @header && (style = Styles.font_style(@header[:weight], @header[:italic])) != :normal
@@ -156,11 +169,11 @@ module Gamba
 
       # Prawn's table measures a cell's text in the document's font and draws it in the cell's: each native cell is
       # measured in its own (Prawn::Table::Cell#sized_in_its_font=), so it fits what it draws. Its words break as a
-      # text's do, in the table's lang: or else the document's.
+      # text's do.
       def prawn_options(prawn, width)
         widths = @columns.each_value.map { |options| options[:width] }
         cell = {**@styles.cell_defaults, **@cell}
-        language = hyphenation_language(prawn, cell.delete(:hyphenate))
+        language = cells_language(prawn, cell.delete(:hyphenate))
         cell_style = {sized_in_its_font: true, **prawn_cell_style(cell)}
         cell_style[:hyphenate] = language if language
         options = {header: !@header.nil?, cell_style:}
