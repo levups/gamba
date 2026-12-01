@@ -164,7 +164,7 @@ class NativeBoxesTest < Minitest::Test
       end
     end
 
-    assert_match(/\Aa table has a row [\d.]+ pt high under a [\d.]+ pt header, the page has 228\.0 pt\z/, error.message)
+    assert_match(/\Apage 1: a table has a row [\d.]+ pt high under a [\d.]+ pt header, the page has 228\.0 pt\z/, error.message)
   end
 
   def test_rows_as_arrays_missing_columns_and_unknown_options_raise

@@ -245,7 +245,7 @@ class NativeLayoutTest < Minitest::Test
         Gamba.document { |document| document.stack(height: 1000, **options) { |stack| stack.text "line" } }
       end
 
-      assert_equal "a stack given a height is 1000 pt high, the page has 720.0 pt: it cannot be split", error.message
+      assert_equal "page 1: a stack given a height is 1000 pt high, the page has 720.0 pt: it cannot be split", error.message
     end
   end
 
@@ -291,7 +291,7 @@ class NativeLayoutTest < Minitest::Test
       Gamba.document { |document| document.row { |row| row.text "word " * 5000 } }
     end
 
-    assert_match(/\Aa row is [\d.]+ pt high, the page has 720\.0 pt: it cannot be split\z/, error.message)
+    assert_match(/\Apage 1: a row is [\d.]+ pt high, the page has 720\.0 pt: it cannot be split\z/, error.message)
   end
 
   def test_children_wider_than_their_row_raise
@@ -299,7 +299,36 @@ class NativeLayoutTest < Minitest::Test
       Gamba.document { |document| document.row(gap: 10) { |row| 2.times { row.text "A", width: 300 } } }
     end
 
-    assert_equal "a row's children are 70.0 pt wider than the row", error.message
+    assert_equal "page 1: a row's children are 70.0 pt wider than the row: their widths and gaps take 610.0 pt of its 540.0 pt", error.message
+  end
+
+  def test_a_box_that_does_not_fit_is_named_with_its_style_its_role_and_its_page
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.style(:poster, size: 800)
+        document.text "Alice"
+        document.page_break
+        document.text "i", style: :poster, role: :h1
+      end
+    end
+
+    assert_match(/\Apage 2: the text "i" \(style :poster, role :h1\) has a line [\d.]+ pt high, the page has 720\.0 pt\z/, error.message)
+    role = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document { |document| document.stack(height: 10, role: :figure, alt: "Bob") { |stack| stack.text "Alice\nBob" } }
+    end
+
+    assert_match(/\Apage 1: a stack given a height \(role :figure\) holds [\d.]+ pt more than its 10 pt let in\z/, role.message)
+  end
+
+  def test_a_mistyped_value_names_the_closest_accepted_one
+    document = Gamba.document
+
+    assert_equal "align is :centre (did you mean :center?): accepted alignments are :left, :center, :right, :justify", assert_raises(ArgumentError) { document.text "Alice", align: :centre }.message
+    assert_match(/\Avalign is :botom \(did you mean :bottom\?\): /, assert_raises(ArgumentError) { document.stack(valign: :botom) { nil } }.message)
+    assert_match(/\Aweight is :blod \(did you mean :bold\?\): /, assert_raises(ArgumentError) { document.text "Alice", weight: :blod }.message)
+    assert_match(/\Arole is :figur \(did you mean :figure\?\): /, assert_raises(ArgumentError) { document.image "alice.png", role: :figur }.message)
+    assert_match(/\Aoverflow is :shrink_to_fix \(did you mean :shrink_to_fit\?\): /, assert_raises(ArgumentError) { document.text "Alice", overflow: :shrink_to_fix }.message)
+    assert_equal "align is :middle: accepted alignments are :left, :center, :right", assert_raises(ArgumentError) { document.qr_code "alice", align: :middle }.message
   end
 
   def test_unknown_or_contradictory_options_raise

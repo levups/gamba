@@ -166,9 +166,9 @@ class NativeFixedHeightTest < Minitest::Test
     long = "Alice " * 200
     least = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.stack(height: 20) { |stack| stack.text long, overflow: :shrink_to_fit, min_size: 8 } }.to_s }
 
-    assert_match(/\Aa stack given a height holds \d+\.\d pt more than its 20 pt let in\z/, too_high.message)
-    assert_equal "a row given a height holds 10 pt more than its 20 pt let in", row.message
-    assert_equal "the text \"Alice Alice Alice Alice Alice \" does not fit in 20.0 pt, even shrunk to its least size", least.message
+    assert_match(/\Apage 1: a stack given a height holds \d+\.\d pt more than its 20 pt let in\z/, too_high.message)
+    assert_equal "page 1: a row given a height holds 10 pt more than its 20 pt let in", row.message
+    assert_equal "page 1: the text \"Alice Alice Alice Alice Alice \" does not fit in 20.0 pt, even shrunk to its least size", least.message
     shrunk = Gamba.document { _1.stack(height: 20) { |stack| stack.text "Alice " * 30, overflow: :shrink_to_fit } }
 
     assert_operator glyphs(shrunk.to_s).first[2], :<, 12
@@ -192,8 +192,8 @@ class NativeFixedHeightTest < Minitest::Test
       end
     end
 
-    assert_match(/\Aa stack given a height holds \d+\.\d pt more than its 30 pt let in, before its texts that shrink\z/, filled.message)
-    assert_equal "the text \"W\" has a glyph wider than its 20 pt at its own size", wide.message
+    assert_match(/\Apage 1: a stack given a height holds \d+\.\d pt more than its 30 pt let in, before its texts that shrink\z/, filled.message)
+    assert_equal "page 1: the text \"W\" has a glyph wider than its 20 pt at its own size", wide.message
   end
 
   def test_a_line_that_prawn_lets_run_a_hair_past_its_box_fits

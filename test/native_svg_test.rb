@@ -68,7 +68,7 @@ class NativeSvgTest < Minitest::Test
     assert_equal [680.0, 680.0], cursors
     assert_equal 2, document.prawn.page_count
     error = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.svg %(<svg viewBox="0 0 10 20"/>) } }
-    assert_match(/\Aan SVG is 1080\.0 pt high, the page has 720\.0 pt/, error.message)
+    assert_match(/\Apage 1: an SVG is 1080\.0 pt high, the page has 720\.0 pt/, error.message)
   end
 
   def test_an_svg_is_a_box_of_stacks_rows_grids_and_headers
