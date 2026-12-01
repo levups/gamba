@@ -88,8 +88,12 @@ module Gamba
       # one would end the predicate early and write the rest as XPath: such a selector matches nothing.
       BRACKET = /[\[\]]/
 
+      # Gamba: a CSS name that is not an XML name, such as "-z", is no element's or attribute's name; written into
+      # the XPath, "//-z" read as a subtraction and matched a number, which the next step of the selector crashed on.
+      XML_NAME = /\A#{REXML::XMLTokens::NAME}\z/o
+
       def css_selector_to_xpath(selector)
-        return ["//*[false()]"] if selector.any? { |element| bracketed_value?(element) }
+        return ["//*[false()]"] if selector.any? { |element| bracketed_value?(element) || foreign_name?(element) }
 
         selector.map do |element|
           pseudo_classes = Set.new(element[:pseudo_class])
@@ -180,6 +184,12 @@ module Gamba
       def bracketed_value?(element)
         (element[:attribute] || []).any? { |_key, _operator, value| value&.match?(BRACKET) } ||
           (element[:pseudo_class] || []).any? { _1.match?(BRACKET) }
+      end
+
+      def foreign_name?(element)
+        names = (element[:attribute] || []).map(&:first)
+        names << element[:name] if element[:name] && element[:name] != "*"
+        names.any? { |name| !name.match?(XML_NAME) }
       end
 
       def parse_nth_child_expression(expr)
