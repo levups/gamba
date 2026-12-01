@@ -3,7 +3,11 @@
 require_relative "test_helper"
 require_relative "support/corrupt_inputs"
 require "gamba/prawn"
-require "brotli"
+begin
+  require "brotli"
+rescue LoadError
+  # TruffleRuby cannot build the brotli gem: the Gemfile leaves it out there.
+end
 require "timeout"
 
 # WOFF 2 fonts unpack into the TrueType or OpenType font they hold. The fixtures are a subset of DejaVu Sans (its
@@ -17,6 +21,10 @@ class Woff2Test < Minitest::Test
   CORPUS_FONTS = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts")
   TEXT = "Hello alice Ελένη café"
   SECONDS_PER_CASE = 10
+
+  def setup
+    skip "the brotli gem is not installed" unless defined?(Brotli) || name == "test_a_woff2_font_without_the_brotli_gem_raises_saying_so"
+  end
 
   def test_a_woff2_font_unpacks_to_the_tables_the_reference_decoder_gives
     expected = sfnt_tables(File.binread(TTF))
