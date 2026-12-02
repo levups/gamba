@@ -321,8 +321,9 @@ module Gamba
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
       def initialize(fragments:, font:, font_options:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
-        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, default_lang: nil, **)
+        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, default_lang: nil, line_height: nil, **)
         super(**)
+        check_line_height(line_height, text_options, overflow)
         raise ArgumentError, "overflow is #{overflow.inspect}#{Gamba::Suggestion.for(overflow, OVERFLOWS)}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "trim is #{trim.inspect}#{Gamba::Suggestion.for(trim, TRIMS)}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
         raise ArgumentError, "trim: :cap measures a text at its own size: it cannot shrink with overflow: :shrink_to_fit" if trim && overflow
@@ -342,6 +343,7 @@ module Gamba
         @trim = trim
         @style = style
         @default_lang = default_lang
+        @line_height = line_height
       end
 
       # Its own lang:, or else the :default style's unless a container gives one: its tag and its hyphenation agree.
@@ -460,6 +462,21 @@ module Gamba
       # A heading is bookmarked where its first line is drawn, under the last heading of a higher level.
       def bookmark(prawn, top)
         @bookmarks&.add(HEADINGS.index(role) + 1, @fragments.sum("") { _1[:text] }.split.join(" "), top)
+      end
+
+      def check_line_height(line_height, text_options, overflow)
+        return unless line_height
+        raise ArgumentError, "line_height is #{line_height.inspect}: give a ratio of the size, above 0, such as 1.4" unless line_height.is_a?(Numeric) && line_height.finite? && line_height.positive?
+        raise ArgumentError, "line_height and leading exclude each other: the line pitch is told once" if text_options.key?(:leading)
+        raise ArgumentError, "line_height is a ratio of the text's size, which overflow: #{overflow.inspect} changes: give leading instead" if overflow
+      end
+
+      # CSS's line-height is the whole pitch of a line, Prawn's leading the space added below the font's own height:
+      # that of the text's face at its size, as its lines are drawn.
+      def line_height_leading(prawn)
+        size = @text_options[:size] || prawn.font_size
+        face = prawn.font.family ? prawn.find_font(prawn.font.family, style: @text_options[:style] || :normal) : prawn.font
+        (@line_height * size) - face.height_at(size)
       end
 
       def lines_option(name, lines)
@@ -586,8 +603,9 @@ module Gamba
       end
 
       def box(prawn, fragments, at, width, height, **shrink_options)
+        line_pitch = @line_height ? {leading: line_height_leading(prawn)} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
-          **shrink_options}).extend(AutomaticFallback)
+          **line_pitch, **shrink_options}).extend(AutomaticFallback)
       end
 
       # What Prawn's text moves the cursor by: the lines, and the gap that separates the last one from what follows.
@@ -1492,9 +1510,9 @@ module Gamba
 
     # Named text attributes, and what they come to for Prawn once a call's own are added.
     class Styles
-      TEXT_ATTRIBUTES = %i[font size weight italic color align leading widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      TEXT_ATTRIBUTES = %i[font size weight italic color align leading line_height widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # Attributes of the paragraph's place on the page, not of its glyphs: the layout reads them, Prawn does not.
-      LAYOUT_ATTRIBUTES = %i[widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      LAYOUT_ATTRIBUTES = %i[line_height widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # What a span of a text can change: its glyphs, not its lines.
       SPAN_ATTRIBUTES = %i[text font size weight italic color link underline].freeze
       # Prawn's styles of a fragment, by the face they draw it in.
