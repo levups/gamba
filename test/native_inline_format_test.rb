@@ -53,6 +53,13 @@ class NativeInlineFormatTest < Minitest::Test
     end
   end
 
+  def test_an_empty_text_draws_nothing_as_prawn
+    native = Gamba.document(margin: 36) { |document| document.text "", inline_format: true }.tap { _1.text "Below" }
+    prawn = Prawn::Document.new(margin: 36) { |pdf| pdf.text "", inline_format: true }.tap { _1.text "Below" }
+
+    assert_empty Gamba::PdfCheck.page_differences(prawn.render, native.to_s)
+  end
+
   def test_spans_are_not_read_for_tags
     error = assert_raises(ArgumentError) { Gamba.document { _1.text ["<b>Alice</b>"], inline_format: true } }
 

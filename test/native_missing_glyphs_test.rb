@@ -36,6 +36,21 @@ class NativeMissingGlyphsTest < Minitest::Test
     assert_equal ["翻"], asked
   end
 
+  # A text is measured several times, by a row, a table, a balanced wrap: the block, which may report the character,
+  # is called once.
+  def test_the_block_is_called_once_per_character_wherever_the_text_is
+    calls = Hash.new(0)
+    Gamba.document do |document|
+      document.missing_glyphs { |character| calls[character] += 1 and "?" }
+      document.footer { |footer, _page| footer.text "Page 翻" }
+      document.text "Alice 翻", color: "333333"
+      document.row { _1.text "Bob 翻 and more words to wrap", wrap: :balance, width: 80 }
+      document.table [{name: "Alice 訳", city: "Paris"}], columns: {name: {width: :fit}, city: {}}
+    end.to_s
+
+    assert_equal({"翻" => 1, "訳" => 1}, calls)
+  end
+
   def test_an_empty_replacement_leaves_the_character_out
     document = Gamba.document do |yielded|
       yielded.missing_glyphs { "" }

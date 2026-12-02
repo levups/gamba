@@ -1377,10 +1377,13 @@ module Gamba
       end
 
       def kept_whole?
-        @keep_together || @fixed_height || @min_height
+        @keep_together || @fixed_height
       end
 
+      # A stack at its min_height moves whole, as one given that height; taller, it breaks as any stack.
       def moves_whole?(prawn, width, page_height)
+        return true if @min_height && height(prawn, width) <= @min_height
+
         kept_whole? && !too_high_to_keep?(prawn, width, page_height)
       end
 
@@ -1937,6 +1940,7 @@ module Gamba
       # <link href> or <a href>. A tag no span can hold raises rather than being drawn as plain text.
       def inline_spans(markup)
         raise ArgumentError, "inline_format: true reads the tags of a String, not of #{markup.class}: give spans as they are" unless markup.is_a?(String)
+        return [markup] if markup.empty?
 
         Prawn::Text::Formatted::Parser.format(markup).map do |fragment|
           unsupported = fragment[:styles] - INLINE_STYLES.keys + INLINE_UNSUPPORTED.select { fragment[_1] }

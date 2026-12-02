@@ -43,13 +43,14 @@ module Gamba
       @prawn
     end
 
-    # Called with each character that neither a text's font, nor the fallback fonts, nor Gamba.last_resort_font has,
-    # instead of raising: the block returns what to draw in its place, in the first of those fonts that has it, or
-    # "" to leave it out.
+    # Called once per document with each character that neither a text's font, nor the fallback fonts, nor
+    # Gamba.last_resort_font has, instead of raising: the block returns what to draw in its place, in the first of
+    # those fonts that has it, or "" to leave it out. A text is measured several times: the answer is kept.
     def missing_glyphs(&replacement)
       raise ArgumentError, "missing_glyphs takes a block, which receives the character and returns what to draw in its place" unless replacement
 
-      @prawn.missing_glyph_replacement = replacement
+      replacement_by_character = {}
+      @prawn.missing_glyph_replacement = ->(character) { replacement_by_character.fetch(character) { replacement_by_character[character] = yield(character) } }
       self
     end
 

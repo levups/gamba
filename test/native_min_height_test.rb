@@ -27,6 +27,16 @@ class NativeMinHeightTest < Minitest::Test
     end
   end
 
+  def test_a_box_taller_than_a_page_breaks_as_any_stack
+    lines = Array.new(80) { "Line #{_1 + 1}" }
+    document = Gamba.document(margin: 36) { |yielded| yielded.stack(min_height: 20) { |stack| lines.each { stack.text _1 } } }
+
+    pages = Gamba::PdfCheck.text_lines(document.to_s)
+
+    assert_equal 2, pages.size
+    assert_equal lines, pages.flatten
+  end
+
   def test_a_min_height_is_a_height_in_points_and_excludes_a_height
     {
       {min_height: 0} => "min_height is 0: give a height in points, above 0",
