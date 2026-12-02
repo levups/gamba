@@ -124,6 +124,17 @@ class WatermarkTest < Minitest::Test
     assert_includes raised.message, %(the watermark "Draft")
   end
 
+  # A TrueType font draws a character it has no glyph for as an empty box, where a standard font cannot encode it.
+  def test_a_truetype_font_without_a_glyph_for_it_names_the_watermark_and_the_characters
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(font_file("DejaVuSans.ttf"))
+
+    document = Prawn::Document.new(watermark: {text: "Draft 翻訳", font: "Sans"})
+    document.font_families.update("Sans" => {normal: font_file("DejaVuSans.ttf")})
+    raised = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.render }
+
+    assert_includes raised.message, %(the watermark "Draft 翻訳" cannot be drawn: "翻訳" has no glyph in)
+  end
+
   def test_its_text_is_an_artifact_outside_the_structure_tree
     skip CORPUS_MISSING_MESSAGE unless File.exist?(font_file("DejaVuSans.ttf"))
 
