@@ -28,6 +28,7 @@ Gamba::Document:
   "#grid": [keyreq columns, keyrest options]
   "#header": [key gap, block block]
   "#image": [req source, keyrest options]
+  "#missing_glyphs": [block replacement]
   "#pdf_page": [req source, key page, keyrest options]
   "#qr_code": [req text, key level, keyrest options]
   "#register_font": [req family, keyreq normal, key bold, key italic, key bold_italic, key features]
