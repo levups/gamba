@@ -340,7 +340,7 @@ module Gamba
         check_line_height(line_height, text_options, overflow)
         raise ArgumentError, "overflow is #{overflow.inspect}#{Gamba::Suggestion.for(overflow, OVERFLOWS)}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "trim is #{trim.inspect}#{Gamba::Suggestion.for(trim, TRIMS)}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
-        raise ArgumentError, "trim: :cap measures a text at its own size: it cannot shrink with overflow: #{overflow.inspect}" if trim && overflow
+        raise ArgumentError, "trim: :cap measures a text at one size: it cannot shrink to fit a height, give overflow: :shrink_to_line" if trim && overflow == :shrink_to_fit
         raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
         check_hyphenate(hyphenate)
         check_lang(default_lang)
@@ -394,7 +394,7 @@ module Gamba
         return natural unless @trim
 
         box = laid_out_at(prawn, width)
-        box.height - box.descender - trimmed_above(prawn, box)
+        box.height - box.descender - trimmed_above(prawn, box, width)
       end
 
       # Prawn's text box aligns a text from the top of its first line to the bottom of its last one, but centres
@@ -415,7 +415,7 @@ module Gamba
       # The lines wrapped to measure the text are drawn as they are, when Prawn's box can draw them again. A text
       # that shrinks is drawn by Prawn's box shrinking it again in the same room.
       def paint(prawn, left, top, width, room = nil)
-        top += trimmed_above(prawn, laid_out_at(prawn, width)) if @trim
+        top += trimmed_above(prawn, laid_out_at(prawn, width), width) if @trim
         bookmark(prawn, top)
         at = relative(prawn, left, top)
         with_font(prawn) do
@@ -534,16 +534,17 @@ module Gamba
       end
 
       # How far the top of the capitals sits below the top of the first line: those of its first span, in that span's
-      # font, size and weight.
-      def trimmed_above(prawn, box)
+      # font, size and weight; at the size it shrank to on one line, at this width.
+      def trimmed_above(prawn, box, width)
         first_span = @fragments.first
         style = first_span.key?(:styles) ? FIRST_SPAN_STYLES.fetch(first_span[:styles].sort, :normal) : (@text_options[:style] || :normal)
         capital_height = nil
         with_font(prawn) do
           family = first_span[:font] || prawn.font.family
           face = family ? prawn.find_font(family, style:) : prawn.font
+          size = first_span[:size] || line_size(prawn, width) || @text_options[:size] || prawn.font_size
           # Prawn's font_size returns the size it restores, not what its block returns.
-          prawn.font_size(first_span[:size] || @text_options[:size] || prawn.font_size) { capital_height = face.capital_height }
+          prawn.font_size(size) { capital_height = face.capital_height }
         end
         box.first_baseline_depth - capital_height
       end
@@ -1116,6 +1117,7 @@ module Gamba
       DEFAULT_BORDER_COLOR = "000000"
       # The share of the room left by the content that goes above it, by vertical alignment.
       VERTICAL_SHARES = {top: 0, center: 0.5, bottom: 1}.freeze
+      VALIGNS = VERTICAL_SHARES.keys.freeze
       # Without a role, a container only groups its children.
       ROLES = %i[list list_item figure artifact].freeze
       KIND = "a container"
@@ -1125,7 +1127,8 @@ module Gamba
         raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" if height && !(height.is_a?(Numeric) && height.finite? && height.positive?)
         raise ArgumentError, "min_height is #{min_height.inspect}: give a height in points, above 0" if min_height && !(min_height.is_a?(Numeric) && min_height.finite? && min_height.positive?)
         raise ArgumentError, "height and min_height exclude each other: a box keeps its height, or grows past its least one" if height && min_height
-        raise ArgumentError, "valign is #{valign.inspect}#{Gamba::Suggestion.for(valign, VERTICAL_SHARES.keys)}: accepted alignments are #{VERTICAL_SHARES.keys.map(&:inspect).join(", ")}" unless VERTICAL_SHARES.key?(valign)
+        valigns = self.class::VALIGNS
+        raise ArgumentError, "valign is #{valign.inspect}#{Gamba::Suggestion.for(valign, valigns)}: accepted alignments are #{valigns.map(&:inspect).join(", ")}" unless valigns.include?(valign)
         raise ArgumentError, "radius is #{radius.inspect}: give a radius in points, 0 or more" if radius && !(radius.is_a?(Numeric) && radius.finite? && !radius.negative?)
 
         @styles = styles
@@ -1240,7 +1243,7 @@ module Gamba
 
       # Content is aligned only in a box given a height or stretched to a line of a grid: elsewhere, it fills it.
       def aligned?(box_height)
-        box_height && @valign != :top
+        box_height && !%i[top stretch].include?(@valign)
       end
 
       def check_fixed_height(content_height)
@@ -1436,6 +1439,10 @@ module Gamba
     end
 
     class Row < Container
+      # valign: :stretch draws each container child as high as the row, as CSS's align-items: stretch: a price box
+      # beside a label that wraps.
+      VALIGNS = (Container::VALIGNS + %i[stretch]).freeze
+
       def initialize(styles, **options)
         Styles.check_options(options, OPTIONS)
         super
@@ -1453,10 +1460,15 @@ module Gamba
       # Each child is aligned on its own in a row given a height or stretched to a line of a grid.
       def paint_children(prawn, child_left, top, width, box_height)
         room = shrinking_room(prawn, width)
+        stretched_height = inner_height(box_height || height(prawn, width)) if @valign == :stretch
         @children.zip(child_widths(width)) do |child, child_width|
           child_top = top - @padding_top
           child_top -= vertical_offset(box_height, child.aligned_height(prawn, child_width, @valign, room)) if aligned?(box_height)
-          child.paint_tagged(prawn, child_left, child_top, child_width, (room if child.shrinks?))
+          if stretched_height && child.is_a?(Container)
+            child.paint_tagged(prawn, child_left, child_top, child_width, stretched_height)
+          else
+            child.paint_tagged(prawn, child_left, child_top, child_width, (room if child.shrinks?))
+          end
           child_left += child_width + @gap
         end
       end

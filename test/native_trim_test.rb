@@ -89,7 +89,7 @@ class NativeTrimTest < Minitest::Test
       Gamba.document { |document| document.stack(height: 10) { _1.text "A", trim: :cap, overflow: :shrink_to_fit } }
     end.message
 
-    assert_equal "trim: :cap measures a text at its own size: it cannot shrink with overflow: :shrink_to_fit", message
+    assert_equal "trim: :cap measures a text at one size: it cannot shrink to fit a height, give overflow: :shrink_to_line", message
   end
 
   private

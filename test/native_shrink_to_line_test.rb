@@ -25,6 +25,21 @@ class NativeShrinkToLineTest < Minitest::Test
     end
   end
 
+  def test_a_text_trimmed_to_its_capitals_measures_them_at_the_size_it_shrank_to
+    words = "ALICE AND BOB SHIP TODAY"
+    size = 20
+    size -= 0.5 while Prawn::Document.new.width_of(words, size:, style: :bold, kerning: true) > WIDTH
+    shrunk, sized = [{size: 20, overflow: :shrink_to_line}, {size:}].map do |attributes|
+      Gamba.document(margin: 36) do |document|
+        document.stack(height: 40, valign: :center, background: "dddddd") do |band|
+          band.row { _1.text words, weight: :bold, trim: :cap, width: WIDTH, **attributes }
+        end
+      end.to_s
+    end
+
+    assert_same_pages sized, shrunk, "#{size} pt"
+  end
+
   def test_a_text_too_long_for_one_line_at_its_least_size_wraps_at_that_size
     words = "Alice and Bob ship the order today, the invoice follows by mail"
     document = Gamba.document(margin: 36) { |yielded| yielded.row { _1.text words, size: 20, overflow: :shrink_to_line, min_size: 9, width: WIDTH } }

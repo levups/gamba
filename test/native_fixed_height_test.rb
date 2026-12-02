@@ -219,7 +219,7 @@ class NativeFixedHeightTest < Minitest::Test
   def test_wrong_heights_alignments_radii_and_shrinking_texts_raise
     {
       "height is 0: give a height in points, above 0" => -> { _1.stack(height: 0) {} },
-      "valign is :middle: accepted alignments are :top, :center, :bottom" => -> { _1.row(valign: :middle) {} },
+      "valign is :middle: accepted alignments are :top, :center, :bottom, :stretch" => -> { _1.row(valign: :middle) {} },
       "radius is -1: give a radius in points, 0 or more" => -> { _1.grid(columns: 1, radius: -1) {} },
       "radius is NaN: give a radius in points, 0 or more" => -> { _1.stack(radius: Float::NAN) {} },
       "height is Infinity: give a height in points, above 0" => -> { _1.stack(height: Float::INFINITY) {} },
