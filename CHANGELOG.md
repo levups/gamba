@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-01
+
+A span of Gamba's own texts opens a link and underlines its words, as Prawn's inline format does.
+
+**New**
+- A span takes `link:`, the URI its words open, and `underline: true`, drawing what Prawn's `<link href>` and `<u>` draw from the same words. A link that is not a non-empty string, or an underline that is not true or false, raises and says what to give.
+
 ## [4.0.0] — 2026-12-01
 
 Gamba reads WOFF 2 fonts, falls back to a last-resort font for characters no font has, hyphenates table cells, and its errors say where and why a document fails. Prawn's API is unchanged; four behaviours of Gamba's own API change, hence a major version.
@@ -274,7 +281,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/levups/gamba/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/levups/gamba/compare/v3.4.0...v4.0.0
 [3.4.0]: https://github.com/levups/gamba/compare/v3.3.1...v3.4.0
 [3.3.1]: https://github.com/levups/gamba/compare/v3.3.0...v3.3.1
