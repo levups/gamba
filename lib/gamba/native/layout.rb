@@ -1548,7 +1548,11 @@ module Gamba
 
     # Named text attributes, and what they come to for Prawn once a call's own are added.
     class Styles
-      TEXT_ATTRIBUTES = %i[font size weight italic color align leading line_height widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      TEXT_ATTRIBUTES = %i[font size weight italic color align leading line_height inline_format widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      # The span attribute each style of Prawn's inline format comes to.
+      INLINE_STYLES = {bold: {weight: :bold}, italic: {italic: true}, underline: {underline: true}}.freeze
+      # What Prawn's inline format gives that no span holds: <strikethrough>, <sub>, <sup>, an anchor, a local link.
+      INLINE_UNSUPPORTED = %i[local anchor character_spacing].freeze
       # Attributes of the paragraph's place on the page, not of its glyphs: the layout reads them, Prawn does not.
       LAYOUT_ATTRIBUTES = %i[line_height widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # What a span of a text can change: its glyphs, not its lines.
@@ -1643,6 +1647,7 @@ module Gamba
         layout[:lang] = own_lang
         layout[:default_lang] = default_lang unless lang_given
         attributes = attributes.except(*LAYOUT_ATTRIBUTES)
+        content = inline_spans(content) if attributes.delete(:inline_format)
         font = attributes.delete(:font)
         font_options = single_face?(font) ? {features: @default_font_features} : {}
         color = attributes.delete(:color)
@@ -1749,6 +1754,23 @@ module Gamba
           styles = FRAGMENT_STYLES.fetch(font_style)
           styles += [:underline] if span[:underline]
           {text: span[:text], font: span[:font]&.to_s, size: span[:size], color: span[:color] || color, link: span[:link], styles:}.compact
+        end
+      end
+
+      # The spans of Prawn's inline format: <b> and <strong>, <i> and <em>, <u>, <color rgb>, <font name size>, and
+      # <link href> or <a href>. A tag no span can hold raises rather than being drawn as plain text.
+      def inline_spans(markup)
+        raise ArgumentError, "inline_format: true reads the tags of a String, not of #{markup.class}: give spans as they are" unless markup.is_a?(String)
+
+        Prawn::Text::Formatted::Parser.format(markup).map do |fragment|
+          unsupported = fragment[:styles] - INLINE_STYLES.keys + INLINE_UNSUPPORTED.select { fragment[_1] }
+          unless unsupported.empty?
+            raise ArgumentError, "inline_format: true turns <b>, <i>, <u>, <color>, <font> and <link> into spans: #{unsupported.map(&:inspect).join(", ")} has none, in #{fragment[:text].inspect}"
+          end
+
+          span = fragment.slice(:text, :font, :size, :color, :link).compact
+          fragment[:styles].each { span.merge!(INLINE_STYLES.fetch(_1)) }
+          span
         end
       end
 
