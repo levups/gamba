@@ -3,6 +3,7 @@
 require_relative "layout"
 require_relative "table"
 require_relative "band"
+require_relative "canvas"
 
 module Gamba
   # Gamba's own API, over a Prawn::Document that stays reachable through #prawn. Blocks receive this object,
@@ -80,6 +81,16 @@ module Gamba
     # How wide the text would be drawn, its widest line unwrapped, in points: the width width: :fit gives it in a row.
     def text_width(content, style: nil, **attributes)
       Layout::Text.new(width: :fit, prawn: @prawn, **@styles.text_arguments(content, style, attributes)).width
+    end
+
+    # Lines and rectangles at fixed places on the current page, outside the flow (Layout::Canvas): the boxes waiting
+    # for a next one are placed first.
+    def canvas
+      raise ArgumentError, "canvas takes a block, which receives the canvas to draw lines and rectangles on" unless block_given?
+
+      canvas = Layout::Canvas.new(@prawn)
+      prawn.tag_artifact { @prawn.canvas { yield canvas } }
+      self
     end
 
     # What follows starts at the top of a new page, the boxes waiting for a next one placed first.

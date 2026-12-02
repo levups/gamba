@@ -13,6 +13,7 @@ Gamba:
   ".split": [req pdf, key every]
 Gamba::Document:
   "#barcode": [req data, keyrest options]
+  "#canvas": []
   "#columns": [keyreq count, keyrest options]
   "#data_matrix": [req data, keyrest options]
   "#draw": [req component]
@@ -54,6 +55,10 @@ Gamba::Layout::Container:
   "#svg": [req source, keyrest options]
   "#table": [req rows, keyrest options, block styling]
   "#text": [req content, key style, key width, key grow, keyrest attributes]
+# What a canvas answers inside document.canvas.
+Gamba::Layout::Canvas:
+  "#line": [req from, req to, keyrest stroke]
+  "#rectangle": [req top_left, req width, req height, keyrest stroke]
 Prawn::Document:
   "#gamba": []
   "#check_box": [req name, keyreq at, key size, key checked]
