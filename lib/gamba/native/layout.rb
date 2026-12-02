@@ -158,6 +158,7 @@ module Gamba
 
       def initialize(width: nil, grow: nil, keep_with_next: false, role: self.class::DEFAULT_ROLE, alt: nil, lang: nil)
         raise ArgumentError, "width and grow exclude each other: a box is as wide as told, or shares what is left" if width && grow
+        raise ArgumentError, "width is :fit: only a text is as wide as its words, #{self.class::KIND} takes a width in points" if width == :fit && !is_a?(Text)
         accepted = self.class::ROLES + (self.class::DEFAULT_ROLE ? [] : [nil])
         raise ArgumentError, "role is #{role.inspect}#{Gamba::Suggestion.for(role, self.class::ROLES)}: #{self.class::KIND} takes #{self.class::ROLES.map(&:inspect).join(", ")}" unless accepted.include?(role)
         raise ArgumentError, "alt is the alternative text of a figure: give it with role: :figure, not #{role.inspect}" if alt && role != :figure
@@ -185,6 +186,10 @@ module Gamba
       end
 
       def shrinks?
+        false
+      end
+
+      def fit?
         false
       end
 
@@ -321,8 +326,9 @@ module Gamba
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
       def initialize(fragments:, font:, font_options:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
-        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, default_lang: nil, line_height: nil, **)
+        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, default_lang: nil, line_height: nil, prawn: nil, **)
         super(**)
+        @prawn = prawn
         check_line_height(line_height, text_options, overflow)
         raise ArgumentError, "overflow is #{overflow.inspect}#{Gamba::Suggestion.for(overflow, OVERFLOWS)}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "trim is #{trim.inspect}#{Gamba::Suggestion.for(trim, TRIMS)}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
@@ -353,6 +359,21 @@ module Gamba
 
       def shrinks?
         !@shrink_options.nil?
+      end
+
+      # Told width: :fit, as wide as its widest line unwrapped, as CSS's max-content.
+      def width
+        return super unless fit?
+
+        @natural_width ||= with_font(@prawn) do
+          box = box(@prawn, @fragments, [0, 0], MEASURING_HEIGHT_POINTS, MEASURING_HEIGHT_POINTS)
+          located { box.render(dry_run: true, keep_layout: true) }
+          box.line_widths.max
+        end
+      end
+
+      def fit?
+        @width == :fit
       end
 
       # A text that shrinks is as high as its lines at the size that fits them in room. One trimmed to its capitals
@@ -1055,7 +1076,7 @@ module Gamba
       end
 
       def text(content, style: nil, width: nil, grow: nil, **attributes)
-        add(Text.new(width:, grow:, **@styles.text_arguments(content, style, attributes)))
+        add(Text.new(width:, grow:, prawn: @styles.prawn, **@styles.text_arguments(content, style, attributes)))
       end
 
       # Draws the decoration under what the page's content stream holds from offset on, in the graphic state the
@@ -1381,13 +1402,17 @@ module Gamba
         with_role(@fixed_height ? "a row given a height" : "a row")
       end
 
-      # Children told their width take it; the others share what is left by their grow, 1 unless told.
+      # Children told their width take it, a text as wide as its words no more than the others leave it; the others
+      # share what is left by their grow, 1 unless told.
       def child_widths(width)
-        shared = inner_width(width) - (@gap * [@children.size - 1, 0].max) - @children.sum { |child| child.width || 0 }
+        room = inner_width(width) - (@gap * [@children.size - 1, 0].max)
+        told = @children.sum { |child| child.fit? ? 0 : child.width || 0 }
+        widths = @children.map { |child| child.fit? ? [child.width, room - told].min : child.width }
+        shared = room - widths.sum { _1 || 0 }
         total_grow = @children.sum { |child| child.width ? 0 : child.grow || 1 }
         raise Prawn::Errors::CannotFit, "a row's children are #{-shared.to_f.round(1)} pt wider than the row: their widths and gaps take #{(inner_width(width) - shared).to_f.round(1)} pt of its #{inner_width(width).to_f.round(1)} pt" if shared.negative?
 
-        @children.map { |child| child.width || (shared * (child.grow || 1) / total_grow.to_f) }
+        widths.each_with_index.map { |child_width, index| child_width || (shared * (@children[index].grow || 1) / total_grow.to_f) }
       end
     end
 
@@ -1559,6 +1584,8 @@ module Gamba
 
         FONT_STYLES[((weight == :bold) ? 1 : 0) + (italic ? 2 : 0)]
       end
+
+      attr_reader :prawn
 
       def initialize(prawn, default_font_features)
         @prawn = prawn
