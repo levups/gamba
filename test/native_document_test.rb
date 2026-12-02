@@ -508,6 +508,19 @@ class NativeDocumentTest < Minitest::Test
     assert_equal glyphs(in_courier.to_s).drop(5), glyphs(in_helvetica.to_s).drop(5)
   end
 
+  # Prawn's table places a cell's text by the document's current size too: a native document's is its :default style's.
+  def test_a_table_of_a_native_document_draws_the_same_whatever_size_prawn_was_left_at
+    pages = [nil, 18].map do |prawn_size|
+      Gamba.document do |document|
+        document.style :default, size: 10
+        document.prawn.font_size = prawn_size if prawn_size
+        document.table [{sku: "SKU1"}], cell: {size: 9}
+      end.to_s
+    end
+
+    assert_equal glyphs(pages.first), glyphs(pages.last)
+  end
+
   def test_a_table_in_a_cell_is_drawn_in_the_font_it_was_sized_in
     document = Gamba.document { |gamba| gamba.stack(width: 300) { |stack| stack.table([{sku: "SKU1", parts: [["WWWWMMMM WWMM"]]}], cell: {font: "Courier"}) } }
 

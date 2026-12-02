@@ -23,7 +23,7 @@ module Gamba
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
       @prawn = prawn || Prawn::Document.new(options)
-      @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES)
+      @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
     end
 

@@ -46,7 +46,7 @@ module Gamba
 
         table = table(prawn, width)
         prawn.y = top
-        within(prawn, left, width) { table.draw }
+        within(prawn, left, width) { @styles.with_default_font_size { table.draw } }
       end
 
       # Prawn draws a row higher than a page past its bottom: here it raises, as any box that cannot be split does.
@@ -179,12 +179,14 @@ module Gamba
         options = prawn_options(prawn, width, column_widths)
         options.delete(:width) unless filling
         within(prawn, prawn.bounds.absolute_left, width) do
-          prawn.make_table(data, options) do |table|
-            table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
-            style_columns(table)
-            style(table.row(0), @header) if @header
-            @styling&.call(table)
-            check_faces(table)
+          @styles.with_default_font_size do
+            prawn.make_table(data, options) do |table|
+              table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
+              style_columns(table)
+              style(table.row(0), @header) if @header
+              @styling&.call(table)
+              check_faces(table)
+            end
           end
         end
       end

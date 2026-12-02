@@ -1795,8 +1795,11 @@ module Gamba
 
       attr_reader :prawn
 
-      def initialize(prawn, default_font_features)
+      # prawn_code: the document is Prawn's, with native blocks in it (Prawn::Document#gamba): what Prawn's code set,
+      # its font and size, is where a native table starts from, as it did before the block.
+      def initialize(prawn, default_font_features, prawn_code: true)
         @prawn = prawn
+        @prawn_code = prawn_code
         @default_font_features = default_font_features
         @attributes_by_name = {}
         @bookmarks = Bookmarks.new(prawn)
@@ -1821,6 +1824,19 @@ module Gamba
 
       def default_lang
         @attributes_by_name.fetch(DEFAULT_STYLE, {})[:lang]
+      end
+
+      # Prawn's table places its cells' text by the document's current font size as well as the cell's: in a document
+      # of Gamba's own, that is the :default style's, not Prawn's 12 pt that no code of its set. The current font
+      # stays, which a Prawn table made beforehand and set in a cell was sized in.
+      def with_default_font_size(&)
+        size = cell_defaults[:size]
+        return yield if @prawn_code || size.nil?
+
+        returned = nil
+        # Prawn's font_size returns the size it restores, not what its block returns.
+        @prawn.font_size(size) { returned = yield }
+        returned
       end
 
       # The font to set around the text, if any, its fragments and the options of the Prawn call. The content is a
