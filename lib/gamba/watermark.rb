@@ -93,12 +93,19 @@ module Gamba
           document.font_size(@size || fitted_size(document, angle, width, height)) do
             kerning = document.default_kerning?
             font = document.font
+            ensure_glyphs_present(font)
             baseline = [center_x - (document.width_of(@text, kerning:) / 2), center_y - ((font.ascender - font.descender) / 2)]
             document.fill_color(@color)
             document.transparent(@opacity) { document.rotate(angle, origin: [center_x, center_y]) { document.draw_text(@text, at: baseline, kerning:) } }
           end
         end
       end
+    end
+
+    # Fallback fonts do not apply to the watermark: a character its font lacks would be an empty box.
+    def ensure_glyphs_present(font)
+      missing = @text.each_grapheme_cluster.uniq.reject { _1.match?(/\s/) || font.glyph_present?(_1) }
+      raise Prawn::Errors::IncompatibleStringEncoding, "#{missing.join.inspect} has no glyph in #{font.name}" if missing.any?
     end
 
     # The rotated box of the text, its width by the font's height, fits the share of the page FILL_RATIO leaves.

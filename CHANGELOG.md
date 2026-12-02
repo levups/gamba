@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed**
+- A watermark in a TrueType or OpenType font that has no glyph for one of its characters raises `IncompatibleStringEncoding` naming the watermark and those characters, as the guide says, where it drew an empty box.
+
 ## [4.1.0] — 2026-12-01
 
 A span of Gamba's own texts opens a link and underlines its words, as Prawn's inline format does.
