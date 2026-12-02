@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [4.1.1] — 2026-12-02
+
+A watermark raises when its font cannot draw one of its characters, as the guide says, instead of drawing an empty box.
+
 **Fixed**
 - A watermark in a TrueType or OpenType font that has no glyph for one of its characters raises `IncompatibleStringEncoding` naming the watermark and those characters, as the guide says, where it drew an empty box.
 
@@ -284,7 +288,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/levups/gamba/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/levups/gamba/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/levups/gamba/compare/v3.4.0...v4.0.0
 [3.4.0]: https://github.com/levups/gamba/compare/v3.3.1...v3.4.0
