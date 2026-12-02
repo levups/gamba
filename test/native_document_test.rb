@@ -438,7 +438,7 @@ class NativeDocumentTest < Minitest::Test
   def test_an_unknown_text_attribute_raises_with_the_nearest_and_the_accepted_ones
     error = assert_raises(ArgumentError) { Gamba.document.text("Hello", colour: "ff0000", sise: 3, wibble: 1) }
 
-    assert_match(/\Aunknown options :colour \(did you mean :color\?\), :sise \(did you mean :size\?\), :wibble: accepted options are :font, :size, :weight, :italic, :color, :align, :leading, :line_height, :inline_format, :widows, :orphans, :keep_with_next, :role, :lang, :overflow, :min_size, :hyphenate, :trim\z/, error.message)
+    assert_match(/\Aunknown options :colour \(did you mean :color\?\), :sise \(did you mean :size\?\), :wibble: accepted options are :font, :size, :weight, :italic, :color, :align, :leading, :line_height, :inline_format, :wrap, :widows, :orphans, :keep_with_next, :role, :lang, :overflow, :min_size, :hyphenate, :trim\z/, error.message)
   end
 
   def test_an_unknown_style_attribute_raises_when_the_style_is_defined

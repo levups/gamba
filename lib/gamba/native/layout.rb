@@ -321,14 +321,22 @@ module Gamba
 
       OVERFLOWS = %i[shrink_to_fit shrink_to_line].freeze
       TRIMS = %i[cap].freeze
+      WRAPS = %i[balance].freeze
+      # The share of the room a narrower layout leaves that goes to its left, by alignment.
+      ALIGNED_SHARES = {left: 0, center: 0.5, right: 1, justify: 0}.freeze
+      # Halvings of the width a balanced text is wrapped at: closer than a thousandth of the box.
+      BALANCE_STEPS = 10
       # The face of a span's Prawn styles.
       FIRST_SPAN_STYLES = {[] => :normal, [:bold] => :bold, [:italic] => :italic, %i[bold italic] => :bold_italic}.freeze
       SHRINKING_NEEDS_A_HEIGHT = "overflow: :shrink_to_fit shrinks a text to the height of its box: put it in a stack or a row given a height"
 
       def initialize(fragments:, font:, font_options:, text_options:, widows: DEFAULT_WIDOWS, orphans: DEFAULT_ORPHANS, overflow: nil,
-        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, default_lang: nil, line_height: nil, prawn: nil, **)
+        min_size: nil, bookmarks: nil, hyphenate: nil, trim: nil, style: nil, default_lang: nil, line_height: nil, wrap: nil, prawn: nil, **)
         super(**)
         @prawn = prawn
+        raise ArgumentError, "wrap is #{wrap.inspect}#{Gamba::Suggestion.for(wrap, WRAPS)}: accepted wraps are #{WRAPS.map(&:inspect).join(", ")}" unless wrap.nil? || WRAPS.include?(wrap)
+
+        @balance = wrap == :balance
         check_line_height(line_height, text_options, overflow)
         raise ArgumentError, "overflow is #{overflow.inspect}#{Gamba::Suggestion.for(overflow, OVERFLOWS)}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "trim is #{trim.inspect}#{Gamba::Suggestion.for(trim, TRIMS)}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
@@ -414,7 +422,7 @@ module Gamba
           located do
             if room && shrinks?
               box(prawn, @fragments, at, width, room, **@shrink_options).render
-            elsif @measured_width == width && @measured_box.layout_reusable?
+            elsif @measured_width == width && reusable?(@measured_box)
               @measured_box.render_laid_out(at)
             else
               box(prawn, @fragments, at, width, MEASURING_HEIGHT_POINTS).render
@@ -448,7 +456,7 @@ module Gamba
 
             bookmark(prawn, cursor.y) if fragments.equal?(@fragments)
             # Most paragraphs fit whole: the lines wrapped to place them are drawn as they are.
-            if height == MEASURING_HEIGHT_POINTS && probe.layout_reusable?
+            if height == MEASURING_HEIGHT_POINTS && reusable?(probe)
               located { probe.render_laid_out(at) }
               cursor.y -= advance(probe)
               break
@@ -624,7 +632,17 @@ module Gamba
         raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
 
-      def box(prawn, fragments, at, width, height, size: line_size(prawn, width), **shrink_options)
+      # A balanced text is laid out narrower than its box, then placed in it: its lines are drawn again from there.
+      def reusable?(box)
+        !@balance && box.layout_reusable?
+      end
+
+      def box(prawn, fragments, at, width, height, size: line_size(prawn, width), balance: @balance, **shrink_options)
+        if balance
+          box_width = width
+          width = balanced_width(prawn, fragments, width, size)
+          at = [at[0] + ((box_width - width) * ALIGNED_SHARES.fetch(@text_options[:align] || :left)), at[1]]
+        end
         line_pitch = @line_height ? {leading: line_height_leading(prawn)} : {}
         sized = size ? {size:} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
@@ -645,12 +663,29 @@ module Gamba
       end
 
       def wraps?(prawn, width, size)
-        line_count = ->(box_width) { laid_out_lines(prawn, box_width, size) }
+        line_count = ->(box_width) { laid_out_lines(prawn, @fragments, box_width, size) }
         line_count.call(width) > line_count.call(MEASURING_HEIGHT_POINTS)
       end
 
-      def laid_out_lines(prawn, width, size)
-        box = box(prawn, @fragments, [0, 0], width, MEASURING_HEIGHT_POINTS, size:)
+      # As CSS's text-wrap: balance, the narrowest width that wraps the text in no more lines than its box does, so
+      # that they come out about as wide.
+      def balanced_width(prawn, fragments, width, size)
+        (@balanced_width_by_width ||= {})[[fragments, width, size]] ||= begin
+          line_count = laid_out_lines(prawn, fragments, width, size)
+          narrowest = 0
+          widest = width
+          if line_count > 1
+            BALANCE_STEPS.times do
+              middle = (narrowest + widest) / 2.0
+              (laid_out_lines(prawn, fragments, middle, size) <= line_count) ? widest = middle : narrowest = middle
+            end
+          end
+          widest
+        end
+      end
+
+      def laid_out_lines(prawn, fragments, width, size)
+        box = box(prawn, fragments, [0, 0], width, MEASURING_HEIGHT_POINTS, size:, balance: false)
         located { box.render(dry_run: true, keep_layout: true) }
         box.line_bottoms.size
       end
@@ -1574,13 +1609,13 @@ module Gamba
 
     # Named text attributes, and what they come to for Prawn once a call's own are added.
     class Styles
-      TEXT_ATTRIBUTES = %i[font size weight italic color align leading line_height inline_format widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      TEXT_ATTRIBUTES = %i[font size weight italic color align leading line_height inline_format wrap widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # The span attribute each style of Prawn's inline format comes to.
       INLINE_STYLES = {bold: {weight: :bold}, italic: {italic: true}, underline: {underline: true}}.freeze
       # What Prawn's inline format gives that no span holds: <strikethrough>, <sub>, <sup>, an anchor, a local link.
       INLINE_UNSUPPORTED = %i[local anchor character_spacing].freeze
       # Attributes of the paragraph's place on the page, not of its glyphs: the layout reads them, Prawn does not.
-      LAYOUT_ATTRIBUTES = %i[line_height widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      LAYOUT_ATTRIBUTES = %i[line_height wrap widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # What a span of a text can change: its glyphs, not its lines.
       SPAN_ATTRIBUTES = %i[text font size weight italic color link underline].freeze
       # Prawn's styles of a fragment, by the face they draw it in.
