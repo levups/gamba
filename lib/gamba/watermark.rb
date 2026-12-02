@@ -104,7 +104,8 @@ module Gamba
 
     # Fallback fonts do not apply to the watermark: a character its font lacks would be an empty box.
     def ensure_glyphs_present(font)
-      missing = @text.each_grapheme_cluster.uniq.reject { _1.match?(/\s/) || font.glyph_present?(_1) }
+      missing = @text.each_grapheme_cluster.reject { _1.match?(/\s/) || font.glyph_present?(_1) }
+      missing.uniq!
       raise Prawn::Errors::IncompatibleStringEncoding, "#{missing.join.inspect} has no glyph in #{font.name}" if missing.any?
     end
 
