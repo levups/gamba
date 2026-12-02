@@ -498,13 +498,13 @@ module Gamba
         return unless line_height
         raise ArgumentError, "line_height is #{line_height.inspect}: give a ratio of the size, above 0, such as 1.4" unless line_height.is_a?(Numeric) && line_height.finite? && line_height.positive?
         raise ArgumentError, "line_height and leading exclude each other: the line pitch is told once" if text_options.key?(:leading)
-        raise ArgumentError, "line_height is a ratio of the text's size, which overflow: #{overflow.inspect} changes: give leading instead" if overflow
+        raise ArgumentError, "line_height is a ratio of the text's size, which overflow: :shrink_to_fit changes: give leading instead" if overflow == :shrink_to_fit
       end
 
       # CSS's line-height is the whole pitch of a line, Prawn's leading the space added below the font's own height:
-      # that of the text's face at its size, as its lines are drawn.
-      def line_height_leading(prawn)
-        size = @text_options[:size] || prawn.font_size
+      # that of the text's face at its size, or the size it shrank to on one line, as its lines are drawn.
+      def line_height_leading(prawn, size)
+        size ||= @text_options[:size] || prawn.font_size
         face = prawn.font.family ? prawn.find_font(prawn.font.family, style: @text_options[:style] || :normal) : prawn.font
         (@line_height * size) - face.height_at(size)
       end
@@ -644,7 +644,7 @@ module Gamba
           width = balanced_width(prawn, fragments, width, size)
           at = [at[0] + ((box_width - width) * ALIGNED_SHARES.fetch(@text_options[:align] || :left)), at[1]]
         end
-        line_pitch = @line_height ? {leading: line_height_leading(prawn)} : {}
+        line_pitch = @line_height ? {leading: line_height_leading(prawn, size)} : {}
         sized = size ? {size:} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
           **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback)
@@ -1833,7 +1833,7 @@ module Gamba
         self.class.check_cell(attributes)
         lang_given = attributes.key?(:lang) || named(style).key?(:lang)
         own_lang = attributes.fetch(:lang) { named(style)[:lang] }
-        attributes = {**@attributes_by_name.fetch(DEFAULT_STYLE, {}), **named(style), **attributes}
+        attributes = merged_attributes(@attributes_by_name.fetch(DEFAULT_STYLE, {}), named(style), attributes)
         layout = attributes.slice(*LAYOUT_ATTRIBUTES)
         layout[:lang] = own_lang
         layout[:default_lang] = default_lang unless lang_given
@@ -1905,6 +1905,13 @@ module Gamba
 
         options = [("weight: :bold" if bold), ("italic: true" if italic)].compact.join(", ")
         [family, in_table ? "with #{options} in its columns" : "with #{options}"]
+      end
+
+      # The :default style's, then the named style's, then the call's. The line pitch, leading or line_height, is one:
+      # the last of them to tell it wins, its other name dropped.
+      def merged_attributes(*layers)
+        pitch = layers.reverse.find { _1.key?(:leading) || _1.key?(:line_height) } || {}
+        {**layers.reduce({}, :merge).except(:leading, :line_height), **pitch.slice(:leading, :line_height)}
       end
 
       # A value a style holds names the style when it is refused.

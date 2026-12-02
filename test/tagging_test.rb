@@ -42,6 +42,29 @@ class TaggingTest < Minitest::Test
     end
   end
 
+  # What used to be measured or drawn through document.prawn, which PDF/UA refuses, in one tagged document.
+  def test_the_native_calls_in_place_of_measuring_and_drawing_pass_pdf_ua_1_and_pdf_a_3a
+    document = Gamba.document(**TAGGED) do |yielded|
+      yielded.register_font "DejaVu", normal: "#{DATA_DIRECTORY}/fonts/DejaVuSans.ttf", bold: "#{DATA_DIRECTORY}/fonts/DejaVuSans-Bold.ttf"
+      yielded.style :default, font: "DejaVu", line_height: 1.4
+      yielded.missing_glyphs { "?" }
+      yielded.text "Quarterly report 翻", role: :h1, size: 18, overflow: :shrink_to_line
+      yielded.row(valign: :stretch, min_height: 30) do |row|
+        row.text "Wireless loudspeaker with its wall bracket", wrap: :balance
+        row.stack(width: 80, valign: :center, background: "eeeeee") { _1.text "1 234 €", width: :fit }
+      end
+      yielded.table [{label: "Order", value: "2026-0042"}], columns: {label: {width: :fit, min_width: 100}, value: {}}
+      yielded.columns(count: 2, gap: [6, 20]) do |columns|
+        columns.text "Payment <b>due today</b>, by bank transfer", inline_format: true
+        columns.text "Goods remain ours until paid in full."
+      end
+      yielded.canvas { _1.rectangle [36, 700], 100, 50, dash: 1 }
+    end
+
+    assert_valid "ua1", document.to_s
+    assert_valid "3a", document.to_s
+  end
+
   def test_a_bench_standard_is_one_the_bench_knows
     assert_raises(KeyError) { NativeBench.render("", "invoice.rb", "pdf_x") }
   end

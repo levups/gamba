@@ -36,6 +36,25 @@ class NativeLineHeightTest < Minitest::Test
     assert_same_pages prawn.render, native.to_s
   end
 
+  def test_the_pitch_a_call_tells_wins_over_the_one_its_style_tells
+    styled = Gamba.document(margin: 36) do |document|
+      document.style :default, line_height: 1.6
+      document.text WORDS, leading: 4
+    end
+    plain = Gamba.document(margin: 36) { |document| document.text WORDS, leading: 4 }
+
+    assert_empty Gamba::PdfCheck.page_differences(plain.to_s, styled.to_s)
+  end
+
+  def test_a_text_that_shrinks_to_one_line_takes_its_line_height_at_the_size_it_shrank_to
+    words = "Alice ships the order today, Bob signs\nThe invoice follows by mail"
+    shrunk, sized = [{size: 20, overflow: :shrink_to_line, min_size: 8}, {size: shrunk_size(words, 20)}].map do |attributes|
+      Gamba.document(margin: 36) { |document| document.row { _1.text words, width: 200, line_height: 1.5, **attributes } }.to_s
+    end
+
+    assert_empty Gamba::PdfCheck.page_differences(sized, shrunk)
+  end
+
   def test_a_line_height_raises_when_it_is_no_ratio_or_the_pitch_is_told_twice
     {
       {line_height: 0} => "line_height is 0: give a ratio of the size, above 0, such as 1.4",
@@ -50,6 +69,13 @@ class NativeLineHeightTest < Minitest::Test
   end
 
   private
+
+  # Half a point at a time, until its widest line holds in 200 pt: as the text box measures it, kerned.
+  def shrunk_size(words, size)
+    pdf = Prawn::Document.new
+    size -= 0.5 while words.lines.map(&:chomp).any? { pdf.width_of(_1, size:, kerning: true) > 200 }
+    size
+  end
 
   def assert_same_pages(expected, actual, message = nil)
     differences = Gamba::PdfCheck.page_differences(expected, actual)
