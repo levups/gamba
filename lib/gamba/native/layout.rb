@@ -319,7 +319,7 @@ module Gamba
       DEFAULT_ROLE = :p
       KIND = "a text"
 
-      OVERFLOWS = %i[shrink_to_fit].freeze
+      OVERFLOWS = %i[shrink_to_fit shrink_to_line].freeze
       TRIMS = %i[cap].freeze
       # The face of a span's Prawn styles.
       FIRST_SPAN_STYLES = {[] => :normal, [:bold] => :bold, [:italic] => :italic, %i[bold italic] => :bold_italic}.freeze
@@ -332,7 +332,7 @@ module Gamba
         check_line_height(line_height, text_options, overflow)
         raise ArgumentError, "overflow is #{overflow.inspect}#{Gamba::Suggestion.for(overflow, OVERFLOWS)}: accepted overflows are #{OVERFLOWS.map(&:inspect).join(", ")}" unless overflow.nil? || OVERFLOWS.include?(overflow)
         raise ArgumentError, "trim is #{trim.inspect}#{Gamba::Suggestion.for(trim, TRIMS)}: accepted trims are #{TRIMS.map(&:inspect).join(", ")}" unless trim.nil? || TRIMS.include?(trim)
-        raise ArgumentError, "trim: :cap measures a text at its own size: it cannot shrink with overflow: :shrink_to_fit" if trim && overflow
+        raise ArgumentError, "trim: :cap measures a text at its own size: it cannot shrink with overflow: #{overflow.inspect}" if trim && overflow
         raise ArgumentError, "min_size is #{min_size.inspect}: give a size in points, above 0" if min_size && !(min_size.is_a?(Numeric) && min_size.finite? && min_size.positive?)
         check_hyphenate(hyphenate)
         check_lang(default_lang)
@@ -344,7 +344,8 @@ module Gamba
         @text_options = text_options
         @widows = lines_option(:widows, widows)
         @orphans = lines_option(:orphans, orphans)
-        @shrink_options = {overflow:, min_font_size: min_size}.compact if overflow
+        @shrink_options = {overflow:, min_font_size: min_size}.compact if overflow == :shrink_to_fit
+        @line_min_size = min_size || Prawn::Text::Formatted::Box::DEFAULT_MINIMUM_FONT_SIZE if overflow == :shrink_to_line
         @hyphenate = hyphenate
         @trim = trim
         @style = style
@@ -623,10 +624,35 @@ module Gamba
         raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
 
-      def box(prawn, fragments, at, width, height, **shrink_options)
+      def box(prawn, fragments, at, width, height, size: line_size(prawn, width), **shrink_options)
         line_pitch = @line_height ? {leading: line_height_leading(prawn)} : {}
+        sized = size ? {size:} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
-          **line_pitch, **shrink_options}).extend(AutomaticFallback)
+          **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback)
+      end
+
+      # With overflow: :shrink_to_line, the size at which none of its lines wraps at this width, half a point at a
+      # time as Prawn's shrink_to_fit, down to min_size: there, it wraps.
+      def line_size(prawn, width)
+        return unless @line_min_size
+
+        (@line_size_by_width ||= {})[width] ||= begin
+          size = @text_options[:size] || prawn.font_size
+          step = Prawn::Text::Formatted::Box::SHRINK_STEP
+          size = [size - step, @line_min_size].max while size > @line_min_size && wraps?(prawn, width, size)
+          size
+        end
+      end
+
+      def wraps?(prawn, width, size)
+        line_count = ->(box_width) { laid_out_lines(prawn, box_width, size) }
+        line_count.call(width) > line_count.call(MEASURING_HEIGHT_POINTS)
+      end
+
+      def laid_out_lines(prawn, width, size)
+        box = box(prawn, @fragments, [0, 0], width, MEASURING_HEIGHT_POINTS, size:)
+        located { box.render(dry_run: true, keep_layout: true) }
+        box.line_bottoms.size
       end
 
       # What Prawn's text moves the cursor by: the lines, and the gap that separates the last one from what follows.

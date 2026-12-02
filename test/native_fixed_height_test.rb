@@ -224,7 +224,7 @@ class NativeFixedHeightTest < Minitest::Test
       "radius is NaN: give a radius in points, 0 or more" => -> { _1.stack(radius: Float::NAN) {} },
       "height is Infinity: give a height in points, above 0" => -> { _1.stack(height: Float::INFINITY) {} },
       "padding leaves no room in a height of 20 pt: its top and bottom are 20 pt" => -> { _1.stack(height: 20, padding: 10) {} },
-      "overflow is :truncate: accepted overflows are :shrink_to_fit" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :truncate } },
+      "overflow is :truncate: accepted overflows are :shrink_to_fit, :shrink_to_line" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :truncate } },
       "min_size is Infinity: give a size in points, above 0" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :shrink_to_fit, min_size: Float::INFINITY } },
       "min_size is 0: give a size in points, above 0" => -> { _1.stack(height: 10) { |stack| stack.text "A", overflow: :shrink_to_fit, min_size: 0 } },
       "#{Gamba::Layout::Text::SHRINKING_NEEDS_A_HEIGHT}, not on the document" => -> { _1.text "A", overflow: :shrink_to_fit },
