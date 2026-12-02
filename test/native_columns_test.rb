@@ -9,23 +9,26 @@ class NativeColumnsTest < Minitest::Test
   CHILD_GAP = 6
   COLUMN_GAP = 20
 
+  # Among cuts whose tallest column is as short, the earliest: [1, 1, 1, 1] in 3 columns is [1], [1], [1, 1].
   def test_children_are_cut_in_order_into_the_columns_whose_tallest_is_shortest
-    [1, 2, 3, 8, 10].each do |count|
+    [LINE_COUNTS, [1, 1, 1, 1], [2, 1, 1, 2, 1]].product([1, 2, 3, 8, 10]).each do |line_counts, count|
+      paragraphs = paragraphs(line_counts)
+      split = best_split(line_counts, count)
       columns = Gamba.document(margin: 36) do |document|
         document.columns(count:, gap: [CHILD_GAP, COLUMN_GAP]) { |column| paragraphs.each { column.text _1 } }
         document.text "Below"
       end
       expected = Gamba.document(margin: 36) do |document|
         document.row(gap: COLUMN_GAP) do |row|
-          best_split(count).each { |children| row.stack(gap: CHILD_GAP) { |stack| children.each { stack.text _1 } } }
-          (count - best_split(count).size).times { row.stack { nil } }
+          split.each { |children| row.stack(gap: CHILD_GAP) { |stack| children.each { stack.text paragraphs[_1] } } }
+          (count - split.size).times { row.stack { nil } }
         end
         document.text "Below"
       end
 
       differences = Gamba::PdfCheck.page_differences(expected.to_s, columns.to_s)
 
-      assert_empty differences, "#{count} columns: the pages differ:\n#{differences.join("\n")}"
+      assert_empty differences, "#{line_counts.inspect} in #{count} columns: the pages differ:\n#{differences.join("\n")}"
     end
   end
 
@@ -55,20 +58,20 @@ class NativeColumnsTest < Minitest::Test
 
   private
 
-  def paragraphs
-    LINE_COUNTS.each_with_index.map { |lines, index| Array.new(lines) { "Paragraph #{index + 1}, line #{_1 + 1} of #{lines}" }.join("\n") }
+  def paragraphs(line_counts = LINE_COUNTS)
+    line_counts.each_with_index.map { |lines, index| Array.new(lines) { "Paragraph #{index + 1}, line #{_1 + 1} of #{lines}" }.join("\n") }
   end
 
-  # Brute force over every way to cut the paragraphs in order: each line is as high, so line counts compare heights.
-  def best_split(count)
-    count = [count, LINE_COUNTS.size].min
+  # The paragraphs' indexes in each column, by brute force over every way to cut them in order, cuts in increasing
+  # order so that min_by keeps the earliest among equals. Each line is as high: line counts compare heights.
+  def best_split(line_counts, count)
+    count = [count, line_counts.size].min
     line_height = Prawn::Document.new.font.height
-    splits = (1...LINE_COUNTS.size).to_a.combination(count - 1).map do |cuts|
-      [0, *cuts, LINE_COUNTS.size].each_cons(2).map { |first, last| (first...last).to_a }
+    splits = (1...line_counts.size).to_a.combination(count - 1).map do |cuts|
+      [0, *cuts, line_counts.size].each_cons(2).map { |first, last| (first...last).to_a }
     end
-    best = splits.min_by do |split|
-      split.map { |indexes| (indexes.sum { LINE_COUNTS[_1] } * line_height) + (CHILD_GAP * (indexes.size - 1)) }.max
+    splits.min_by do |split|
+      split.map { |indexes| (indexes.sum { line_counts[_1] } * line_height) + (CHILD_GAP * (indexes.size - 1)) }.max
     end
-    best.map { |indexes| indexes.map { paragraphs[_1] } }
   end
 end

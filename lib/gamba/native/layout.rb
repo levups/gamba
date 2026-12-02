@@ -1679,34 +1679,41 @@ module Gamba
         (@split_by_width ||= {})[width] ||= begin
           column_width = column_width(width)
           heights = @children.map { _1.height(prawn, column_width) }
-          tallest_by_cut = tallest_columns(heights, [@count, heights.size].min)
-          cut_children(tallest_by_cut, heights.size, [@count, heights.size].min)
+          column_count = [@count, heights.size].min
+          spans = column_spans(heights)
+          cut_children(spans, tallest_columns(spans, heights.size, column_count), column_count)
         end
       end
 
-      # tallest[columns][end]: the tallest column of the best cut of the first `end` children into `columns` columns,
-      # and where its last column starts.
-      def tallest_columns(heights, column_count)
+      # spans[first][last]: how high the children from first to last, excluded, are in one column.
+      def column_spans(heights)
         sums = heights.each_with_object([0]) { |height, running| running << running.last + height }
-        span = ->(first, last) { sums[last] - sums[first] + (@gap * (last - first - 1)) }
-        tallest = [[[0, 0]] + Array.new(heights.size) { [Float::INFINITY, 0] }]
-        (1..column_count).each do |columns|
-          tallest << (0..heights.size).map do |last|
-            next [Float::INFINITY, 0] if last < columns
+        Array.new(heights.size + 1) do |first|
+          Array.new(heights.size + 1) { |last| (last > first) ? sums[last] - sums[first] + (@gap * (last - first - 1)) : 0 }
+        end
+      end
 
-            (columns - 1...last).map { |first| [[tallest[columns - 1][first][0], span.call(first, last)].max, first] }.min_by(&:first)
+      # tallest[columns][first]: the tallest column of the best cut of the children from first on into `columns`.
+      def tallest_columns(spans, child_count, column_count)
+        # No column holds nothing but the empty rest.
+        tallest = [Array.new(child_count + 1) { (_1 == child_count) ? 0 : Float::INFINITY }]
+        (1..column_count).each do |columns|
+          tallest << (0..child_count).map do |first|
+            lasts = (first + 1..child_count - columns + 1)
+            lasts.none? ? Float::INFINITY : lasts.map { |last| [spans[first][last], tallest[columns - 1][last]].max }.min
           end
         end
         tallest
       end
 
-      def cut_children(tallest, child_count, column_count)
-        last = child_count
-        columns = column_count.downto(1).map do |column|
-          first = tallest[column][last][1]
-          @children[first...last].tap { last = first }
+      # Column after column, the earliest cut that keeps the best tallest column.
+      def cut_children(spans, tallest, column_count)
+        first = 0
+        column_count.downto(1).map do |columns|
+          best = tallest[columns][first]
+          last = (first + 1..@children.size - columns + 1).find { [spans[first][_1], tallest[columns - 1][_1]].max <= best }
+          @children[first...last].tap { first = last }
         end
-        columns.reverse!
       end
     end
 
