@@ -13,6 +13,7 @@ Gamba:
   ".split": [req pdf, key every]
 Gamba::Document:
   "#barcode": [req data, keyrest options]
+  "#columns": [keyreq count, keyrest options]
   "#data_matrix": [req data, keyrest options]
   "#draw": [req component]
   "#factur_x": [req invoice, key profile, key rules, key filename, key description]
@@ -41,6 +42,7 @@ Gamba::Document:
 # What a stack, a row and a grid answer inside their block; the rest of the class is how they are measured and placed.
 Gamba::Layout::Container:
   "#barcode": [req data, keyrest options]
+  "#columns": [keyreq count, keyrest options]
   "#data_matrix": [req data, keyrest options]
   "#draw": [req component]
   "#grid": [keyreq columns, keyrest options]

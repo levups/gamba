@@ -1095,6 +1095,13 @@ module Gamba
         add(container)
       end
 
+      # Children spread over count columns, as even as can be, each child whole.
+      def columns(count:, **options)
+        container = Columns.new(@styles, count:, **options)
+        yield container
+        add(container)
+      end
+
       # Draws anything that answers call(builder): a document is made of small objects, each tested alone.
       def draw(component)
         component.call(self)
@@ -1577,6 +1584,114 @@ module Gamba
 
           Array.new(@children.size, (width - gaps) / @columns.to_f)
         end
+      end
+    end
+
+    # Children spread in their order over `count` columns as wide as one another, each child whole, the columns as
+    # even as can be: the tallest is as short as it gets, as CSS's balanced columns with break-inside: avoid. It
+    # moves to the next page whole. gap is one number, or [between children, between columns].
+    class Columns < Container
+      OPTIONS = (Container::OPTIONS + %i[count]).freeze
+
+      def initialize(styles, count:, gap: 0, **options)
+        raise ArgumentError, "count is #{count.inspect}: give the number of columns, 1 or more" unless count.is_a?(Integer) && count.positive?
+
+        Styles.check_options(options, OPTIONS)
+        @child_gap, @column_gap = column_gaps(gap)
+        @count = count
+        super(styles, gap: @child_gap, **options)
+      end
+
+      def paint(prawn, left, top, width, stretched_height = nil)
+        decorate(prawn, left, top, width, @fixed_height || stretched_height || height(prawn, width))
+        column_width = column_width(width)
+        split(prawn, width).each_with_index do |children, index|
+          child_left = left + @padding_left + (index * (column_width + @column_gap))
+          child_top = top - @padding_top
+          children.each do |child|
+            child.paint_tagged(prawn, child_left, child_top, column_width)
+            child_top -= child.height(prawn, column_width) + @gap
+          end
+        end
+      end
+
+      private
+
+      def add(node)
+        raise ArgumentError, "width and grow mean nothing in columns: they share its width equally" if node.width || node.grow
+        raise ArgumentError, "#{Text::SHRINKING_NEEDS_A_HEIGHT}, not in columns" if node.shrinks?
+
+        super
+      end
+
+      def measure(prawn, width)
+        content_height = split(prawn, width).map { column_height(prawn, width, _1) }.max || 0
+        if @fixed_height
+          check_fixed_height(content_height)
+          return @fixed_height
+        end
+
+        at_least_min_height(@padding_top + @padding_bottom + content_height)
+      end
+
+      def description
+        with_role(@fixed_height ? "columns given a height" : "columns")
+      end
+
+      def column_gaps(gap)
+        case gap
+        in Numeric then [gap, gap]
+        in [Numeric => child_gap, Numeric => column_gap] then [child_gap, column_gap]
+        else raise ArgumentError, "gap is #{gap.inspect}: give one number, or [between children, between columns]"
+        end
+      end
+
+      def column_width(width)
+        column_width = (inner_width(width) - (@column_gap * (@count - 1))) / @count.to_f
+        raise Prawn::Errors::CannotFit, "the gaps of #{description} take #{(@column_gap * (@count - 1)).to_f.round(1)} pt of its #{inner_width(width).to_f.round(1)} pt" unless column_width.positive?
+
+        column_width
+      end
+
+      def column_height(prawn, width, children)
+        column_width = column_width(width)
+        children.sum { _1.height(prawn, column_width) } + (@gap * [children.size - 1, 0].max)
+      end
+
+      # The children of each column: of the ways to cut them in order, the one whose tallest column is the shortest,
+      # the earliest cuts among equals.
+      def split(prawn, width)
+        (@split_by_width ||= {})[width] ||= begin
+          column_width = column_width(width)
+          heights = @children.map { _1.height(prawn, column_width) }
+          tallest_by_cut = tallest_columns(heights, [@count, heights.size].min)
+          cut_children(tallest_by_cut, heights.size, [@count, heights.size].min)
+        end
+      end
+
+      # tallest[columns][end]: the tallest column of the best cut of the first `end` children into `columns` columns,
+      # and where its last column starts.
+      def tallest_columns(heights, column_count)
+        sums = heights.each_with_object([0]) { |height, running| running << running.last + height }
+        span = ->(first, last) { sums[last] - sums[first] + (@gap * (last - first - 1)) }
+        tallest = [[[0, 0]] + Array.new(heights.size) { [Float::INFINITY, 0] }]
+        (1..column_count).each do |columns|
+          tallest << (0..heights.size).map do |last|
+            next [Float::INFINITY, 0] if last < columns
+
+            (columns - 1...last).map { |first| [[tallest[columns - 1][first][0], span.call(first, last)].max, first] }.min_by(&:first)
+          end
+        end
+        tallest
+      end
+
+      def cut_children(tallest, child_count, column_count)
+        last = child_count
+        columns = column_count.downto(1).map do |column|
+          first = tallest[column][last][1]
+          @children[first...last].tap { last = first }
+        end
+        columns.reverse!
       end
     end
 
