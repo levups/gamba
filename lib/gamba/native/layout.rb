@@ -1044,7 +1044,7 @@ module Gamba
     class Container < Node
       include Builder
 
-      OPTIONS = (Node::OPTIONS + %i[height valign gap padding background border_width border_color radius]).freeze
+      OPTIONS = (Node::OPTIONS + %i[height min_height valign gap padding background border_width border_color radius]).freeze
       DEFAULT_BORDER_COLOR = "000000"
       # The share of the room left by the content that goes above it, by vertical alignment.
       VERTICAL_SHARES = {top: 0, center: 0.5, bottom: 1}.freeze
@@ -1052,14 +1052,17 @@ module Gamba
       ROLES = %i[list list_item figure artifact].freeze
       KIND = "a container"
 
-      def initialize(styles, height: nil, valign: :top, gap: 0, padding: 0, background: nil, border_width: nil, border_color: nil, radius: nil, **)
+      def initialize(styles, height: nil, min_height: nil, valign: :top, gap: 0, padding: 0, background: nil, border_width: nil, border_color: nil, radius: nil, **)
         super(**)
         raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" if height && !(height.is_a?(Numeric) && height.finite? && height.positive?)
+        raise ArgumentError, "min_height is #{min_height.inspect}: give a height in points, above 0" if min_height && !(min_height.is_a?(Numeric) && min_height.finite? && min_height.positive?)
+        raise ArgumentError, "height and min_height exclude each other: a box keeps its height, or grows past its least one" if height && min_height
         raise ArgumentError, "valign is #{valign.inspect}#{Gamba::Suggestion.for(valign, VERTICAL_SHARES.keys)}: accepted alignments are #{VERTICAL_SHARES.keys.map(&:inspect).join(", ")}" unless VERTICAL_SHARES.key?(valign)
         raise ArgumentError, "radius is #{radius.inspect}: give a radius in points, 0 or more" if radius && !(radius.is_a?(Numeric) && radius.finite? && !radius.negative?)
 
         @styles = styles
         @fixed_height = height
+        @min_height = min_height
         @valign = valign
         @gap = gap
         @padding_top, @padding_right, @padding_bottom, @padding_left = edges(padding)
@@ -1153,6 +1156,16 @@ module Gamba
         height - @padding_top - @padding_bottom
       end
 
+      # The height its content is aligned in: told, stretched to a line of a grid, or its min_height while its
+      # content is shorter. Taller, the content fills the box, as it does one without a height.
+      def box_height(prawn, width, stretched_height)
+        @fixed_height || stretched_height || (@min_height if @min_height && height(prawn, width) <= @min_height)
+      end
+
+      def at_least_min_height(height)
+        @min_height ? [height, @min_height].max : height
+      end
+
       def vertical_offset(box_height, content_height)
         (inner_height(box_height) - content_height) * VERTICAL_SHARES.fetch(@valign)
       end
@@ -1192,7 +1205,7 @@ module Gamba
       # In a line of a grid, the background and the border reach down to the bottom of the line, unless the stack
       # has a height of its own.
       def paint(prawn, left, top, width, stretched_height = nil)
-        box_height = @fixed_height || stretched_height
+        box_height = box_height(prawn, width, stretched_height)
         decorate(prawn, left, top, width, box_height || height(prawn, width))
         room = shrinking_room(prawn, width)
         child_top = top - @padding_top
@@ -1291,12 +1304,12 @@ module Gamba
           return @fixed_height
         end
 
-        @padding_top + @padding_bottom + (@gap * [@children.size - 1, 0].max) +
-          @children.sum { |child| child.height(prawn, child_width(child, width)) }
+        at_least_min_height(@padding_top + @padding_bottom + (@gap * [@children.size - 1, 0].max) +
+          @children.sum { |child| child.height(prawn, child_width(child, width)) })
       end
 
       def kept_whole?
-        @keep_together || @fixed_height
+        @keep_together || @fixed_height || @min_height
       end
 
       def moves_whole?(prawn, width, page_height)
@@ -1358,7 +1371,7 @@ module Gamba
       end
 
       def paint(prawn, left, top, width, stretched_height = nil)
-        box_height = @fixed_height || stretched_height
+        box_height = box_height(prawn, width, stretched_height)
         decorate(prawn, left, top, width, box_height || height(prawn, width))
         child_left = left + @padding_left
         paint_children(prawn, child_left, top, width, box_height)
@@ -1390,7 +1403,7 @@ module Gamba
           height = child.height(prawn, widths[index])
           tallest = height if height > tallest
         end
-        @padding_top + @padding_bottom + tallest
+        at_least_min_height(@padding_top + @padding_bottom + tallest)
       end
 
       # Side by side, each text that shrinks has all the row's height.
