@@ -67,6 +67,11 @@ module Gamba
       add(Layout::Text.new(**@styles.text_arguments(content, style, attributes)))
     end
 
+    # How wide the text would be drawn, its widest line unwrapped, in points: the width width: :fit gives it in a row.
+    def text_width(content, style: nil, **attributes)
+      Layout::Text.new(width: :fit, prawn: @prawn, **@styles.text_arguments(content, style, attributes)).width
+    end
+
     # What follows starts at the top of a new page, the boxes waiting for a next one placed first.
     def page_break
       prawn.start_new_page
