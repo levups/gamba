@@ -26,7 +26,7 @@ class LayoutFuzzTest < Minitest::Test
   # Each stack kept together as it is flowed: whether it fits on an empty page, and the ids of what it holds.
   module KeptStacks
     class << self
-      attr_accessor :recorded
+      attr_accessor :recorded, :repeated
     end
 
     def flow(prawn, cursor, left, width)
@@ -48,6 +48,15 @@ class LayoutFuzzTest < Minitest::Test
     end
   end
   Gamba::Layout::Stack.prepend(KeptStacks)
+
+  # The ids of each stack's header drawn again on the pages the stack goes on to: there by design, not split.
+  module RepeatedHeaders
+    def initialize(prawn, header, *)
+      KeptStacks.repeated&.concat(KeptStacks.ids(header))
+      super
+    end
+  end
+  Gamba::Layout::HeaderBounds.prepend(RepeatedHeaders)
 
   def test_random_box_trees_are_placed_within_the_margins_without_overlaps
     FileUtils.rm_rf(DIRECTORY)
@@ -110,10 +119,13 @@ class LayoutFuzzTest < Minitest::Test
 
   def problem(source)
     KeptStacks.recorded = []
+    KeptStacks.repeated = []
     document = eval(source, binding, "tree.rb") # rubocop:disable Security/Eval
     pdf = document.to_s
     kept = KeptStacks.recorded
+    repeated = KeptStacks.repeated
     KeptStacks.recorded = nil
+    KeptStacks.repeated = nil
     return "rendered twice, the bytes differ" unless eval(source, binding, "tree.rb").to_s == pdf # rubocop:disable Security/Eval
 
     pages = trace(pdf)
@@ -125,20 +137,21 @@ class LayoutFuzzTest < Minitest::Test
       overlap = runs.combination(2).find { |(_, first), (_, second)| overlap?(first, second) }
       return "page #{page_index + 1}: #{overlap.map(&:first).inspect} overlap" if overlap
     end
-    split_kept_stack(kept, pages)
+    split_kept_stack(kept, repeated, pages)
   rescue Prawn::Errors::CannotFit
     :refused
   ensure
     KeptStacks.recorded = nil
+    KeptStacks.repeated = nil
   end
 
-  def split_kept_stack(kept, pages)
+  def split_kept_stack(kept, repeated, pages)
     page_numbers_by_id = Hash.new { |hash, id| hash[id] = [] }
     pages.each_with_index do |(_paths, runs), page_index|
       runs.each { |text, _box| text.scan(/\b[tc]\d{4}\b/) { page_numbers_by_id[_1] |= [page_index + 1] } }
     end
     kept.each do |fits, ids|
-      page_numbers = ids.flat_map { page_numbers_by_id[_1] }.uniq.sort
+      page_numbers = (ids - repeated).flat_map { page_numbers_by_id[_1] }.uniq.sort
       return "a stack kept together, fitting a page, is split over pages #{page_numbers}: #{ids.first(5)}" if fits && page_numbers.size > 1
     end
     nil

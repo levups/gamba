@@ -80,6 +80,7 @@ class LayoutTrees
     options << ", border_width: #{[0.5, 1, 2].sample(random: @random)}" if chance(0.3)
     options << ", keep_together: true" if kind != :row && chance(inline ? 0.1 : 0.2)
     options << ", keep_with_next: true" if chance(0.15)
+    options << ", header: true" if kind == :stack && chance(0.2)
     options
   end
 
