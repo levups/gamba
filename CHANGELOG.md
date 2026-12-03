@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [4.2.0] — 2026-12-03
+
+A native document lays out, styles and draws without reaching for `document.prawn`: no more text measured by hand, and nothing drawn that PDF/UA refuses.
+
+**New**
+- `line_height:` gives a text the pitch of its lines as a ratio of its size, as CSS's `line-height`. What a call tells, `leading` or `line_height`, wins over its style's.
+- `width: :fit` sizes a text in a row to its widest line, and `document.text_width` gives that width, measured through the document's styles and fonts.
+- `min_height:` keeps a stack or a row at least that high, its content aligned in it, and lets it grow past it.
+- `valign: :stretch` draws each container of a row as high as the row, as CSS's `align-items: stretch`.
+- `overflow: :shrink_to_line` shrinks a text until it holds on one line, down to `min_size`, where it wraps; it needs no height, and works with `trim: :cap`.
+- `wrap: :balance` wraps a text in lines about as wide as one another, as CSS's `text-wrap: balance`.
+- `inline_format: true` reads Prawn's tags (`<b>`, `<i>`, `<u>`, `<color>`, `<font>`, `<link>`, `<a>`) into spans, a tag adding to the text's weight and slant; one no span holds raises.
+- `columns(count:)` spreads its children, each whole, over balanced columns.
+- A table column takes `width: :fit`, its widest cell, and `min_width:`.
+- `document.canvas` draws lines and rectangles at fixed places on the page, dashed or transparent, as artifacts of a tagged document.
+- `document.missing_glyphs { |character| … }` draws a replacement for a character no font has, instead of raising, once per character.
+
+**Fixed**
+- A table in a document of Gamba's own placed its text by Prawn's default 12 pt size, not its `:default` style's. Its text now moves, by a few tenths of a point, in a document whose `:default` style gives another size; one that gives none, and tables in Prawn code with `gamba` blocks, draw as before.
+
 ## [4.1.1] — 2026-12-02
 
 A watermark raises when its font cannot draw one of its characters, as the guide says, instead of drawing an empty box.
@@ -288,7 +308,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/levups/gamba/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/levups/gamba/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/levups/gamba/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/levups/gamba/compare/v3.4.0...v4.0.0
