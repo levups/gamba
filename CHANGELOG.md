@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [4.3.0] — 2026-12-03
+
+A list that runs over several pages keeps its title on each of them.
+
+**New**
+- `stack(header: true)` draws the stack's first box again at the top of each page the stack goes on to, as a table does its header row, with the stack's `gap` below it. The header goes to the next page with the start of what follows it; in a tagged document its copies are artifacts and its headings are bookmarked once. A header leaving no room under it raises `CannotFit`.
+
 ## [4.2.0] — 2026-12-03
 
 A native document lays out, styles and draws without reaching for `document.prawn`: no more text measured by hand, and nothing drawn that PDF/UA refuses.
@@ -308,7 +315,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/levups/gamba/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/levups/gamba/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/levups/gamba/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/levups/gamba/compare/v4.0.0...v4.1.0
