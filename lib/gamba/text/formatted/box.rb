@@ -151,6 +151,19 @@ module Gamba
             fragment.baseline = y
             return unless @inked
 
+            target = fragment.link || fragment.anchor || fragment.local
+            return ink_fragment(fragment, x, y, word_spacing) unless target
+
+            @document.tag_link(target, fragment.text) { ink_fragment(fragment, x, y, word_spacing) }
+          end
+
+          def valid_options
+            VALID_OPTIONS
+          end
+
+          private
+
+          def ink_fragment(fragment, x, y, word_spacing)
             fragment.callback_objects.each { |callback| callback.render_behind(fragment) if callback.respond_to?(:render_behind) }
             map_soft_hyphen(fragment) if @hyphenation
             @document.word_spacing(word_spacing) do
@@ -162,12 +175,6 @@ module Gamba
             end
             draw_fragment_overlays(fragment)
           end
-
-          def valid_options
-            VALID_OPTIONS
-          end
-
-          private
 
           def with_text_settings(&)
             @document.save_font do

@@ -103,7 +103,76 @@ class TaggingTest < Minitest::Test
     reader = PdfObjects.new(report(**TAGGED))
 
     assert_nil reader.marked_content_problem
-    assert_equal reader.pages.size, reader.parent_tree.size
+    assert_equal reader.pages.size + reader.of_type("/Annot").size, reader.parent_tree.size
+  end
+
+  def test_a_link_is_read_in_its_paragraph_with_its_words_and_its_annotation
+    document = dejavu(Gamba.document(**TAGGED))
+    document.text ["Read the ", {text: "terms of sale", link: "https://example.com/terms"}, " before ordering."]
+    pdf = document.to_s
+    objects = PdfObjects.new(pdf)
+    paragraph = structure(pdf)[:kids].first
+    link = paragraph[:kids].first
+    annotation = objects.of_type("/Annot").first
+
+    assert_equal [[1, 0], [1, 2]], paragraph[:content]
+    assert_equal "Link", link[:type]
+    assert_equal [[1, 1]], link[:content]
+    objr = link_objects(objects).first["/K"].grep(Hash).find { _1["/Type"] == "/OBJR" }
+    assert_equal annotation, objects.value(objr["/Obj"])
+    assert_equal objects.pages.first, objr["/Pg"]
+    assert_equal "u:terms of sale", annotation["/Contents"]
+    assert_equal link_objects(objects).first, objects.value(objects.parent_tree.fetch(annotation["/StructParent"]))
+    assert_equal "/S", objects.value(objects.pages.first)["/Tabs"]
+    assert_nil objects.marked_content_problem
+    assert_nil nested_tagged_sequence(objects)
+    assert_valid "ua1", pdf
+    assert_valid "3a", pdf
+  end
+
+  def test_a_link_wrapped_over_lines_is_one_link_read_whole
+    document = dejavu(Gamba.document(**TAGGED))
+    document.stack(width: 120) do |narrow|
+      narrow.text ["See ", {text: "the terms of sale of the shop", link: "https://example.com/terms"}, "."]
+    end
+    pdf = document.to_s
+    objects = PdfObjects.new(pdf)
+    links = []
+    walk(structure(pdf)) { links << _1 if _1[:type] == "Link" }
+    annotations = objects.of_type("/Annot")
+
+    assert_equal 1, links.size
+    assert_operator links.first[:content].size, :>, 1
+    assert_equal links.first[:content].size, annotations.size
+    assert_equal ["u:the terms of sale of the shop"], annotations.map { _1["/Contents"] }.uniq
+    assert_nil nested_tagged_sequence(objects)
+    assert_valid "ua1", pdf
+  end
+
+  def test_a_link_in_an_artifact_raises_and_an_untagged_link_is_written_as_before
+    document = dejavu(Gamba.document(**TAGGED))
+    document.header { |stack| stack.text [{text: "example.com", link: "https://example.com"}] }
+    document.text "Body"
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /in an artifact or a figure/) { document.to_s }
+
+    plain = Gamba.document { _1.text [{text: "example.com", link: "https://example.com"}] }.to_s
+    annotation = PdfObjects.new(plain).of_type("/Annot").first
+    assert_nil annotation["/StructParent"]
+    assert_nil annotation["/Contents"]
+  end
+
+  def test_combined_documents_keep_each_link_in_its_structure
+    linked = ->(name) do
+      document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: name}))
+      document.text [{text: "#{name}'s page", link: "https://example.com/#{name}"}]
+      document.to_s
+    end
+    objects = PdfObjects.new(Gamba.combine([linked.call("alice"), linked.call("bob")]))
+    annotations = objects.of_type("/Annot")
+
+    assert_nil objects.marked_content_problem
+    assert_equal [1, 3], annotations.map { _1["/StructParent"] }.sort
+    assert_equal %w[/Link /Link], annotations.map { objects.value(objects.parent_tree.fetch(_1["/StructParent"]))["/S"] }
   end
 
   def test_headers_footers_backgrounds_and_borders_are_artifacts
@@ -251,7 +320,7 @@ class TaggingTest < Minitest::Test
     helvetica = Prawn::Document.new { text "Letterhead" }.render
     assert_raises_with(Prawn::Errors::PdfUaViolation, /PDF\/UA embeds every font/) { document.pdf_page(helvetica, alt: "Letterhead") }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /outside any tagged box/) { document.prawn.make_cell("x").draw }
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /annotations and links/) { document.prawn.link_annotation([0, 0, 10, 10], A: {S: :URI}) }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /no other annotation/) { document.prawn.link_annotation([0, 0, 10, 10], A: {S: :URI}) }
     assert_raises_with(ArgumentError, /alt is " "/) { document.image "#{DATA_DIRECTORY}/images/dice.png", alt: " " }
     assert_raises_with(ArgumentError, /language tag/) { Gamba.document.text "Bonjour", lang: :fr }
     assert_raises_with(ArgumentError, /language tag/) { Gamba.document(**TAGGED, lang: "en_US") }
@@ -424,7 +493,7 @@ class TaggingTest < Minitest::Test
     document.stack(background: "eeeeee", border_width: 1, padding: 8) { |stack| stack.text "A boxed summary. " * 200 }
     document.image "#{DATA_DIRECTORY}/images/dice.png", width: 100, alt: "Two dice"
     document.table(Array.new(80) { {name: "alice #{_1}", total: "$#{_1 * 3}.00"} }, stripes: %w[ffffff eeeeee])
-    document.text "Merci de votre lecture.", lang: "fr"
+    document.text ["Merci de votre ", {text: "lecture", link: "https://example.com/merci"}, "."], lang: "fr"
     document.to_s
   end
 
@@ -472,6 +541,28 @@ class TaggingTest < Minitest::Test
       kids: Array(dictionary["/K"]).zip(kids).filter_map { |kid, value| element(reader, kid) if value["/Type"] == "/StructElem" },
       content: kids.select { _1["/Type"] == "/MCR" }.map { [reader.pages.index(_1["/Pg"]) + 1, _1["/MCID"]] }
     }
+  end
+
+  def link_objects(objects)
+    objects.of_type("/StructElem").select { _1["/S"] == "/Link" }
+  end
+
+  # The first page where a sequence with an MCID opens inside another one, nil when none does.
+  def nested_tagged_sequence(objects)
+    objects.pages.each_with_index do |page, index|
+      open = []
+      objects.content(page).each_line(chomp: true) do |line|
+        if line.end_with?("BDC", "BMC")
+          tagged = line.include?("MCID")
+          return "page #{index + 1}: #{line}" if tagged && open.include?(true)
+
+          open << tagged
+        elsif line == "EMC"
+          open.pop
+        end
+      end
+    end
+    nil
   end
 
   def walk(element, &block)
