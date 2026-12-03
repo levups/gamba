@@ -111,7 +111,8 @@ document.table(lines, columns: {sku: {title: "SKU", width: 60}, description: {},
 ```
 
 Pages break where a reader expects them: a paragraph leaves no single line at the bottom or the top of a page
-(`widows` and `orphans`, 2 unless told), and a heading with `keep_with_next: true` moves with what follows it.
+(`widows` and `orphans`, 2 unless told), a heading with `keep_with_next: true` moves with what follows it, and a
+stack with `header: true` draws its first box again at the top of each page it goes on to.
 
 Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
 and semantic roles are there today; forms, signatures and complex scripts come next

@@ -231,6 +231,34 @@ class NativeBreaksTest < Minitest::Test
     assert_match(/cannot be split/, error.message)
   end
 
+  def test_nested_stack_headers_come_back_outermost_first
+    pages = texts_by_page do |document|
+      room_for(document, 4).stack(header: true) do |outer|
+        outer.text "Outer"
+        outer.stack(header: true) do |inner|
+          inner.text "Inner"
+          inner.text paragraph(60)
+        end
+      end
+    end
+
+    assert_operator pages.size, :>, 1
+    assert(pages.all? { _1.start_with?("OuterInner") })
+  end
+
+  def test_a_stack_header_leaving_no_room_under_it_raises_before_drawing
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.stack(header: true, gap: 20) do |stack|
+          stack.stack(height: PAGE_POINTS - 10) { _1.text "Header" }
+          stack.text paragraph(5)
+        end
+      end
+    end
+
+    assert_match(/a stack's header is 730\.0 pt high with the gap below it, the page has 720\.0 pt/, error.message)
+  end
+
   def test_header_takes_true_or_false
     error = assert_raises(ArgumentError) { Gamba.document.stack(header: 1) { _1.text "A" } }
 

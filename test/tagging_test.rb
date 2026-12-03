@@ -372,6 +372,8 @@ class TaggingTest < Minitest::Test
     document.stack(header: true, background: "eeeeee") do |stack|
       stack.text "Prices", role: :h1
       stack.stack { |rows| 120.times { |index| rows.row { _1.text "row #{index}", role: :p } } }
+      stack.text "A quarterly report gathers sales figures from every region. " * 120
+      stack.table(Array.new(80) { {name: "alice #{_1}", total: "$#{_1 * 3}.00"} })
     end
     pdf = document.to_s
     reader = PdfObjects.new(pdf)

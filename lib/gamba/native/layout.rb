@@ -111,12 +111,13 @@ module Gamba
     # The bounds of a stack's children after its header: each page they go on to starts with the header drawn
     # again, as an artifact, and they flow on below it, as a table's rows do below its header row.
     class HeaderBounds < FlowingBounds
-      def initialize(prawn, header, left, width, gap)
+      def initialize(prawn, header, left, width, gap, bookmarks)
         super(prawn)
         @header = header
         @left = left
         @header_width = width
         @header_height = header.height(prawn, width) + gap
+        @bookmarks = bookmarks
       end
 
       def absolute_top
@@ -126,9 +127,22 @@ module Gamba
       def move_past_bottom
         outer.move_past_bottom
         @document.tag_artifact(:Pagination, :Header) do
-          @document.save_graphics_state { @header.paint(@document, @left, outer.absolute_top, @header_width) }
+          @document.save_graphics_state { paint_header }
         end
         @document.y = absolute_top
+      end
+
+      private
+
+      # Its headings are in the outline once, where the stack starts.
+      def paint_header
+        return draw_header unless @bookmarks
+
+        @bookmarks.paused { draw_header }
+      end
+
+      def draw_header
+        @header.paint(@document, @left, outer.absolute_top, @header_width)
       end
     end
 
@@ -1385,9 +1399,8 @@ module Gamba
         opening = cursor.opening?
         cursor.y -= @padding_top
         if repeats_header?
+          bounds = header_bounds(prawn, cursor, left, width)
           flow_child(prawn, cursor, left, width, 0, opening)
-          header = @children.first
-          bounds = HeaderBounds.new(prawn, header, left + @padding_left, child_width(header, width), @gap)
           cursor.within(bounds) { (1...@children.size).each { flow_child(prawn, cursor, left, width, _1, opening) } }
         else
           @children.each_index { flow_child(prawn, cursor, left, width, _1, opening) }
@@ -1411,6 +1424,19 @@ module Gamba
         keep_with_what_follows(prawn, cursor, width, index)
         cursor.opening = (index.zero? && opening) || (index.positive? && kept_with_next?(index - 1))
         child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
+      end
+
+      # A header leaves room on a page for what follows it.
+      def header_bounds(prawn, cursor, left, width)
+        header = @children.first
+        header_width = child_width(header, width)
+        header_height = header.height(prawn, header_width) + @gap
+        if header_height >= cursor.page_height
+          raise Prawn::Errors::CannotFit, "page #{cursor.page_number}: a stack's header is #{header_height.to_f.round(1)} pt high with the gap " \
+            "below it, the page has #{cursor.page_height.to_f.round(1)} pt: nothing would fit under it on the next pages"
+        end
+
+        HeaderBounds.new(prawn, header, left + @padding_left, header_width, @gap, @styles.bookmarks)
       end
 
       # A header is kept with the child after it: never alone at the bottom of a page.
@@ -1797,6 +1823,8 @@ module Gamba
 
       # Prawn's outline adds after its current item: it is pointed at the parent, then back at the end of the root.
       def add(level, title, top)
+        return if @paused
+
         @open.pop while @open.any? && @open.last.first >= level
         outline = @prawn.outline
         root = @prawn.outlines_reference
@@ -1810,6 +1838,15 @@ module Gamba
           outline.prev = root.data.last
         end
         @open << [level, parent.data.last]
+      end
+
+      # The headings of what the block draws again, a stack's header on the pages it goes on to, are not added.
+      def paused
+        paused = @paused
+        @paused = true
+        yield
+      ensure
+        @paused = paused
       end
     end
 
@@ -1869,7 +1906,7 @@ module Gamba
         FONT_STYLES[((weight == :bold) ? 1 : 0) + (italic ? 2 : 0)]
       end
 
-      attr_reader :prawn
+      attr_reader :prawn, :bookmarks
 
       # prawn_code: the document is Prawn's, with native blocks in it (Prawn::Document#gamba): what Prawn's code set,
       # its font and size, is where a native table starts from, as it did before the block.
