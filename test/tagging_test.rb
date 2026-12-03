@@ -367,6 +367,24 @@ class TaggingTest < Minitest::Test
   end
 
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
+  def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
+    document = dejavu(Gamba.document(**TAGGED))
+    document.stack(header: true, background: "eeeeee") do |stack|
+      stack.text "Prices", role: :h1
+      stack.stack { |rows| 120.times { |index| rows.row { _1.text "row #{index}", role: :p } } }
+    end
+    pdf = document.to_s
+    reader = PdfObjects.new(pdf)
+    headings = []
+    walk(structure(pdf)) { headings << _1 if _1[:type] == "H1" }
+
+    assert_operator reader.pages.size, :>, 1
+    assert_equal [[1]], headings.map { |heading| heading[:content].map(&:first) }
+    assert_includes reader.content(reader.pages[1]), "/Artifact <</Type /Pagination /Subtype /Header>> BDC"
+    assert_nil reader.marked_content_problem
+    assert_valid "ua1", pdf
+  end
+
   def test_a_decorated_stack_within_an_artifact_stays_an_artifact
     document = dejavu(Gamba.document(**TAGGED))
     document.stack(role: :artifact) do |artifact|

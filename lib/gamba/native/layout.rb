@@ -67,21 +67,14 @@ module Gamba
       end
     end
 
-    # The bounds of a stack with a background or a border while it flows across pages: its padding kept clear at
-    # the top and the bottom of each page, its decoration drawn on each page beneath what that page holds of it,
-    # as CSS's box-decoration-break: clone does. Text and tables break pages through these bounds, so each break
-    # closes the stack's part on one page and opens it on the next.
-    class DecoratedBounds < Prawn::Document::BoundingBox
-      def initialize(prawn, stack, left, width, padding_top, padding_bottom)
+    # The bounds a stack's children flow in across pages, within those of what holds the stack. Text and tables
+    # break pages through them, so a stack sees every break of its children, however deep.
+    class FlowingBounds < Prawn::Document::BoundingBox
+      def initialize(prawn)
         parent = prawn.bounds
         super(prawn, parent, [parent.absolute_left, parent.absolute_top], width: parent.width, height: 0)
         # The margin box is made anew on each page: bounds within it follow the current one.
         @within_margins = parent.equal?(prawn.margin_box)
-        @stack = stack
-        @left = left
-        @box_width = width
-        @padding_top = padding_top
-        @padding_bottom = padding_bottom
       end
 
       def outer
@@ -96,12 +89,8 @@ module Gamba
         outer.width - total_left_padding - total_right_padding
       end
 
-      def absolute_top
-        outer.absolute_top - @padding_top
-      end
-
       def absolute_bottom
-        outer_bottom + @padding_bottom
+        outer_bottom
       end
 
       def height
@@ -110,6 +99,59 @@ module Gamba
 
       def stretchy?
         false
+      end
+
+      private
+
+      def outer_bottom
+        outer.stretchy? ? @document.margin_box.absolute_bottom : outer.absolute_bottom
+      end
+    end
+
+    # The bounds of a stack's children after its header: each page they go on to starts with the header drawn
+    # again, as an artifact, and they flow on below it, as a table's rows do below its header row.
+    class HeaderBounds < FlowingBounds
+      def initialize(prawn, header, left, width, gap)
+        super(prawn)
+        @header = header
+        @left = left
+        @header_width = width
+        @header_height = header.height(prawn, width) + gap
+      end
+
+      def absolute_top
+        outer.absolute_top - @header_height
+      end
+
+      def move_past_bottom
+        outer.move_past_bottom
+        @document.tag_artifact(:Pagination, :Header) do
+          @document.save_graphics_state { @header.paint(@document, @left, outer.absolute_top, @header_width) }
+        end
+        @document.y = absolute_top
+      end
+    end
+
+    # The bounds of a stack with a background or a border while it flows across pages: its padding kept clear at
+    # the top and the bottom of each page, its decoration drawn on each page beneath what that page holds of it,
+    # as CSS's box-decoration-break: clone does. Each break closes the stack's part on one page and opens it on the
+    # next.
+    class DecoratedBounds < FlowingBounds
+      def initialize(prawn, stack, left, width, padding_top, padding_bottom)
+        super(prawn)
+        @stack = stack
+        @left = left
+        @box_width = width
+        @padding_top = padding_top
+        @padding_bottom = padding_bottom
+      end
+
+      def absolute_top
+        outer.absolute_top - @padding_top
+      end
+
+      def absolute_bottom
+        outer_bottom + @padding_bottom
       end
 
       # The stack's part on this page reaches down to the bottom of what holds it, and its next part starts at the
@@ -132,12 +174,6 @@ module Gamba
         return if skip_empty && @document.page.content_stream.bytesize == @offset
 
         @stack.decorate_beneath(@document, @offset, @graphic_state, @left, @top, @box_width, @top - bottom)
-      end
-
-      private
-
-      def outer_bottom
-        outer.stretchy? ? @document.margin_box.absolute_bottom : outer.absolute_bottom
       end
     end
 
@@ -1265,11 +1301,14 @@ module Gamba
     end
 
     class Stack < Container
-      OPTIONS = (Container::OPTIONS + %i[keep_together]).freeze
+      OPTIONS = (Container::OPTIONS + %i[keep_together header]).freeze
 
       def initialize(styles, **options)
         Styles.check_options(options, OPTIONS)
         @keep_together = options.delete(:keep_together)
+        @header = options.delete(:header) { false }
+        raise ArgumentError, "header is #{@header.inspect}: give true to draw the first box again at the top of each page the stack goes on to" unless [true, false].include?(@header)
+
         super
       end
 
@@ -1309,17 +1348,15 @@ module Gamba
         bounds.end_part(cursor.y)
       end
 
-      # A page can start with the top of this stack's first child, unless the stack moves as one box. A decorated
-      # stack keeps its padding clear on every page: its bottom padding comes with that start, and its children
-      # have that much less of a page.
+      # A page can start with the top of this stack's first child, or with its header and the top of the child
+      # after it, unless the stack moves as one box. A decorated stack keeps its padding clear on every page: its
+      # bottom padding comes with that start, and its children have that much less of a page.
       def first_height(prawn, width, page_height)
         return height(prawn, width) if @children.empty? || moves_whole?(prawn, width, page_height)
-
-        first = @children.first
-        return @padding_top + first.first_height(prawn, child_width(first, width), page_height) unless decorated?
+        return @padding_top + opening_height(prawn, width, page_height) unless decorated?
 
         inner_page_height = page_height - @padding_top - @padding_bottom
-        @padding_top + first.first_height(prawn, child_width(first, width), inner_page_height) + @padding_bottom
+        @padding_top + opening_height(prawn, width, inner_page_height) + @padding_bottom
       end
 
       # A stack given a height never breaks: higher than a page, it raises.
@@ -1329,16 +1366,31 @@ module Gamba
 
       private
 
-      # The first child opens its page when the stack does; another one when it starts the page, or when the child
-      # before is kept with it.
+      def opening_height(prawn, width, page_height)
+        first = @children.first
+        return first.first_height(prawn, child_width(first, width), page_height) unless repeats_header?
+
+        header_height = first.height(prawn, child_width(first, width)) + @gap
+        following = @children[1]
+        header_height + following.first_height(prawn, child_width(following, width), page_height - header_height)
+      end
+
+      # A header is drawn again only above children that follow it.
+      def repeats_header?
+        @header && @children.size > 1
+      end
+
+      # After the header, the children flow within bounds that draw it again at the top of each page they go on to.
       def flow_children(prawn, cursor, left, width)
         opening = cursor.opening?
         cursor.y -= @padding_top
-        @children.each_with_index do |child, index|
-          cursor.y -= @gap unless index.zero? || cursor.at_page_top?
-          keep_with_what_follows(prawn, cursor, width, index)
-          cursor.opening = (index.zero? && opening) || (index.positive? && @children[index - 1].keep_with_next)
-          child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
+        if repeats_header?
+          flow_child(prawn, cursor, left, width, 0, opening)
+          header = @children.first
+          bounds = HeaderBounds.new(prawn, header, left + @padding_left, child_width(header, width), @gap)
+          cursor.within(bounds) { (1...@children.size).each { flow_child(prawn, cursor, left, width, _1, opening) } }
+        else
+          @children.each_index { flow_child(prawn, cursor, left, width, _1, opening) }
         end
         # The bottom padding of a plain stack ends with the page, so that a decorated stack holding it is not drawn
         # past the page. A decorated stack's own is kept clear on every page, and the gap below its last line ends
@@ -1351,16 +1403,33 @@ module Gamba
         end
       end
 
+      # The first child opens its page when the stack does; another one when it starts the page, or when the child
+      # before is kept with it.
+      def flow_child(prawn, cursor, left, width, index, opening)
+        child = @children[index]
+        cursor.y -= @gap unless index.zero? || cursor.at_page_top?
+        keep_with_what_follows(prawn, cursor, width, index)
+        cursor.opening = (index.zero? && opening) || (index.positive? && kept_with_next?(index - 1))
+        child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
+      end
+
+      # A header is kept with the child after it: never alone at the bottom of a page.
+      def kept_with_next?(index)
+        @children[index].keep_with_next || (index.zero? && repeats_header?)
+      end
+
       # Children kept with the next go to the next page together with the start of the one after them, when this
       # page is too short for all of it and a page is not. One kept but higher than a page ends the chain: only its
       # start goes with them.
       def keep_with_what_follows(prawn, cursor, width, index)
-        return if cursor.at_page_top? || (index.positive? && @children[index - 1].keep_with_next)
+        return if cursor.at_page_top? || (index.positive? && kept_with_next?(index - 1))
 
         page_height = cursor.page_height
-        kept = @children[index..].take_while do |child|
-          child.keep_with_next && !child.too_high_to_keep?(prawn, child_width(child, width), page_height)
+        kept_indexes = (index...@children.size).take_while do |kept_index|
+          child = @children[kept_index]
+          kept_with_next?(kept_index) && !child.too_high_to_keep?(prawn, child_width(child, width), page_height)
         end
+        kept = @children.values_at(*kept_indexes)
         following = @children[index + kept.size]
         return if kept.empty? || following.nil?
 

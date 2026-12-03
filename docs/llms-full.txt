@@ -665,6 +665,15 @@ document.table(lines, columns: columns)
 
 `document.page_break` starts what follows on a new page. This works in stacks and on the document, where a kept box waits for the next one to be placed with it; anything drawn through `document.prawn`, or the end of a `gamba` block, places it first. Boxes kept together that would not fit on one page break as if they were not kept.
 
+A stack with `header: true` draws its first box again at the top of each page it goes on to, the stack’s `gap` below it, as a table does its header row: the title of a list that runs over several pages. The header goes to the next page with the start of the box after it, and the copies are artifacts in a tagged document, read once.
+
+```ruby
+document.stack(header: true, gap: 10) do |category|
+  category.text "AMPLIFIERS", size: 20, weight: :bold
+  category.stack { |rows| products.each { |product| rows.text product.name } }
+end
+```
+
 Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. Without `columns`, a table of hashes has those of its first row.
 
 ```ruby
