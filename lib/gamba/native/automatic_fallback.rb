@@ -168,20 +168,46 @@ module Gamba
 
       # The first font that draws the cluster, and the cluster as it draws it.
       def visible_font(cluster, own_font, face)
-        drawn = drawn_cluster(own_font, cluster)
-        return [OWN, drawn] if drawn
-
-        fallback_faces(face).each do |family, family_face|
-          drawn = drawn_cluster(@document.font(family, style: family_face), cluster)
-          return [[family, family_face], drawn] if drawn
-        end
+        drawing = first_font_drawing(cluster, own_font, face)
+        return drawing if drawing
         # A space no font has is still a space, a no-break one kept from breaking.
         return [OWN, (NO_BREAK_SPACES.include?(cluster) && own_font.glyph_present?("\u00A0")) ? "\u00A0" : " "] if SPACE.match?(cluster)
 
-        tried = [own_font.family || own_font.name, *fallback_families].map { (_1 == LAST_RESORT_FAMILY) ? Gamba.last_resort_font.inspect : _1.inspect }
-        code_points = cluster.codepoints.map { format("U+%04X", _1) }.join(" ")
-        raise Prawn::Errors::IncompatibleStringEncoding, "#{cluster.inspect} (#{code_points}) is in none of the fonts tried: #{tried.join(", ")}. " \
+        replacement_block = @document.missing_glyph_replacement
+        return replaced_font(cluster, replacement_block.call(cluster), own_font, face) if replacement_block
+
+        raise Prawn::Errors::IncompatibleStringEncoding, "#{described(cluster)} is in none of the fonts tried: #{tried_fonts(own_font)}. " \
           "Name a font that has it in fallback_fonts, or set Gamba.last_resort_font to one."
+      end
+
+      def first_font_drawing(text, own_font, face)
+        drawn = drawn_cluster(own_font, text)
+        return [OWN, drawn] if drawn
+
+        fallback_faces(face).each do |family, family_face|
+          drawn = drawn_cluster(@document.font(family, style: family_face), text)
+          return [[family, family_face], drawn] if drawn
+        end
+        nil
+      end
+
+      # What missing_glyphs returned in place of the cluster, drawn in the first font that has it, or left out.
+      def replaced_font(cluster, replacement, own_font, face)
+        unless replacement.is_a?(String)
+          raise ArgumentError, "missing_glyphs returned #{replacement.inspect} for #{described(cluster)}: return the String to draw in its place, \"\" to leave it out"
+        end
+        return [DROPPED, ""] if replacement.empty?
+
+        first_font_drawing(replacement, own_font, face) ||
+          raise(Prawn::Errors::IncompatibleStringEncoding, "missing_glyphs returned #{replacement.inspect} for #{described(cluster)}, and it is in none of the fonts tried either: #{tried_fonts(own_font)}")
+      end
+
+      def described(cluster)
+        "#{cluster.inspect} (#{cluster.codepoints.map { format("U+%04X", _1) }.join(" ")})"
+      end
+
+      def tried_fonts(own_font)
+        [own_font.family || own_font.name, *fallback_families].map { (_1 == LAST_RESORT_FAMILY) ? Gamba.last_resort_font.inspect : _1.inspect }.join(", ")
       end
 
       # The cluster whole, or composed when the font has only the precomposed character. Joiners and selectors need

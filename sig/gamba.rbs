@@ -29,6 +29,8 @@ end
 
 class Gamba::Document
   def barcode: (untyped data, **untyped options) -> untyped
+  def canvas: () -> untyped
+  def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped
   def factur_x: (untyped invoice, ?profile: untyped, ?rules: untyped, ?filename: untyped, ?description: untyped) -> untyped
@@ -37,6 +39,7 @@ class Gamba::Document
   def grid: (columns: untyped, **untyped options) -> untyped
   def header: (?gap: untyped) ?{ (*untyped) -> untyped } -> untyped
   def image: (untyped source, **untyped options) -> untyped
+  def missing_glyphs: () ?{ (*untyped) -> untyped } -> untyped
   def page_break: () -> untyped
   def pdf_page: (untyped source, ?page: untyped, **untyped options) -> untyped
   def prawn: () -> untyped
@@ -50,6 +53,7 @@ class Gamba::Document
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
   def text: (untyped content, ?style: untyped, **untyped attributes) -> untyped
+  def text_width: (untyped content, ?style: untyped, **untyped attributes) -> untyped
   def to_s: () -> untyped
   def write: (untyped destination) -> untyped
 end
@@ -72,8 +76,14 @@ class Gamba::Invoice::Line < ::Data
   def net_amount: () -> untyped
 end
 
+class Gamba::Layout::Canvas
+  def line: (untyped from, untyped to, **untyped stroke) -> untyped
+  def rectangle: (untyped top_left, untyped width, untyped height, **untyped stroke) -> untyped
+end
+
 class Gamba::Layout::Container < ::Gamba::Layout::Node
   def barcode: (untyped data, **untyped options) -> untyped
+  def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped
   def grid: (columns: untyped, **untyped options) -> untyped

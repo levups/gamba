@@ -146,6 +146,9 @@ module Gamba
       end
       alias_method :fallback_fonts=, :fallback_fonts
 
+      # What Gamba's own API draws for a character none of a text's fonts has: Gamba::Document#missing_glyphs.
+      attr_accessor :missing_glyph_replacement
+
       def text_rendering_mode(mode = nil, &)
         return @text_rendering_mode || :fill if mode.nil?
         raise ArgumentError, "mode must be between one of #{MODES.keys.join(", ")} (#{mode})" unless MODES.key?(mode)

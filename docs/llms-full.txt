@@ -554,9 +554,13 @@ end
 document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 ```
 
-A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks, then the font `Gamba.last_resort_font = "fonts/NotoSans-Regular.ttf"` sets once for the whole application, in every face; a character none of them has raises, naming it, its code point and the fonts tried, instead of drawing an empty box. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
+A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`, `line_height`); the `:default` style applies to every text, and what a call passes wins over its style. `line_height` is the pitch of a text’s lines as a ratio of its size, as CSS’s `line-height`, where `leading` is the room Prawn adds below the font’s own height. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks, then the font `Gamba.last_resort_font = "fonts/NotoSans-Regular.ttf"` sets once for the whole application, in every face; a character none of them has raises, naming it, its code point and the fonts tried, instead of drawing an empty box. `missing_glyphs { |character| … }` draws what its block returns in its place instead, `""` to leave it out: a transliteration, which the block may also report. It is called once per character in a document, however many times a text is measured. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
 
-A text takes spans in place of a string, for words set apart in one paragraph: each span is a string, or a hash of its `text` and the attributes it changes (`font`, `size`, `weight`, `italic`, `color`, `link`, `underline`), the others coming from the text. `link` is the URI its words open, as Prawn’s `<link href>`, and `underline: true` draws the line of `<u>`. They draw what Prawn’s `inline_format` draws from the same words in markup, without a markup to escape. A span given a `size` keeps it when its text shrinks, as in Prawn.
+A text takes spans in place of a string, for words set apart in one paragraph: each span is a string, or a hash of its `text` and the attributes it changes (`font`, `size`, `weight`, `italic`, `color`, `link`, `underline`), the others coming from the text. `link` is the URI its words open, as Prawn’s `<link href>`, and `underline: true` draws the line of `<u>`. They draw what Prawn’s `inline_format` draws from the same words in markup, without a markup to escape. A span given a `size` keeps it when its text shrinks, as in Prawn. Words kept with their markup, a legal note in a translation, are read with `inline_format: true`: `<b>`, `<i>`, `<u>`, `<color rgb>`, `<font name size>` and `<link href>` or `<a href>` become spans. A tag adds to the text’s weight and slant, as HTML nests them, where Prawn’s replaces them; one that no span holds, `<sub>` or `<strikethrough>`, raises instead of being drawn as plain words.
+
+```ruby
+document.text 'Terms at <link href="https://example.com/terms"><u>example.com/terms</u></link>, <b>due today</b>', inline_format: true
+```
 
 ```ruby
 document.text ["Shipped ", {text: "today", weight: :bold}, ", the invoice follows by mail"], size: 12
@@ -598,9 +602,31 @@ document.grid(columns: 3, gap: [16, 12]) do |grid|
 end
 ```
 
+A text given `width: :fit` is as wide as its widest line unwrapped, as CSS’s `max-content`, no wider than what the other children of its row leave it; `document.text_width` gives that width, measured through the document’s styles and fonts. A row with `valign: :stretch` draws each container child as high as the row, as CSS’s `align-items: stretch`: a price box as high as a label that wraps, rules as high as a title’s capitals.
+
+```ruby
+document.row(gap: 8, valign: :stretch, background: "f5f5f5") do |row|
+  row.text "Wireless loudspeaker, black finish, with its wall bracket and remote control", size: 12
+  row.stack(width: 90, valign: :center, background: "213058") { |price| price.text "1 234 €", color: "ffffff", align: :center }
+end
+document.row(gap: 12, valign: :stretch) do |row|
+  row.stack(valign: :center) { |rule| rule.stack(height: 1, background: "213058") { nil } }
+  row.text "AMPLIFIERS", size: 16, weight: :bold, width: :fit, trim: :cap
+  row.stack(valign: :center) { |rule| rule.stack(height: 1, background: "213058") { nil } }
+end
+```
+
+`columns(count:)` spreads its children over as many columns, as wide as one another, in their order and each whole, so that the tallest column is as short as can be, as CSS’s balanced columns with `break-inside: avoid`; `gap` is one number or `[between children, between columns]`. It moves to the next page whole:
+
+```ruby
+document.columns(count: 3, gap: [8, 20]) do |columns|
+  paragraphs.each { |paragraph| columns.text paragraph, size: 8 }
+end
+```
+
 Every container takes `gap`, `padding` (one number, `[vertical, horizontal]` or `[top, right, bottom, left]`), `background`, `border_width`, `border_color` and `radius`, which rounds the corners of the background and the border as Prawn’s `fill_and_stroke_rounded_rectangle` does, cut to half the box’s shorter side.
 
-A container given a `height` in points keeps it whatever it holds and raises `Prawn::Errors::CannotFit` when its content is higher, saying by how much. In a line of a grid, such a cell keeps its own height instead of stretching to the line’s. `valign` (`:top` unless told, `:center` or `:bottom`) moves the content down the room it leaves, in a box given a height or a cell stretched to its line; a row aligns each child on its own. A text is aligned the way Prawn’s `text_box` aligns one with `valign:`, from the top of its first line to the bottom of its last, but centred from the top of its first line to the baseline of its last; other boxes by their height. A text with `overflow: :shrink_to_fit` shrinks until it fits the height its box leaves it, through Prawn’s own text box, half a point at a time down to `min_size` (5 unless told), so it comes out as Prawn draws it; one that still does not fit raises instead of being cut. Texts that shrink share equally what the other children leave, and only live in a stack or a row given a height. A shipping label of fixed zones:
+A container given a `height` in points keeps it whatever it holds and raises `Prawn::Errors::CannotFit` when its content is higher, saying by how much. In a line of a grid, such a cell keeps its own height instead of stretching to the line’s. One given a `min_height` is at least that high, its content aligned in it as in a box given that height, and grows with its content past it, breaking then as a stack without a height does. `valign` (`:top` unless told, `:center` or `:bottom`) moves the content down the room it leaves, in a box given a height or a cell stretched to its line; a row aligns each child on its own. A text is aligned the way Prawn’s `text_box` aligns one with `valign:`, from the top of its first line to the bottom of its last, but centred from the top of its first line to the baseline of its last; other boxes by their height. A text with `overflow: :shrink_to_fit` shrinks until it fits the height its box leaves it, through Prawn’s own text box, half a point at a time down to `min_size` (5 unless told), so it comes out as Prawn draws it; one that still does not fit raises instead of being cut. Texts that shrink share equally what the other children leave, and only live in a stack or a row given a height. With `overflow: :shrink_to_line`, a text shrinks the same way until none of its lines wraps, down to `min_size`, where it wraps: the width alone decides, so it needs no height, a title in a column of its own. `wrap: :balance` wraps a text in as many lines as it would take, about as wide as one another, as CSS’s `text-wrap: balance`. A shipping label of fixed zones:
 
 ```ruby
 Gamba.document(page_size: [288, 432], margin: 0) do |document|
@@ -613,7 +639,7 @@ Gamba.document(page_size: [288, 432], margin: 0) do |document|
 end
 ```
 
-Capitals have no descender, so a word in capitals centred that way sits low in its box. `trim: :cap` trims a text to them, as CSS’s `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, at the size and weight of its first span, and a box centres what the eye sees. `font.capital_height` gives the same height in Prawn’s API. A trimmed text does not shrink and does not break: on the page, it moves whole to the next one.
+Capitals have no descender, so a word in capitals centred that way sits low in its box. `trim: :cap` trims a text to them, as CSS’s `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, at the size and weight of its first span, and a box centres what the eye sees. `font.capital_height` gives the same height in Prawn’s API. A trimmed text shrinks only to hold on one line, its capitals measured at the size it shrank to, and does not break: on the page, it moves whole to the next one.
 
 ```ruby
 document.stack(height: 37, valign: :center, background: "213058", radius: 8) do |banner|
@@ -639,7 +665,7 @@ document.table(lines, columns: columns)
 
 `document.page_break` starts what follows on a new page. This works in stacks and on the document, where a kept box waits for the next one to be placed with it; anything drawn through `document.prawn`, or the end of a `gamba` block, places it first. Boxes kept together that would not fit on one page break as if they were not kept.
 
-Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. Without `columns`, a table of hashes has those of its first row.
+Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. Without `columns`, a table of hashes has those of its first row.
 
 ```ruby
 lines = [{sku: "A-1", description: "Gadget", quantity: 2, total: "20,00"}]
@@ -730,22 +756,28 @@ The [migration page](https://levups.github.io/gamba/migration.html) takes one in
 | `text "…", style: :bold` | `document.text "…", weight: :bold`, and `italic: true` |
 | `font`, `font_size` and `fill_color`, set then reset | A `style`, or the attributes of one `text`; `register_font` for `font_families.update` |
 | `move_down`, `pad`, `indent` | The `gap` and `padding` of a stack |
-| `bounding_box`, `column_box`, `float` | `row` and `grid`, with a child’s `width` and `grow` |
+| `bounding_box`, `column_box`, `float` | `row`, `grid` and `columns`, with a child’s `width` and `grow` |
+| `width_of`, `height_of`, `font.height`, measured by hand | `width: :fit`, `min_height`, `valign: :stretch`, `overflow: :shrink_to_line`, `line_height`; `text_width` where a number is needed |
+| `formatted_text`, `inline_format: true` | Spans, or `inline_format: true` on a text |
+| `stroke_line`, `stroke_rectangle`, `dash`, `transparent` | `document.canvas`, its `line` and `rectangle` |
 | `group`, or `start_new_page if cursor < …` | `keep_together: true` and `keep_with_next: true`; `page_break` for `start_new_page` |
 | `table [[…]]`, styled by row and column number | `document.table rows, columns: {…}`, styled by column name |
 | `repeat(:all)`, `number_pages` | `header` and `footer`, with `page.number` and `page.total` |
 | `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
 | `image`, `pdf_page`, `svg`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document; `align` for `position`, and `svg` takes a path as well as the markup |
 
-Vector graphics (`stroke`, `fill_rectangle`, `canvas`, `rotate`), text at a fixed position (`text_box`, `draw_text`), inline formatting and links (`formatted_text`, `inline_format`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+Lines and rectangles at fixed places, out of the flow, go on `document.canvas`: points are `[x, y]` from the page’s bottom left corner, as in the PDF, and each stroke takes a `line_width` (1 unless told), a `color`, a `dash` (the length of a dash, or `[dash, space]`) and an `opacity`. What it draws decorates the page: an artifact in a [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf), which readers skip. Text at a fixed position (`text_box`, `draw_text`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
 
 ```ruby
 Gamba.document(page_size: "A4") do |document|
   document.svg "logo.svg", width: 120, align: :right
   document.text "Invoice INV-2026-0001", size: 18, weight: :bold
-  document.prawn.formatted_text [{text: "Pay online at "}, {text: "example.com/pay", link: "https://example.com/pay", color: "0000EE"}]
-  document.prawn.stroke_horizontal_rule
-  document.text "Thank you", align: :center
+  document.text 'Pay online at <link href="https://example.com/pay"><u>example.com/pay</u></link>', inline_format: true
+  document.canvas do |canvas|
+    canvas.line [36, 700], [559, 700], line_width: 0.5, color: "999999"
+    canvas.rectangle [36, 690], 523, 60, dash: [3, 2]
+  end
+  document.prawn.draw_text "Thank you", at: [36, 36]
 end.write("invoice.pdf")
 ```
 
@@ -1013,7 +1045,7 @@ Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"
 end
 ```
 
-What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, and anything drawn through `document.prawn`, which no reader would see. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
+What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
 
 ### Output
 
@@ -1321,7 +1353,7 @@ end.write("totals.pdf")
 
 ### What still goes through Prawn
 
-Vector graphics, text boxes at fixed positions, links and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
+Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions, form fields and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
 
 The [guide](https://levups.github.io/gamba/guide.html#native) describes every native call, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
 

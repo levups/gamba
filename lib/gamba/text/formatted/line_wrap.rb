@@ -41,7 +41,9 @@ module Gamba
             )
           end
 
-          attr_reader :space_count
+          # The width the line was wrapped at: its words' widths summed one by one, which floating point rounding
+          # and kerning between words set apart from the width of the whole line.
+          attr_reader :space_count, :wrapped_width
 
           def width
             @accumulated_width || 0
@@ -67,6 +69,7 @@ module Gamba
               break unless apply_font_settings_and_add_fragment_to_line(fragment)
             end
             @arranger.finalize_line
+            @wrapped_width = @accumulated_width
             @accumulated_width = @arranger.line_width
             @space_count = @arranger.space_count
             @arranger.line

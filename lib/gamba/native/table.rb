@@ -6,7 +6,7 @@ module Gamba
     # flows it. Prawn's table lays it out and draws it.
     class Table < Node
       OPTIONS = (Node::OPTIONS + %i[columns header stripes cell]).freeze
-      COLUMN_OPTIONS = %i[title width align weight italic size color].freeze
+      COLUMN_OPTIONS = %i[title width min_width align weight italic size color].freeze
       HEADER_OPTIONS = %i[align weight italic size color background].freeze
       CELL_OPTIONS = %i[padding size font color background borders border_width border_color hyphenate].freeze
       DEFAULT_HEADER = {weight: :bold}.freeze
@@ -46,7 +46,7 @@ module Gamba
 
         table = table(prawn, width)
         prawn.y = top
-        within(prawn, left, width) { table.draw }
+        within(prawn, left, width) { @styles.with_default_font_size { table.draw } }
       end
 
       # Prawn draws a row higher than a page past its bottom: here it raises, as any box that cannot be split does.
@@ -102,13 +102,24 @@ module Gamba
       end
 
       def checked_columns(columns)
-        columns.each_value do |options|
+        columns.each do |name, options|
           Styles.check_options(options, COLUMN_OPTIONS)
           Styles.check_cell(options)
+          check_column_width(name, options)
         end
         raise ArgumentError, "a table needs at least one column" if columns.empty?
 
         columns
+      end
+
+      def check_column_width(name, options)
+        width = options[:width]
+        min_width = options[:min_width]
+        told = width.is_a?(Numeric) && width.positive?
+        raise ArgumentError, "column #{name.inspect}: width is #{width.inspect}: give a width in points, or :fit for its widest cell" unless told || [nil, :fit].include?(width)
+        return if min_width.nil?
+        raise ArgumentError, "column #{name.inspect}: min_width is #{min_width.inspect}: give a width in points, above 0" unless min_width.is_a?(Numeric) && min_width.positive?
+        raise ArgumentError, "column #{name.inspect}: min_width bounds a column of width: :fit, its widest cell" unless width == :fit
       end
 
       # The rows' backgrounds in turn.
@@ -155,21 +166,43 @@ module Gamba
       def table(prawn, width)
         return @table if @table_width == width
 
-        options = prawn_options(prawn, width)
-        @table = within(prawn, prawn.bounds.absolute_left, width) do
-          prawn.make_table(data, options) do |table|
-            table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
-            style_columns(table)
-            style(table.row(0), @header) if @header
-            @styling&.call(table)
-            check_faces(table)
-          end
-        end
+        @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
         @table
       rescue Prawn::Errors::CannotFit, Prawn::Errors::IncompatibleStringEncoding => exception
         message = (exception.message == exception.class.name) ? " has a glyph wider than its cell" : ": #{exception.message}"
         raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
+      end
+
+      # Unless filling its width, the table keeps its columns at their natural widths.
+      def made_table(prawn, width, column_widths, filling: true)
+        options = prawn_options(prawn, width, column_widths)
+        options.delete(:width) unless filling
+        within(prawn, prawn.bounds.absolute_left, width) do
+          @styles.with_default_font_size do
+            prawn.make_table(data, options) do |table|
+              table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
+              style_columns(table)
+              style(table.row(0), @header) if @header
+              @styling&.call(table)
+              check_faces(table)
+            end
+          end
+        end
+      end
+
+      # Each column's width: told, or with width: :fit its widest cell, header included, as styled and padded, and
+      # no less than its min_width; nil to share what the others leave.
+      def column_widths(prawn, width)
+        widths = @columns.each_value.map { |options| options[:width] }
+        return widths unless widths.include?(:fit)
+
+        probe = made_table(prawn, width, widths.map { (_1 == :fit) ? nil : _1 }, filling: false)
+        @columns.each_value.with_index.map do |options, index|
+          next options[:width] unless options[:width] == :fit
+
+          [probe.column(index).width, options[:min_width] || 0].max
+        end
       end
 
       # Once the styling block has had its say: a face a cell asks for and its font lacks says so.
@@ -198,8 +231,7 @@ module Gamba
       # Prawn's table measures a cell's text in the document's font and draws it in the cell's: each native cell is
       # measured in its own (Prawn::Table::Cell#sized_in_its_font=), so it fits what it draws. Its words break as a
       # text's do.
-      def prawn_options(prawn, width)
-        widths = @columns.each_value.map { |options| options[:width] }
+      def prawn_options(prawn, width, widths)
         cell = {**@styles.cell_defaults, **@cell}
         language = cells_language(prawn, cell.delete(:hyphenate))
         cell_style = {sized_in_its_font: true, **prawn_cell_style(cell)}
@@ -214,7 +246,7 @@ module Gamba
       end
 
       def style_columns(table)
-        @columns.each_value.with_index { |options, index| style(table.column(index), options.except(:title, :width)) }
+        @columns.each_value.with_index { |options, index| style(table.column(index), options.except(:title, :width, :min_width)) }
       end
 
       def style(cells, options)

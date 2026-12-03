@@ -105,6 +105,14 @@ module Gamba
             @laid_out_lines.map { |baseline_y, _drawn_fragments, descender| descender - baseline_y }
           end
 
+          # How wide each line of the last kept layout is: as drawn, or as wrapped when that is wider, so that a box
+          # this wide wraps none of them.
+          def line_widths
+            @laid_out_lines.map do |_baseline_y, drawn_fragments, _descender, wrapped_width|
+              [drawn_fragments.empty? ? 0 : drawn_fragments.first[2], wrapped_width || 0].max
+            end
+          end
+
           # Draws, with its top left corner at `at`, the lines the last kept layout wrapped, without wrapping them again.
           def render_laid_out(at)
             @at = at.dup
