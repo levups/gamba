@@ -8,6 +8,7 @@ A list that runs over several pages keeps its title on each of them.
 
 **New**
 - `stack(header: true)` draws the stack's first box again at the top of each page the stack goes on to, as a table does its header row, with the stack's `gap` below it. The header goes to the next page with the start of what follows it; in a tagged document its copies are artifacts and its headings are bookmarked once. A header leaving no room under it raises `CannotFit`.
+- A span's `link` is tagged in a PDF/UA or PDF/A-3a document, where it raised: its words are read as a link in their paragraph or cell, with the annotation that opens it, described by those words, and a link wrapped over several lines is one. A link in a header, a footer or a figure, and any other annotation, still raise.
 
 ## [4.2.0] — 2026-12-03
 
