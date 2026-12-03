@@ -2018,3 +2018,4 @@ end
 # The other boxes, so that Gamba::Layout loaded alone defines them all.
 require_relative "table"
 require_relative "band"
+require_relative "canvas"
