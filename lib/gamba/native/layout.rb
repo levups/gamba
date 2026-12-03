@@ -1584,7 +1584,7 @@ module Gamba
     # Cells in lines of `columns`: a stack of rows whose cells are all as wide, the last line's included. Pages
     # break between lines, never inside one. gap is one number, or [between lines, between columns].
     class Grid < Stack
-      OPTIONS = (Stack::OPTIONS + %i[columns]).freeze
+      OPTIONS = (Stack::OPTIONS - %i[header] + %i[columns]).freeze
 
       def initialize(styles, columns:, gap: 0, **options)
         unless columns.is_a?(Integer) && columns.positive?
