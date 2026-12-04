@@ -2,8 +2,19 @@
 
 ## [Unreleased]
 
+## [4.4.0] — 2026-12-04
+
+A tagged document reads aloud as it reads on the page: words apart at the end of a line, list markers as labels, totals under their row's header.
+
+**New**
+- `role: :list_label` tags a text directly inside a `role: :list_item` container as the item's label (`Lbl`), its bullet or number, the rest of the item going in its body (`LBody`). `numbering:` on a `role: :list` container (`:decimal`, `:lower_alpha`, `:upper_alpha`, `:lower_roman`, `:upper_roman`, `:disc`, `:circle`, `:square`, `:none`) says how its items are numbered (`ListNumbering`). A label elsewhere raises.
+- A native table column takes `header: true`: in a tagged document, its cells are row headers (`TH`, scope `Row`), so a screen reader reads each value with its row's label, as "Total: 319.00".
+
 **Changed**
 - CI tests CRuby only, every maintained version: JRuby and `ruby-head` left it.
+
+**Fixed**
+- In a PDF/UA or PDF/A-3a document, the last word of a line and the first of the next were read as one ("theSite") where a text wrapped or broke on "\n": a space now ends such a line, past its last glyph, so pages draw as before. Untagged documents are unchanged.
 
 ## [4.3.0] — 2026-12-03
 
@@ -319,7 +330,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.3.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.4.0...HEAD
+[4.4.0]: https://github.com/levups/gamba/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/levups/gamba/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/levups/gamba/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/levups/gamba/compare/v4.1.0...v4.1.1
