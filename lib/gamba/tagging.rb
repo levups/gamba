@@ -138,6 +138,25 @@ module Gamba
       within_mark(Tagging::Mark.new(@tagging.last), &)
     end
 
+    # What the block draws is the label of the list item being drawn, its bullet or its number: an Lbl element of
+    # the item, beside the body that holds the rest of its content (ISO 32000-1 §14.8.4.3.3).
+    def tag_list_label(**attributes, &)
+      return yield unless tagging_structure? && !@tagging.last.whole?
+
+      body = @tagging[-1]
+      item = @tagging[-2]
+      unless body.type == :LBody && item&.type == :LI
+        raise tagging_violation, "#{tagging_standard} reads a list label as the label of its list item: give role: :list_label to a " \
+          "text directly in a box of role: :list_item"
+      end
+
+      label = Tagging::Element.new(:Lbl, nil, attributes.compact)
+      item.kids.insert(item.kids.index(body), label)
+      within_element(label, &)
+    ensure
+      item.kids.delete(label) if label&.kids&.empty?
+    end
+
     # What the block draws only decorates the page, as a header or a footer of type :Pagination and subtype
     # :Header or :Footer: readers skip it. Elements and content within it are neither made nor marked.
     def tag_artifact(type = nil, subtype = nil, &)
