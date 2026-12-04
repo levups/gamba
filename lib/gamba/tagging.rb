@@ -115,18 +115,19 @@ module Gamba
       end
     end
 
-    # A cell of the table element being drawn, in the row element of its row index: a header cell for a column,
-    # or a data cell. In a figure, the cell is part of it; outside a table element, nothing is made.
-    def tag_table_cell(row, header:, colspan:, rowspan:, &)
+    # A cell of the table element being drawn, in the row element of its row index: a header cell for the :Column
+    # or the :Row its scope says, or a data cell. In a figure, the cell is part of it; outside a table element,
+    # nothing is made.
+    def tag_table_cell(row, scope:, colspan:, rowspan:, &)
       return yield unless tagging_structure?
       return tag_content(&) if @tagging.last.whole?
       return yield unless (table = @tagging.last).type == :Table
 
       attributes = {}
-      attributes[:Scope] = :Column if header
+      attributes[:Scope] = scope if scope
       attributes[:ColSpan] = colspan if colspan > 1
       attributes[:RowSpan] = rowspan if rowspan > 1
-      cell = Tagging::Element.new(header ? :TH : :TD, table.row(row), attributes.empty? ? {} : {A: {O: :Table, **attributes}})
+      cell = Tagging::Element.new(scope ? :TH : :TD, table.row(row), attributes.empty? ? {} : {A: {O: :Table, **attributes}})
       within_element(cell) { within_mark(Tagging::Mark.new(cell), &) }
     end
 

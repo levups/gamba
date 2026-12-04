@@ -145,6 +145,23 @@ class TaggingTest < Minitest::Test
     assert_operator table[:kids].flat_map { |row| row[:kids].flat_map { _1[:content].map(&:first) } }.uniq.size, :>, 1
   end
 
+  def test_a_header_column_heads_its_rows
+    document = dejavu(Gamba.document(**TAGGED))
+    document.table([{label: "Total HT", amount: "263,63 €"}, {label: "TVA", amount: "52,73 €"}], columns: {label: {header: true}, amount: {align: :right}})
+    document.table([{label: "Total TTC", amount: "316,36 €"}], columns: {label: {header: true}, amount: {}}, header: false)
+    pdf = document.to_s
+    with_titles, without_titles = structure(pdf)[:kids]
+    scopes = ->(table) { table[:kids].map { |row| row[:kids].map { [_1[:type], _1[:attributes].dig("/A", "/Scope")] } } }
+
+    assert_equal [[%w[TH /Column], %w[TH /Column]], [%w[TH /Row], ["TD", nil]], [%w[TH /Row], ["TD", nil]]], scopes.call(with_titles)
+    assert_equal [[%w[TH /Row], ["TD", nil]]], scopes.call(without_titles)
+    assert_valid "ua1", pdf
+    assert_valid "3a", pdf
+    plain = ->(columns) { Gamba.document { _1.table([{label: "Total HT", amount: "263.63"}], columns:) }.to_s }
+    assert_equal plain.call(label: {}, amount: {}), plain.call(label: {header: true}, amount: {})
+    assert_raises_with(ArgumentError, /header is "yes"/) { plain.call(label: {header: "yes"}, amount: {}) }
+  end
+
   def test_marked_content_is_balanced_on_each_page_and_mapped_back_to_its_elements
     reader = PdfObjects.new(report(**TAGGED))
 

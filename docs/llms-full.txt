@@ -676,7 +676,7 @@ document.stack(header: true, gap: 10) do |category|
 end
 ```
 
-Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. Without `columns`, a table of hashes has those of its first row.
+Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. A column given `header: true` heads its rows, as the titles head the columns: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads “Total HT” with “263,63 €”; it draws nothing, so give it a `weight` to see it too. Without `columns`, a table of hashes has those of its first row.
 
 ```ruby
 lines = [{sku: "A-1", description: "Gadget", quantity: 2, total: "20,00"}]
@@ -1050,7 +1050,7 @@ Each profile writes the part of the invoice its schema holds: `:minimum` the par
 
 #### Tagged PDF and PDF/UA
 
-A screen reader reads an untagged PDF glyph by glyph, in drawing order. `pdf: :ua` writes a PDF/UA-1 document (ISO 14289-1), and `pdf_a: :a` a PDF/A-3a one; they combine. Both tag the boxes of Gamba’s own API from their [roles](https://levups.github.io/gamba/guide.html#native): headings, paragraphs, lists, figures with their alternative text, and tables with their header cells, in the order the boxes are placed. A span’s `link` is read where its words are, as a link holding them and the annotation that opens it, which its words describe; wrapped over several lines, it is still one link. A paragraph or a table across pages stays one; the copy of a table’s header atop each later page, headers and footers, backgrounds and borders are artifacts, which readers skip. Pages look the same as untagged ones with the same default font.
+A screen reader reads an untagged PDF glyph by glyph, in drawing order. `pdf: :ua` writes a PDF/UA-1 document (ISO 14289-1), and `pdf_a: :a` a PDF/A-3a one; they combine. Both tag the boxes of Gamba’s own API from their [roles](https://levups.github.io/gamba/guide.html#native): headings, paragraphs, lists, figures with their alternative text, and tables with their header cells, those of a column’s titles and those of a `header: true` column’s rows, in the order the boxes are placed. A span’s `link` is read where its words are, as a link holding them and the annotation that opens it, which its words describe; wrapped over several lines, it is still one link. A paragraph or a table across pages stays one; the copy of a table’s header atop each later page, headers and footers, backgrounds and borders are artifacts, which readers skip. Pages look the same as untagged ones with the same default font.
 
 ```ruby
 Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"}) do |document|
