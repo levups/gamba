@@ -81,9 +81,11 @@ class TaggingTest < Minitest::Test
   end
 
   def test_a_paragraph_across_a_page_break_stays_one_paragraph
-    long = structure(report(**TAGGED))[:kids][2]
+    pdf = report(**TAGGED)
+    long = structure(pdf)[:kids][2]
 
     assert_equal [1, 2], long[:content].map(&:first).uniq
+    assert_includes structure_text(pdf), ("A quarterly report gathers sales figures from every region. " * 120).strip
   end
 
   def test_a_table_across_pages_stays_one_table_with_its_header_once
