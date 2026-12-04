@@ -149,6 +149,37 @@ class TaggingTest < Minitest::Test
     assert_valid "ua1", pdf
   end
 
+  def test_words_read_apart_where_their_line_wraps_or_breaks_and_whole_where_a_word_is_cut
+    text = structure_text(word_breaks(**TAGGED))
+
+    ["Covered products are listed on the vendor's site and in its terms of sale.", "Wikke 7 1422 MZ Netherlands",
+      "A centred line wraps in the middle of the box.", "A right-aligned line wraps on the right side.",
+      "A justified line wraps and spreads its words.", "See the terms of sale of the shop.", "Hyphenation cuts a language word",
+      "Buy at a well-known shop", "Supercalifragilisticexpialidocious", "Pneumonoultramicroscopicsilicovolcanoconiosis",
+      "Exactly Next", "Fitting Next", "Remise exceptionnelle Uitzonderlijke korting", "A cell of the table wraps"].each { assert_includes text, _1 }
+    refute_match(/\S {2}\S/, text)
+  end
+
+  def test_word_breaks_move_no_glyph
+    tagged = word_breaks(**TAGGED.except(:pdf_a))
+    plain = word_breaks(**TAGGED.slice(:lang, :info))
+    positions = ->(pdf) { PdfObjects.new(pdf).then { |reader| reader.pages.map { reader.content(_1).scan(/^.* Td$/) } } }
+
+    assert_equal positions.call(plain), positions.call(tagged)
+    assert pixels(plain, resolution: 144) == pixels(tagged, resolution: 144), "word breaks move pixels"
+    assert_valid "ua1", tagged
+  end
+
+  def test_a_font_without_a_space_glyph_leaves_its_lines_joined_rather_than_draw_notdef
+    document = dejavu(Gamba.document(**TAGGED.except(:pdf_a)))
+    document.prawn.font.define_singleton_method(:glyph_present?) { |character| character != " " && super(character) }
+    document.text "Wikke\n1422"
+    pdf = document.to_s
+
+    assert_includes structure_text(pdf), "Wikke1422"
+    assert_valid "ua1", pdf
+  end
+
   def test_a_link_in_an_artifact_raises_and_an_untagged_link_is_written_as_before
     document = dejavu(Gamba.document(**TAGGED))
     document.header { |stack| stack.text [{text: "example.com", link: "https://example.com"}] }
@@ -497,6 +528,43 @@ class TaggingTest < Minitest::Test
     document.to_s
   end
 
+  # Lines that wrap on spaces, break on newlines, end exactly on a space or a newline, or cut a word.
+  def word_breaks(**options)
+    document = dejavu(Gamba.document(**options))
+    exact = document.prawn.width_of("Exactly")
+    document.stack(width: 90) do |narrow|
+      narrow.text "Covered products are listed on the vendor's site and in its terms of sale."
+      narrow.text "Wikke 7\n1422 MZ\n\nNetherlands"
+      narrow.text "A centred line wraps in the middle of the box.", align: :center
+      narrow.text "A right-aligned line wraps on the right side.", align: :right
+      narrow.text "A justified line wraps and spreads its words.", align: :justify
+      narrow.text ["See ", {text: "the terms of sale of the shop", link: "https://example.com/terms", underline: true}, "."]
+      narrow.stack(width: 40) { _1.text "Hyphenation cuts a language word", hyphenate: "en" }
+      narrow.text "Buy at a well-known shop"
+      narrow.text "Supercalifragilisticexpialidocious"
+      narrow.text "Pneumonoultramicroscopicsilicovolcanoconiosis", hyphenate: false
+      document.prawn.text_direction(:rtl)
+      narrow.text "שלום עולם, מה שלומך היום?"
+      document.prawn.text_direction(:ltr)
+    end
+    document.stack(width: exact) do |exactly|
+      exactly.text "Exactly Next"
+      exactly.text "Fitting\nNext"
+    end
+    document.table([{name: "alice", total: "Remise exceptionnelle\nUitzonderlijke korting"}, {name: "A cell of the table wraps", total: "1"}],
+      columns: {name: {width: 80}, total: {}})
+    document.to_s
+  end
+
+  # What a screen reader reads of the structure tree, as poppler extracts it.
+  def structure_text(pdf)
+    Gamba::PdfCheck.with_path(pdf) do |path|
+      output, status = Open3.capture2("pdfinfo", "-struct-text", path)
+      assert status.success?
+      output.force_encoding(Encoding::UTF_8).scan(/"(.*)"$/).join
+    end
+  end
+
   def dejavu(document)
     document.register_font "DejaVu", normal: "#{DATA_DIRECTORY}/fonts/DejaVuSans.ttf", bold: "#{DATA_DIRECTORY}/fonts/DejaVuSans-Bold.ttf"
     document.style :default, font: "DejaVu"
@@ -516,10 +584,10 @@ class TaggingTest < Minitest::Test
     assert_match message, raised.message
   end
 
-  def pixels(pdf)
+  def pixels(pdf, resolution: 36)
     Gamba::PdfCheck.with_path(pdf) do |path|
       Dir.mktmpdir do |directory|
-        system("mutool", "draw", "-q", "-r", "36", "-o", File.join(directory, "%03d.png"), path, exception: true)
+        system("mutool", "draw", "-q", "-r", resolution.to_s, "-o", File.join(directory, "%03d.png"), path, exception: true)
         Dir[File.join(directory, "*.png")].sort.map { File.binread(_1) }
       end
     end

@@ -170,10 +170,19 @@ module Gamba
               if @draw_text_callback
                 @draw_text_callback.call(fragment.text, at: [x, y], kerning: @kerning)
               else
-                @document.draw_text!(fragment.text, at: [x, y], kerning: @kerning)
+                @document.draw_text!(text_with_word_break(fragment), at: [x, y], kerning: @kerning)
               end
             end
             draw_fragment_overlays(fragment)
+          end
+
+          # A space past the end of the line, where it paints nothing, for the line's last word and the next one's to
+          # read apart. A font without a space glyph would draw .notdef there, which PDF/UA forbids: its words stay
+          # joined.
+          def text_with_word_break(fragment)
+            return fragment.text unless fragment.word_break_after? && @document.font.glyph_present?(" ")
+
+            fragment.text + " "
           end
 
           def with_text_settings(&)
