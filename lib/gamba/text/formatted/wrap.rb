@@ -35,10 +35,12 @@ module Gamba
             printed_fragments = []
             fragments_this_line = []
             word_spacing = word_spacing_for_this_line
+            newline = false
             @arranger.fragments.each do |fragment|
               fragment.word_spacing = word_spacing
               if fragment.text == "\n"
                 printed_fragments << "\n" if @printed_lines.last == ""
+                newline = true
                 break
               end
               printed_fragments << fragment.text
@@ -48,7 +50,9 @@ module Gamba
 
             accumulated_width = 0
             drawn_fragments = []
+            word_break = @document.tagged? && line_ends_between_words?(fragments_this_line.last, newline)
             fragments_this_line.reverse! if @direction == :rtl
+            fragments_this_line.last.word_break_after = true if word_break
             fragments_this_line.each do |fragment|
               fragment.default_direction = @direction
               drawn_fragment = [fragment, accumulated_width, @line_wrap.width, word_spacing]
@@ -58,6 +62,16 @@ module Gamba
             end
             @laid_out_lines << [@baseline_y, drawn_fragments, @descender, @line_wrap.wrapped_width] if @laid_out_lines
             @printed_lines << printed_fragments.map { _1.dup.force_encoding(::Encoding::UTF_8) }.join
+          end
+
+          NEXT_LINE_AFTER_A_WORD_BREAK = /\A[ \t\n]/
+
+          # A line breaks between two words on a newline or on the white space wrapping dropped, its own or the
+          # next line's; not within a word, at a hyphen or a long word's character, nor when the text ends.
+          def line_ends_between_words?(last_fragment, newline)
+            return false if last_fragment.nil? || last_fragment.trailing_white_space_drawn? || @arranger.finished?
+
+            newline || last_fragment.trailing_white_space? || @arranger.preview_next_string.match?(NEXT_LINE_AFTER_A_WORD_BREAK)
           end
 
           def word_spacing_for_this_line

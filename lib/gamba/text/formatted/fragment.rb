@@ -6,8 +6,10 @@ module Gamba
       module Formatted
         # A run of text sharing one format on one line, with its measurements and, once drawn, its position.
         class Fragment
+          TRAILING_WHITE_SPACE = /[ \t]\z/
+
           attr_reader :format_state, :text
-          attr_writer :width
+          attr_writer :width, :word_break_after
           attr_accessor :line_height, :descender, :ascender, :word_spacing, :left, :baseline
 
           def initialize(text, format_state, document)
@@ -111,6 +113,21 @@ module Gamba
 
           def space_count
             @text.count(" ")
+          end
+
+          # Whether its line wraps after this fragment between two words, which the text a tagged PDF reads must
+          # separate with a space (ISO 32000-1 §14.8.2.5).
+          def word_break_after?
+            @word_break_after == true
+          end
+
+          def trailing_white_space?
+            @original_text.match?(TRAILING_WHITE_SPACE)
+          end
+
+          # White space at its end is drawn: its line breaks on a newline after it, not on that white space.
+          def trailing_white_space_drawn?
+            !@format_state[:exclude_trailing_white_space] && trailing_white_space?
           end
 
           def callback_objects
