@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Changed**
+- CI tests CRuby only, every maintained version: JRuby and `ruby-head` left it.
+
 ## [4.3.0] — 2026-12-03
 
 A list that runs over several pages keeps its title on each of them.
