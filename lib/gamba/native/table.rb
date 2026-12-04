@@ -6,7 +6,7 @@ module Gamba
     # flows it. Prawn's table lays it out and draws it.
     class Table < Node
       OPTIONS = (Node::OPTIONS + %i[columns header stripes cell]).freeze
-      COLUMN_OPTIONS = %i[title width min_width align weight italic size color].freeze
+      COLUMN_OPTIONS = %i[title width min_width align weight italic size color header].freeze
       HEADER_OPTIONS = %i[align weight italic size color background].freeze
       CELL_OPTIONS = %i[padding size font color background borders border_width border_color hyphenate].freeze
       DEFAULT_HEADER = {weight: :bold}.freeze
@@ -106,6 +106,8 @@ module Gamba
           Styles.check_options(options, COLUMN_OPTIONS)
           Styles.check_cell(options)
           check_column_width(name, options)
+          header = options[:header]
+          raise ArgumentError, "column #{name.inspect}: header is #{header.inspect}: give true for a column that heads its rows" unless header.nil? || header == true || header == false
         end
         raise ArgumentError, "a table needs at least one column" if columns.empty?
 
@@ -183,6 +185,7 @@ module Gamba
             prawn.make_table(data, options) do |table|
               table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
               style_columns(table)
+              mark_row_headers(table)
               style(table.row(0), @header) if @header
               @styling&.call(table)
               check_faces(table)
@@ -246,7 +249,15 @@ module Gamba
       end
 
       def style_columns(table)
-        @columns.each_value.with_index { |options, index| style(table.column(index), options.except(:title, :width, :min_width)) }
+        @columns.each_value.with_index { |options, index| style(table.column(index), options.except(:title, :width, :min_width, :header)) }
+      end
+
+      # A tagged document reads the cells of a header: true column as their rows' headers; its title stays the
+      # header of its column (Prawn::Table#mark_header_cells).
+      def mark_row_headers(table)
+        @columns.each_value.with_index do |options, index|
+          table.column(index).each { |cell| cell.tag_role = :row_header } if options[:header]
+        end
       end
 
       def style(cells, options)

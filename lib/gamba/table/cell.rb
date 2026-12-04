@@ -28,11 +28,14 @@ module Gamba
         # Extra width given to a cell's content box, so text measured to fit exactly is not wrapped.
         FPTolerance = 1 # rubocop:disable Naming/ConstantName -- Prawn::Table's public name
         SIDE_INDEX = {top: 0, right: 1, bottom: 2, left: 3}.freeze
+        # What the header cell of each tag role heads, as a TH element's Scope says it (ISO 32000-1 §14.8.5.7).
+        HEADER_SCOPES = {header: :Column, row_header: :Row}.freeze
 
         attr_reader :padding, :colspan, :rowspan, :dummy_cells, :border_widths, :border_colors, :border_lines
         attr_writer :height
         attr_accessor :borders, :content, :background_color
-        # In a tagged document, :header for a cell of the table header, :repeated for its copy atop a later page.
+        # In a tagged document, :header for a cell of the table header, :repeated for its copy atop a later page,
+        # :row_header for a cell of a column that heads its rows.
         attr_writer :tag_role
         # Set by Gamba's own tables: a text cell is measured in the font it is drawn in. prawn-table measures it in the
         # document's, and Prawn's tables keep that.
@@ -100,7 +103,7 @@ module Gamba
           return @pdf.tag_artifact(&) if @tag_role == :repeated
           return yield unless respond_to?(:row)
 
-          @pdf.tag_table_cell(row, header: @tag_role == :header, colspan:, rowspan:, &)
+          @pdf.tag_table_cell(row, scope: HEADER_SCOPES[@tag_role], colspan:, rowspan:, &)
         end
 
         def initialize(pdf, point, options = {})
