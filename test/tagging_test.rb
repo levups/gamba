@@ -80,6 +80,50 @@ class TaggingTest < Minitest::Test
     assert_equal "u:fr", tree[:kids].last[:attributes]["/Lang"]
   end
 
+  def test_a_list_label_is_read_as_its_item_label_beside_its_body
+    document = dejavu(Gamba.document(**TAGGED))
+    document.stack(role: :list, numbering: :decimal) do |list|
+      %w[Order Pay].each.with_index(1) do |step, number|
+        list.row(role: :list_item) do |item|
+          item.text "#{number}.", width: 20, role: :list_label
+          item.text step
+          item.text "Within a week."
+        end
+      end
+    end
+    document.stack(role: :list) do |list|
+      list.row(role: :list_item) do |item|
+        item.text "•", width: 10, role: :list_label
+        item.text "Free returns"
+      end
+    end
+    pdf = document.to_s
+    ordered, unordered = structure(pdf)[:kids]
+
+    assert_equal({"/O" => "/List", "/ListNumbering" => "/Decimal"}, ordered[:attributes]["/A"])
+    assert_equal [%w[Lbl LBody]] * 2, ordered[:kids].map { |item| item[:kids].map { _1[:type] } }
+    assert_equal [%w[P P]] * 2, ordered[:kids].map { |item| item[:kids].last[:kids].map { _1[:type] } }
+    assert_equal 1, ordered[:kids].first[:kids].first[:content].size
+    assert_equal [%w[Lbl LBody]], unordered[:kids].map { |item| item[:kids].map { _1[:type] } }
+    assert_nil unordered[:attributes]["/A"]
+    assert_nil PdfObjects.new(pdf).marked_content_problem
+    assert_valid "ua1", pdf
+    assert_valid "3a", pdf
+  end
+
+  def test_a_list_label_outside_a_list_item_and_a_numbering_off_a_list_raise
+    document = dejavu(Gamba.document(**TAGGED))
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /role: :list_label to a text directly in a box of role: :list_item/) do
+      document.text "1.", role: :list_label
+    end
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /directly in a box of role: :list_item/) do
+      document.stack(role: :list) { |list| list.stack(role: :list_item) { |item| item.stack(lang: "fr") { _1.text "1.", role: :list_label } } }
+    end
+    assert_raises_with(ArgumentError, /numbering is :decimals \(did you mean :decimal\?\)/) { document.stack(role: :list, numbering: :decimals) {} }
+    assert_raises_with(ArgumentError, /with role: :list, not :list_item/) { document.stack(role: :list_item, numbering: :disc) {} }
+    assert_equal Gamba.document { _1.text "1." }.to_s, Gamba.document { _1.text "1.", role: :list_label }.to_s
+  end
+
   def test_a_paragraph_across_a_page_break_stays_one_paragraph
     long = structure(report(**TAGGED))[:kids][2]
 

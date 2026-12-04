@@ -341,12 +341,14 @@ module Gamba
         (role && role != self.class::DEFAULT_ROLE) ? "#{description} (role #{role.inspect})" : description
       end
 
-      # Without a role, a box makes no element unless it says its language; a list item's content goes in its body.
+      # Without a role, a box makes no element unless it says its language; a list item's content goes in its body,
+      # but for its label.
       def tag(prawn, &)
         return prawn.tag_artifact(&) if role == :artifact
         return (lang ? prawn.tag_structure(:Div, Lang: lang, &) : yield) if role.nil?
+        return prawn.tag_list_label(Lang: lang) { tag_body(prawn, &) } if role == :list_label
 
-        prawn.tag_structure(STRUCTURE_TYPES.fetch(role), Alt: alt, Lang: lang) do
+        prawn.tag_structure(STRUCTURE_TYPES.fetch(role), Alt: alt, Lang: lang, A: list_attributes) do
           next prawn.tag_structure(:LBody) { tag_body(prawn, &) } if role == :list_item
 
           tag_body(prawn, &)
@@ -357,6 +359,10 @@ module Gamba
       def tag_body(prawn, &)
         prawn.tag_content(&)
       end
+
+      # Only a list numbers its items.
+      def list_attributes
+      end
     end
 
     # A paragraph: its lines fill the page and the rest goes on to the next ones, never leaving fewer than
@@ -365,7 +371,7 @@ module Gamba
       DEFAULT_WIDOWS = 2
       DEFAULT_ORPHANS = 2
       HEADINGS = %i[h1 h2 h3 h4 h5 h6].freeze
-      ROLES = (%i[p] + HEADINGS + %i[list_item artifact]).freeze
+      ROLES = (%i[p] + HEADINGS + %i[list_item list_label artifact]).freeze
       DEFAULT_ROLE = :p
       KIND = "a text"
 
@@ -1163,7 +1169,7 @@ module Gamba
     class Container < Node
       include Builder
 
-      OPTIONS = (Node::OPTIONS + %i[height min_height valign gap padding background border_width border_color radius]).freeze
+      OPTIONS = (Node::OPTIONS + %i[height min_height valign gap padding background border_width border_color radius numbering]).freeze
       DEFAULT_BORDER_COLOR = "000000"
       # The share of the room left by the content that goes above it, by vertical alignment.
       VERTICAL_SHARES = {top: 0, center: 0.5, bottom: 1}.freeze
@@ -1171,9 +1177,17 @@ module Gamba
       # Without a role, a container only groups its children.
       ROLES = %i[list list_item figure artifact].freeze
       KIND = "a container"
+      # The ListNumbering of a list's labels (ISO 32000-1 §14.8.5.5, Table 347): what an ordered list numbers its
+      # items with, or the bullet of an unordered one.
+      LIST_NUMBERINGS = {
+        decimal: :Decimal, upper_roman: :UpperRoman, lower_roman: :LowerRoman, upper_alpha: :UpperAlpha, lower_alpha: :LowerAlpha,
+        disc: :Disc, circle: :Circle, square: :Square, none: :None
+      }.freeze
 
-      def initialize(styles, height: nil, min_height: nil, valign: :top, gap: 0, padding: 0, background: nil, border_width: nil, border_color: nil, radius: nil, **)
+      def initialize(styles, height: nil, min_height: nil, valign: :top, gap: 0, padding: 0, background: nil, border_width: nil, border_color: nil, radius: nil,
+        numbering: nil, **)
         super(**)
+        check_numbering(numbering)
         raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" if height && !(height.is_a?(Numeric) && height.finite? && height.positive?)
         raise ArgumentError, "min_height is #{min_height.inspect}: give a height in points, above 0" if min_height && !(min_height.is_a?(Numeric) && min_height.finite? && min_height.positive?)
         raise ArgumentError, "height and min_height exclude each other: a box keeps its height, or grows past its least one" if height && min_height
@@ -1196,6 +1210,7 @@ module Gamba
         @border_width = border_width || (0.5 if border_color)
         @border_color = border_color || DEFAULT_BORDER_COLOR
         @radius = radius
+        @numbering = numbering
         @children = []
       end
 
@@ -1267,6 +1282,20 @@ module Gamba
       # A container's element groups its children's.
       def tag_body(_prawn)
         yield
+      end
+
+      def list_attributes
+        {O: :List, ListNumbering: LIST_NUMBERINGS.fetch(@numbering)} if @numbering
+      end
+
+      def check_numbering(numbering)
+        return if numbering.nil?
+
+        numberings = LIST_NUMBERINGS.keys
+        unless numberings.include?(numbering)
+          raise ArgumentError, "numbering is #{numbering.inspect}#{Gamba::Suggestion.for(numbering, numberings)}: accepted numberings are #{numberings.map(&:inspect).join(", ")}"
+        end
+        raise ArgumentError, "numbering says how a list numbers its items: give it with role: :list, not #{role.inspect}" unless role == :list
       end
 
       def inner_width(width)

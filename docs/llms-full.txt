@@ -157,7 +157,8 @@ of France's e-invoicing reform too; `Gamba::Invoice::RuleViolation` names each r
 `BR-CO-25: an invoice with an amount due needs due_on or payment_terms`.
 
 Tagged PDF for screen readers: `pdf: :ua` (PDF/UA-1) and `pdf_a: :a` (PDF/A-3a) tag the boxes of Gamba's own API
-from their roles, and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
+from their roles (a list item's bullet or number is its `role: :list_label`, and `numbering: :decimal` says how a
+`role: :list` counts), and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
 also no `lang`, no title, a skipped heading level).
 
 ```ruby
@@ -730,7 +731,7 @@ end
 
 Their room is taken from the page: the body, native or drawn with Prawn’s own calls, starts below the header and its `gap` and breaks pages above the footer and its `gap`. The room kept is the height each has on the page it is declared on, and it applies from that page on, so a cover page declared before them has neither. A header that comes out higher on a later page raises `Prawn::Errors::CannotFit` when the document is rendered, naming the page, instead of running over the body.
 
-Each box can say what it is to a reader with `role`: a text is a paragraph (`:p`, unless told), a heading from `:h1` to `:h6`, a `:list_item` or an `:artifact`; a container groups its children, or is a `:list`, a `:list_item` or a `:figure`; images and codes are figures, with their alternative text in `alt`; tables are tables. An `:artifact` only decorates the page, and `lang` gives the language of a box that differs from the document’s. Roles draw nothing: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads them. Headings already make the PDF’s bookmarks, nested by level, each pointing at the top of its first line; those of a header or a footer make none.
+Each box can say what it is to a reader with `role`: a text is a paragraph (`:p`, unless told), a heading from `:h1` to `:h6`, a `:list_item`, the `:list_label` of the list item it is in (its bullet or its number, read apart from the item’s body) or an `:artifact`; a container groups its children, or is a `:list`, a `:list_item` or a `:figure`; a list numbered by its labels says how with `numbering`: `:decimal`, `:lower_alpha`, `:upper_alpha`, `:lower_roman`, `:upper_roman`, or for bullets `:disc`, `:circle`, `:square`, `:none`; images and codes are figures, with their alternative text in `alt`; tables are tables. An `:artifact` only decorates the page, and `lang` gives the language of a box that differs from the document’s. Roles draw nothing: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads them. Headings already make the PDF’s bookmarks, nested by level, each pointing at the top of its first line; those of a header or a footer make none.
 
 ```ruby
 document.style :chapter, size: 18, weight: :bold, role: :h1, keep_with_next: true
@@ -741,6 +742,12 @@ document.image "chart.png", alt: "Sales by month, 2026"
 document.stack(role: :list) do |list|
   list.text "Bank transfer", role: :list_item
   list.text "Card", role: :list_item
+end
+document.stack(role: :list, numbering: :decimal) do |list|
+  list.row(role: :list_item) do |item|
+    item.text "1.", width: 20, role: :list_label
+    item.text "Order before noon"
+  end
 end
 ```
 

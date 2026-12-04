@@ -157,7 +157,8 @@ of France's e-invoicing reform too; `Gamba::Invoice::RuleViolation` names each r
 `BR-CO-25: an invoice with an amount due needs due_on or payment_terms`.
 
 Tagged PDF for screen readers: `pdf: :ua` (PDF/UA-1) and `pdf_a: :a` (PDF/A-3a) tag the boxes of Gamba's own API
-from their roles, and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
+from their roles (a list item's bullet or number is its `role: :list_label`, and `numbering: :decimal` says how a
+`role: :list` counts), and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
 also no `lang`, no title, a skipped heading level).
 
 ```ruby

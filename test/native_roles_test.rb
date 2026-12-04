@@ -75,7 +75,7 @@ class NativeRolesTest < Minitest::Test
     assert_nil Gamba::Layout::Stack.new(Gamba::Layout::Styles.new(Prawn::Document.new, [])).role
 
     error = assert_raises(ArgumentError) { Gamba.document { |document| document.text "Hi", role: :h7 } }
-    assert_equal "role is :h7: a text takes :p, :h1, :h2, :h3, :h4, :h5, :h6, :list_item, :artifact", error.message
+    assert_equal "role is :h7: a text takes :p, :h1, :h2, :h3, :h4, :h5, :h6, :list_item, :list_label, :artifact", error.message
     error = assert_raises(ArgumentError) { Gamba.document { |document| document.stack(role: :list, alt: "x") { _1.text "a" } } }
     assert_equal "alt is the alternative text of a figure: give it with role: :figure, not :list", error.message
     assert_raises(ArgumentError) { Gamba.document { |document| document.table([{name: "alice"}], role: :figure) } }
