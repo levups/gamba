@@ -155,8 +155,8 @@ module Gamba
 
     def last_resort_font=(file)
       unless file.nil? || last_resort_font?(file)
-        raise ArgumentError, "last_resort_font takes the path of a TrueType, OpenType, TrueType collection or WOFF font file, " \
-          "named for what it holds (.ttf or .otf, .ttc, .woff), such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none"
+        raise ArgumentError, "last_resort_font takes the path of a TrueType, OpenType, TrueType collection, WOFF or WOFF 2 font file, " \
+          "named for what it holds (.ttf or .otf, .ttc, .woff, .woff2), such as \"fonts/NotoSans-Regular.ttf\": #{file.inspect} is none"
       end
 
       @last_resort_font = file && ::File.expand_path(file)
@@ -167,7 +167,7 @@ module Gamba
     # What the first bytes say the file holds, and the extensions Prawn loads that from: a collection read as a
     # single font never finishes rendering.
     EXTENSIONS_BY_SIGNATURE = {
-      "\x00\x01\x00\x00".b => %w[.ttf .otf], "true".b => %w[.ttf .otf], "OTTO".b => %w[.otf .ttf], "ttcf".b => %w[.ttc], "wOFF".b => %w[.woff]
+      "\x00\x01\x00\x00".b => %w[.ttf .otf], "true".b => %w[.ttf .otf], "OTTO".b => %w[.otf .ttf], "ttcf".b => %w[.ttc], "wOFF".b => %w[.woff], "wOF2".b => %w[.woff2]
     }.freeze
     private_constant :EXTENSIONS_BY_SIGNATURE
 

@@ -110,6 +110,22 @@ class NativeDocumentTest < Minitest::Test
     Gamba.last_resort_font = nil
   end
 
+  def test_the_last_resort_font_can_be_a_woff2_font
+    woff2 = File.join(Oracle::ROOT, "test/fixtures/fonts/DejaVuSans-Subset.woff2")
+    Gamba.last_resort_font = woff2
+
+    assert_equal woff2, Gamba.last_resort_font
+    Tempfile.create(["font", ".woff2"]) do |file|
+      file.binmode
+      file.write(File.binread(File.join(Oracle::ROOT, "test/fixtures/fonts/DejaVuSans-Subset.ttf")))
+      file.flush
+
+      assert_raises(ArgumentError) { Gamba.last_resort_font = file.path }
+    end
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
   def test_lines_tabs_and_break_opportunities_need_no_glyph
     skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
 
