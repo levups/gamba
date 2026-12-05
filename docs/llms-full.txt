@@ -114,8 +114,8 @@ Pages break where a reader expects them: a paragraph leaves no single line at th
 (`widows` and `orphans`, 2 unless told), a heading with `keep_with_next: true` moves with what follows it, and a
 stack with `header: true` draws its first box again at the top of each page it goes on to.
 
-Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
-and semantic roles are there today; complex scripts come next
+Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks,
+semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
 Ligatures and kerning from OpenType fonts, per font:
