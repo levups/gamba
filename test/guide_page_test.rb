@@ -13,7 +13,8 @@ class GuidePageTest < Minitest::Test
   PAGE = File.join(Oracle::ROOT, "docs/guide.html")
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
   CODE = %r{<pre><code class="language-ruby">(.*?)</code></pre>}m
-  PROGRAM = /\A(?:require |Prawn::Document|Gamba\.|invoice = )/
+  PROGRAM = /\A(?:require |Prawn::Document|Gamba\.|invoice = |\w+ = Gamba\.)/
+  RETURNED = /# => (\d+)\s*\z/
   RAISED = /^# ([A-Z]\w*(?:::[A-Z]\w*)+): (.+)$/
   FILES = {
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
@@ -72,6 +73,7 @@ class GuidePageTest < Minitest::Test
   def run_sample(sample)
     if sample.match?(PROGRAM)
       result = context(self, locals).eval(sample, PAGE)
+      assert_equal Integer(sample[RETURNED, 1]), result if sample.match?(RETURNED)
       written = Dir["*.pdf"] - fixtures
       assert_operator written.size, :<=, 1
       return File.binread(written.first) if written.one?

@@ -927,15 +927,15 @@ binder = Gamba.combine([cover, {pdf: report, pages: 2..5, rotate: 90, outline: "
   {pdf: appendix, pages: [3, 1]}])
 ```
 
-With `page_size`, a name such as `"A4"` or `[width, height]` in points, each page is scaled from its lower left corner to fit, keeping its proportions. With `orientation`, `:portrait` or `:landscape`, a page the other way round turns a quarter counterclockwise, as combine_pdf does. A page’s `/Rotate` is applied to its content, where combine_pdf left it to the viewer. A source given as a Hash takes its PDF as `pdf:`, and these options; an unknown one raises `ArgumentError`.
+With `page_size`, a name such as `"A4"` or `[width, height]` in points, each page is scaled from its lower left corner to fit, keeping its proportions. With `orientation`, `:portrait` or `:landscape`, a page the other way round turns a quarter counterclockwise, as combine_pdf does, and `page_size` turns to match it, as Prawn’s `page_layout` does. A page’s `/Rotate` is applied to its content, where combine_pdf left it to the viewer. A source given as a Hash takes its PDF as `pdf:`, and these options; an unknown one raises `ArgumentError`.
 
 | Option | Values |
 | --- | --- |
 | `pages` | A Range, an Array or an Integer, counted from 1, in the order given: `2..5`, `[3, 1]`; every page by default |
-| `rotate` | A clockwise turn in degrees: `90`, `180` or `270` |
+| `rotate` | A clockwise turn in degrees, a multiple of 90: `90`, `180`, `270`, or `-90` for a counterclockwise one |
 | `outline` | A title the source’s bookmarks go under |
 
-What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so PDF/UA files combine into a tagged file; what sat on pages left out goes.
+What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so PDF/UA files combine into a tagged file, though not one that claims PDF/UA or PDF/A: the title and the metadata stay behind; what sat on pages left out goes.
 
 `Gamba.split` cuts a PDF into parts of `every` pages, 1 by default, the last one shorter, each written as `Gamba.combine` writes it. `Gamba.page_count` counts the pages of a PDF.
 
@@ -1100,7 +1100,7 @@ Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"
 end
 ```
 
-What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link in a header, a footer or a figure, which readers skip, an annotation other than a span’s link, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
+What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link in a header, a footer or a figure, which readers skip, an annotation other than a span’s link, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file, though not one that claims PDF/UA. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
 
 ### Output
 
