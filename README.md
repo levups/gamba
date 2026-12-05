@@ -75,7 +75,7 @@ version of the API Gamba reproduces, for code that checks it. Gamba's own versio
 Anything that would change how a page looks compared with Prawn is off until you ask for it.
 
 An API of its own, next to Prawn's. The block receives the document instead of running inside it, options are
-keywords, and a mistyped one raises instead of being ignored:
+keywords, and a mistyped one raises, naming the closest option, instead of being ignored:
 
 ```ruby
 document = Gamba.document(page_size: "A4", lang: "en") do |document|
@@ -114,14 +114,21 @@ Pages break where a reader expects them: a paragraph leaves no single line at th
 (`widows` and `orphans`, 2 unless told), a heading with `keep_with_next: true` moves with what follows it, and a
 stack with `header: true` draws its first box again at the top of each page it goes on to.
 
-Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
-and semantic roles are there today; forms, signatures and complex scripts come next
+Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks,
+semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
 Ligatures and kerning from OpenType fonts, per font:
 
 ```ruby
 font "Inter.ttf", features: %i[liga kern]
+```
+
+Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
+`document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
+
+```ruby
+Gamba.document(fallback_fonts: ["DejaVu"]) { |document| document.register_font "DejaVu", normal: "DejaVuSans.woff" }
 ```
 
 Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
@@ -283,11 +290,12 @@ Any of it can be built to attack the server that renders it.
   one another, and they draw within the budget of the SVG that embeds them.
 - Fonts an SVG declares with `@font-face` disappear once it is drawn, and one that is not a font is left out. In
   prawn-svg, an uploaded SVG declaring a "Helvetica" font changed the font of the application's own text.
-- A damaged or malicious PNG, JPEG, TrueType, OpenType or PDF file either renders or raises an error Gamba names
-  (`Prawn::Errors::UnsupportedImageType`, `Prawn::Images::JPG::FormatError`, `Gamba::TrueType::Error`,
+- A damaged or malicious PNG, JPEG, TrueType, OpenType, WOFF or PDF file either renders or raises an error Gamba
+  names (`Prawn::Errors::UnsupportedImageType`, `Prawn::Images::JPG::FormatError`, `Gamba::TrueType::Error`,
   `Prawn::Errors::MalformedPDF`, or `Prawn::Errors::CannotFit` when a damaged font makes a glyph wider than the
-  page). A PNG
-  inflates no further than the size its header gives. CI corrupts sample files on every run to check this.
+  page). A PNG inflates no further than the size its header gives. A WOFF font unpacks to 64 MB at most, each table
+  no further than the length it declares, and a WOFF 2 font, read with the optional `brotli` gem, no further than
+  100 times its own size. CI corrupts sample files on every run to check this.
 - `Gamba.combine` and `pdf_page` stop at 64 levels of nested arrays and dictionaries and at 256 MB of decompressed data, and
   ignores references that lead back to themselves, so a crafted PDF can't send it into a loop or fill
   memory.

@@ -13,7 +13,8 @@ class GuidePageTest < Minitest::Test
   PAGE = File.join(Oracle::ROOT, "docs/guide.html")
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
   CODE = %r{<pre><code class="language-ruby">(.*?)</code></pre>}m
-  PROGRAM = /\A(?:require |Prawn::Document|Gamba\.|invoice = )/
+  PROGRAM = /\A(?:require |Prawn::Document|Gamba\.|invoice = |\w+ = Gamba\.)/
+  RETURNED = /# => (\d+)\s*\z/
   RAISED = /^# ([A-Z]\w*(?:::[A-Z]\w*)+): (.+)$/
   FILES = {
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
@@ -72,6 +73,7 @@ class GuidePageTest < Minitest::Test
   def run_sample(sample)
     if sample.match?(PROGRAM)
       result = context(self, locals).eval(sample, PAGE)
+      assert_equal Integer(sample[RETURNED, 1]), result if sample.match?(RETURNED)
       written = Dir["*.pdf"] - fixtures
       assert_operator written.size, :<=, 1
       return File.binread(written.first) if written.one?
@@ -121,7 +123,7 @@ class GuidePageTest < Minitest::Test
   end
 
   def fixtures
-    %w[letterhead.pdf terms.pdf order.pdf]
+    %w[letterhead.pdf terms.pdf order.pdf label-1.pdf label-2.pdf labels.pdf]
   end
 
   def write_fixtures
@@ -137,6 +139,9 @@ class GuidePageTest < Minitest::Test
       text_field "name", at: [0, 700], width: 200, height: 20
       check_box "terms", at: [0, 670]
     end
+    File.binwrite("label-1.pdf", pages_pdf("Label 1"))
+    File.binwrite("label-2.pdf", pages_pdf("Label 2"))
+    File.binwrite("labels.pdf", pages_pdf("Label 1", "Label 2", "Label 3", "Label 4"))
     write_certificate
   end
 
@@ -169,8 +174,21 @@ class GuidePageTest < Minitest::Test
       columns: {sku: {title: "SKU"}, description: {}, quantity: {title: "Qty", align: :right}, total: {align: :right}},
       pdf: invoice_pdf,
       expected_pdf: invoice_pdf,
-      payslip_pdf:
+      payslip_pdf:,
+      cover: pages_pdf("Cover"),
+      report: pages_pdf(*(1..6).map { "Report, page #{_1}" }),
+      appendix: pages_pdf(*(1..3).map { "Appendix, page #{_1}" })
     }
+  end
+
+  # A PDF with one page for each of the strings.
+  def pages_pdf(*strings)
+    Prawn::Document.new do |pdf|
+      strings.each_with_index do |string, index|
+        pdf.start_new_page if index.positive?
+        pdf.text string
+      end
+    end.render
   end
 
   # Two pages, encrypted: its owner password is the one the signing sample gives.

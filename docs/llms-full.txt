@@ -75,7 +75,7 @@ version of the API Gamba reproduces, for code that checks it. Gamba's own versio
 Anything that would change how a page looks compared with Prawn is off until you ask for it.
 
 An API of its own, next to Prawn's. The block receives the document instead of running inside it, options are
-keywords, and a mistyped one raises instead of being ignored:
+keywords, and a mistyped one raises, naming the closest option, instead of being ignored:
 
 ```ruby
 document = Gamba.document(page_size: "A4", lang: "en") do |document|
@@ -114,14 +114,21 @@ Pages break where a reader expects them: a paragraph leaves no single line at th
 (`widows` and `orphans`, 2 unless told), a heading with `keep_with_next: true` moves with what follows it, and a
 stack with `header: true` draws its first box again at the top of each page it goes on to.
 
-Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
-and semantic roles are there today; forms, signatures and complex scripts come next
+Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks,
+semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
 Ligatures and kerning from OpenType fonts, per font:
 
 ```ruby
 font "Inter.ttf", features: %i[liga kern]
+```
+
+Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
+`document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
+
+```ruby
+Gamba.document(fallback_fonts: ["DejaVu"]) { |document| document.register_font "DejaVu", normal: "DejaVuSans.woff" }
 ```
 
 Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
@@ -283,11 +290,12 @@ Any of it can be built to attack the server that renders it.
   one another, and they draw within the budget of the SVG that embeds them.
 - Fonts an SVG declares with `@font-face` disappear once it is drawn, and one that is not a font is left out. In
   prawn-svg, an uploaded SVG declaring a "Helvetica" font changed the font of the application's own text.
-- A damaged or malicious PNG, JPEG, TrueType, OpenType or PDF file either renders or raises an error Gamba names
-  (`Prawn::Errors::UnsupportedImageType`, `Prawn::Images::JPG::FormatError`, `Gamba::TrueType::Error`,
+- A damaged or malicious PNG, JPEG, TrueType, OpenType, WOFF or PDF file either renders or raises an error Gamba
+  names (`Prawn::Errors::UnsupportedImageType`, `Prawn::Images::JPG::FormatError`, `Gamba::TrueType::Error`,
   `Prawn::Errors::MalformedPDF`, or `Prawn::Errors::CannotFit` when a damaged font makes a glyph wider than the
-  page). A PNG
-  inflates no further than the size its header gives. CI corrupts sample files on every run to check this.
+  page). A PNG inflates no further than the size its header gives. A WOFF font unpacks to 64 MB at most, each table
+  no further than the length it declares, and a WOFF 2 font, read with the optional `brotli` gem, no further than
+  100 times its own size. CI corrupts sample files on every run to check this.
 - `Gamba.combine` and `pdf_page` stop at 64 levels of nested arrays and dictionaries and at 256 MB of decompressed data, and
   ignores references that lead back to themselves, so a crafted PDF can't send it into a loop or fill
   memory.
@@ -880,7 +888,7 @@ Prawn::Document.new(page_size: "A4", top_margin: 120, background_pdf: "letterhea
 end
 ```
 
-The page appears as a viewer shows it, its crop box turned by its `/Rotate`. It is written once however many pages draw it, and pages of one file share their fonts and images. The reader is the one behind `Gamba.combine`, with its limits and errors; under `pdf_a: true`, a page whose fonts are not embedded raises `Prawn::Errors::PdfAViolation`. Gamba’s own API takes `background_pdf` and `background_pdf_page` as document options, and `pdf_page` as a box sized like an image.
+The page appears as a viewer shows it, its crop box turned by its `/Rotate`. It is written once however many pages draw it, and pages of one file share their fonts and images. The reader is the one behind [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining), with its limits and errors; under `pdf_a: true`, a page whose fonts are not embedded raises `Prawn::Errors::PdfAViolation`. Gamba’s own API takes `background_pdf` and `background_pdf_page` as document options, and `pdf_page` as a box sized like an image.
 
 #### Encryption
 
@@ -907,6 +915,36 @@ end
 ```
 
 It is drawn when the document renders, so its font may be registered after the document is created, and written once per page size however many pages show it; a font that cannot draw the text raises then, naming the watermark, as fallback fonts do not apply to it. PDF/A refuses a CMYK colour when the document is made, since it paints in the sRGB of its output intent. Tagged documents mark it as a watermark artifact, outside the structure tree. Gamba’s own API takes it as a document option.
+
+### Combining and splitting PDFs
+
+`Gamba.combine` merges existing PDFs, such as carrier labels or supplier invoices, one page after another, in place of the combine_pdf gem. It takes a list of sources, each the bytes of a PDF or an IO, and returns the bytes of the merged one. Pages are copied as they were encoded, and resources several files share, like a carrier’s fonts and logo, are written once.
+
+```ruby
+labels = Gamba.combine([File.binread("label-1.pdf"), File.binread("label-2.pdf")],
+  page_size: [288, 432], orientation: :portrait)
+binder = Gamba.combine([cover, {pdf: report, pages: 2..5, rotate: 90, outline: "Report"},
+  {pdf: appendix, pages: [3, 1]}])
+```
+
+With `page_size`, a name such as `"A4"` or `[width, height]` in points, each page is scaled from its lower left corner to fit, keeping its proportions. With `orientation`, `:portrait` or `:landscape`, a page the other way round turns a quarter counterclockwise, as combine_pdf does, and `page_size` turns to match it, as Prawn’s `page_layout` does. A page’s `/Rotate` is applied to its content, where combine_pdf left it to the viewer. A source given as a Hash takes its PDF as `pdf:`, and these options; an unknown one raises `ArgumentError`.
+
+| Option | Values |
+| --- | --- |
+| `pages` | A Range, an Array or an Integer, counted from 1, in the order given: `2..5`, `[3, 1]`; every page by default |
+| `rotate` | A clockwise turn in degrees, a multiple of 90: `90`, `180`, `270`, or `-90` for a counterclockwise one |
+| `outline` | A title the source’s bookmarks go under |
+
+What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so PDF/UA files combine into a tagged file, though not one that claims PDF/UA or PDF/A: the title and the metadata stay behind; what sat on pages left out goes.
+
+`Gamba.split` cuts a PDF into parts of `every` pages, 1 by default, the last one shorter, each written as `Gamba.combine` writes it. `Gamba.page_count` counts the pages of a PDF.
+
+```ruby
+parts = Gamba.split(File.binread("labels.pdf"), every: 2)
+Gamba.page_count(parts.first) # => 2
+```
+
+The reader takes the cross-reference formats PDF writers use, incremental updates included, and files encrypted with an owner password only (RC4, AES-128 and AES-256). A file that needs a password to open raises `Prawn::Errors::EncryptedPDF`, and a damaged one it cannot repair `Prawn::Errors::MalformedPDF`. It stops at 64 levels of nested arrays and dictionaries and at 256 MB of decompressed data, and ignores references that lead back to themselves, so a file a user sends cannot loop it or fill memory.
 
 ### QR codes, DataMatrix and barcodes
 
@@ -1062,7 +1100,7 @@ Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"
 end
 ```
 
-What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link in a header, a footer or a figure, which readers skip, an annotation other than a span’s link, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
+What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link in a header, a footer or a figure, which readers skip, an annotation other than a span’s link, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file, though not one that claims PDF/UA. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
 
 ### Output
 
