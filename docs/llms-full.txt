@@ -16,15 +16,25 @@ website's pages as one Markdown file: <https://levups.github.io/gamba/llms-full.
 
 ## Installation
 
-Gamba needs Ruby 3.3 or later. In your Gemfile, replace `prawn`, `prawn-table` and `prawn-svg` with one line:
+Gamba needs Ruby 3.3 or later. In your Gemfile:
 
 ```ruby
 gem "gamba"
 ```
 
-Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your existing `require "prawn"`,
-`require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
-without them.
+`require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It
+defines no `Prawn` constant, so it loads next to the prawn gem.
+
+To run code written for Prawn, replace `prawn`, `prawn-table` and `prawn-svg` in your Gemfile with one line that
+loads Gamba under Prawn's names:
+
+```ruby
+gem "gamba", require: "gamba/prawn"
+```
+
+Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require "prawn/table"` and
+`require "prawn-svg"`, and `require "gamba/measurement_extensions"` in place of `require "prawn/measurement_extensions"`.
+`pdf.table` and `pdf.svg` need nothing more. `gamba/prawn` refuses to load next to the prawn gem.
 
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
 and its parameters; nothing of them loads with `require "gamba"`.
@@ -45,7 +55,7 @@ This writes `hello.pdf` with a heading, which also makes the PDF's first bookmar
 numbering the pages. The same document with Prawn's API, which Gamba runs as it is:
 
 ```ruby
-require "prawn"
+require "gamba/prawn"
 
 Prawn::Document.generate("hello.pdf") do
   text "Hello, World!"
@@ -57,7 +67,7 @@ Everything else Prawn documents works the same way: fonts, colors, images, colum
 encryption. Prawn's manual applies as it is, and [the guide](https://levups.github.io/gamba/guide.html) covers what
 Gamba adds.
 
-The constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
+With `gamba/prawn`, the constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
 version of the API Gamba reproduces, for code that checks it. Gamba's own version is `Gamba::VERSION`.
 
 ## What Gamba adds
@@ -101,10 +111,11 @@ document.table(lines, columns: {sku: {title: "SKU", width: 60}, description: {},
 ```
 
 Pages break where a reader expects them: a paragraph leaves no single line at the bottom or the top of a page
-(`widows` and `orphans`, 2 unless told), and a heading with `keep_with_next: true` moves with what follows it.
+(`widows` and `orphans`, 2 unless told), a heading with `keep_with_next: true` moves with what follows it, and a
+stack with `header: true` draws its first box again at the top of each page it goes on to.
 
-Text, styles, components, stacks, rows, grids, tables, images, codes, headers, footers, these page breaks and
-semantic roles are there today; complex scripts come next
+Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
+and semantic roles are there today; complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
 Ligatures and kerning from OpenType fonts, per font:
@@ -118,6 +129,15 @@ Characters a font lacks, such as Greek in a Latin font, come from the families n
 
 ```ruby
 Gamba.document(fallback_fonts: ["DejaVu"]) { |document| document.register_font "DejaVu", normal: "DejaVuSans.woff" }
+```
+
+Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
+and in Gamba's for every text and table cell whose language, its `lang`, its container's, the `:default` style's
+or the document's, has patterns (`hyphenate: false` keeps a text's words whole, `cell: {hyphenate: false}` a
+table's):
+
+```ruby
+text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
 ```
 
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
@@ -144,7 +164,8 @@ of France's e-invoicing reform too; `Gamba::Invoice::RuleViolation` names each r
 `BR-CO-25: an invoice with an amount due needs due_on or payment_terms`.
 
 Tagged PDF for screen readers: `pdf: :ua` (PDF/UA-1) and `pdf_a: :a` (PDF/A-3a) tag the boxes of Gamba's own API
-from their roles, and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
+from their roles (a list item's bullet or number is its `role: :list_label`, and `numbering: :decimal` says how a
+`role: :list` counts), and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
 also no `lang`, no title, a skipped heading level).
 
 ```ruby
@@ -190,10 +211,14 @@ check_box "terms", at: [0, 670], checked: true
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
-Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+PAdES signatures over the whole file, which Acrobat and Poppler verify, timestamped by the authority you name, with a
+key from OpenSSL or one kept in an HSM:
 
 ```ruby
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
+Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and signatures kept
+Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
@@ -232,7 +257,9 @@ Gamba.eager_load!
 `Gamba.combine` takes the bytes of each PDF and returns the bytes of the merged one. It reads the cross-reference
 formats PDF writers use, including incremental updates, and files encrypted with an owner password only (RC4,
 AES-128 and AES-256). A file that needs a password to open raises `Prawn::Errors::EncryptedPDF`, and a damaged one
-it cannot repair raises `Prawn::Errors::MalformedPDF`.
+it cannot repair raises `Prawn::Errors::MalformedPDF`. A file without pages adds none; when no source has a page,
+`Gamba.combine`, `Gamba.fill` and `Gamba.split` raise `Prawn::Errors::MalformedPDF`, and when the pages chosen leave
+none, `Gamba.combine` raises `ArgumentError`, since a PDF needs one.
 
 Pages are copied as they were encoded, and resources several files share, like a carrier's fonts and logo, are
 written once. With `page_size`, each page is scaled from its lower left corner to fit, keeping its proportions.
@@ -267,8 +294,8 @@ Any of it can be built to attack the server that renders it.
   names (`Prawn::Errors::UnsupportedImageType`, `Prawn::Images::JPG::FormatError`, `Gamba::TrueType::Error`,
   `Prawn::Errors::MalformedPDF`, or `Prawn::Errors::CannotFit` when a damaged font makes a glyph wider than the
   page). A PNG inflates no further than the size its header gives. A WOFF font unpacks to 64 MB at most, each table
-  no further than the length it declares, and a WOFF 2 font raises `Gamba::TrueType::Error` saying it needs Brotli.
-  CI corrupts sample files on every run to check this.
+  no further than the length it declares, and a WOFF 2 font, read with the optional `brotli` gem, no further than
+  100 times its own size. CI corrupts sample files on every run to check this.
 - `Gamba.combine` and `pdf_page` stop at 64 levels of nested arrays and dictionaries and at 256 MB of decompressed data, and
   ignores references that lead back to themselves, so a crafted PDF can't send it into a loop or fill
   memory.
@@ -324,9 +351,9 @@ Ruby 4.0.9:
 
 | Document | Prawn | Gamba | Allocations, Prawn → Gamba | Weight, Prawn → Gamba |
 |---|---:|---:|---:|---:|
-| Invoice, one page | 22.5 ms | 5.2 ms | 163,879 → 26,718 | 38,766 → 28,877 bytes |
-| Report, 101 pages | 529.0 ms | 152.8 ms | 3,350,867 → 766,398 | 207,815 → 153,768 bytes |
-| Catalog, 1,000 table rows | 545.7 ms | 242.2 ms | 3,979,956 → 1,717,915 | 147,731 → 132,448 bytes |
+| Invoice, one page | 22.5 ms | 5.2 ms | 163,879 → 26,718 | 38,766 → 28,990 bytes |
+| Report, 101 pages | 529.0 ms | 152.8 ms | 3,350,867 → 766,398 | 207,815 → 164,923 bytes |
+| Catalog, 1,000 table rows | 545.7 ms | 242.2 ms | 3,979,956 → 1,717,915 | 147,731 → 134,085 bytes |
 
 Files are lighter because Gamba compresses streams and packs objects together, which PDF 1.5 allows and Prawn
 doesn't do. The same documents written with Gamba's own API are measured untagged and tagged for PDF/UA: tagging
@@ -440,7 +467,7 @@ A font, an image or a PDF a user sends can be built to make a parser loop, crash
 
 - **Fonts.** A composite glyph that contains itself hangs Prawn and crashes TTFunk; Gamba embeds it once. A cmap whose ranges overlap until they cover millions of codes, which takes Prawn minutes to read, raises `Gamba::TrueType::Error`. A `.otf` file with TrueType outlines, or a `.ttf` with CFF ones, embeds by its outlines rather than its extension.
 - **Images.** A truncated JPEG, or one of zero width, height or bit depth, raises `Prawn::Images::JPG::FormatError` where Prawn raised NoMethodError or wrote NaN into the page. An indexed PNG needs a palette of 1 to 256 colors, and a transparency chunk too short for its samples is ignored, as viewers do.
-- **SVG.** prawn-svg finds an element by its id with an XPath query built from the id, so an id holding a quote ran XPath of its own, and a missing one read the whole document again: Gamba reads the ids once. A `<use>` that draws its own ancestor is skipped, where prawn-svg overflowed the stack, and `<use>` elements draw at most 20,000 elements in all, where sixteen levels of two kept prawn-svg drawing for minutes. Gradients that refer to each other paint nothing. A document nesting elements deeper than 256 levels, or whose entities expand past REXML's limits, raises `Prawn::SVG::Document::InvalidSVGData`. Descendant selectors match in polynomial time, and a selector whose value holds a bracket, which REXML's XPath parser misreads, matches nothing. Faces an SVG declares with `@font-face` are gone once it is drawn: prawn-svg left them in the document's font families, so an uploaded SVG declaring “Helvetica” changed the application's own text. A transform or text position that is infinite leaves its element out, where prawn-svg wrote NaN into the page. Masks inside masks, and text inside an SVG embedded with `<image>`, render; and a directory or device inside `enable_file_requests_with_root` is skipped like a missing file. An SVG loaded by `<use>` or `<image>` is checked like the document, where prawn-svg overflowed the stack on one nested too deep and raised a bare `RuntimeError` on entities expanding too far, in an attribute too. A `<tref>` inside the text it refers to is skipped, one referring to a missing text draws nothing, and `<tref>` elements share the budget of `<use>`, where prawn-svg overflowed the stack, raised NoMethodError and took minutes. SVG images inside SVG images stop at 16 levels, where one embedding itself over the web made prawn-svg fetch it until the stack ran out, and draw within the budget of the SVG that embeds them, which a `<use>` of an SVG image multiplied. A `data:` URL is decoded once per document. An `@font-face` whose source is not a font is left out with a warning, where it stopped the whole SVG.
+- **SVG.** prawn-svg finds an element by its id with an XPath query built from the id, so an id holding a quote ran XPath of its own, and a missing one read the whole document again: Gamba reads the ids once. A `<use>` that draws its own ancestor is skipped, where prawn-svg overflowed the stack, and `<use>` elements draw at most 20,000 elements in all, where sixteen levels of two kept prawn-svg drawing for minutes. Gradients that refer to each other paint nothing. A document nesting elements deeper than 256 levels, or whose entities expand past REXML's limits, raises `Prawn::SVG::Document::InvalidSVGData`. Descendant selectors match in polynomial time, and a selector whose value holds a bracket, which REXML's XPath parser misreads, matches nothing. Faces an SVG declares with `@font-face` are gone once it is drawn: prawn-svg left them in the document's font families, so an uploaded SVG declaring “Helvetica” changed the application's own text. A transform or text position that is infinite leaves its element out, where prawn-svg wrote NaN into the page. Masks inside masks, and text inside an SVG embedded with `<image>`, render; and a directory or device inside `enable_file_requests_with_root` is skipped like a missing file. An SVG loaded by `<use>` or `<image>` is checked like the document, where prawn-svg overflowed the stack on one nested too deep and raised a bare `RuntimeError` on entities expanding too far, in an attribute too. A `<tref>` inside the text it refers to is skipped, one referring to a missing text draws nothing, and `<tref>` elements share the budget of `<use>`, where prawn-svg overflowed the stack, raised NoMethodError and took minutes. SVG images inside SVG images stop at 16 levels, where one embedding itself over the web made prawn-svg fetch it until the stack ran out, and draw within the budget of the SVG that embeds them, which a `<use>` of an SVG image multiplied. A `data:` URL is decoded once per document. An `@font-face` whose source is not a font is left out with a warning, where it stopped the whole SVG. An `@import` of a URL Addressable cannot write back, such as `./alice:sheet.css`, goes to the loaders, which warn, where prawn-svg raised `Addressable::URI::InvalidURIError`; a selector naming an element XPath cannot name, such as `1`, matches nothing, where REXML's error stopped the SVG.
 - **Inline formatting.** Markup with tags that never close is read in linear time, where Prawn takes minutes on a few hundred kilobytes, and a style opened again and again stays one style.
 - **Combined PDFs.** A number too large for a float, in a page's boxes, no longer writes NaN into the combined page.
 - **PDF/A metadata.** A title or author holding a control character, or bytes that are not text, raises `Prawn::Errors::PdfAViolation`: XML cannot hold them, and the XMP would not parse.
@@ -456,9 +483,10 @@ The pages are the same; the bytes are not. Gamba writes at least PDF 1.5, with c
 What would move pixels away from Prawn’s stays off unless asked for:
 
 - OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
+- hyphenation, per call: `text "…", hyphenate: "en"`, or per table: `table data, cell_style: {hyphenate: "en"}`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
-[OpenType features](https://levups.github.io/gamba/guide.html#features) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
+[OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
 
 ### Loading and versions
 
@@ -492,20 +520,22 @@ Gamba has an API of its own, and answers to Prawn’s: installing it is swapping
 gem "gamba" # instead of prawn, prawn-table and prawn-svg
 ```
 
-Gamba needs Ruby 3.3 or later. It depends on `addressable`, `css_parser`, `matrix` and `rexml`, which only its SVG support loads.
+Gamba needs Ruby 3.3 or later. It depends on `matrix` and `rexml`, which only its SVG support loads.
 
-Remove `prawn`, `prawn-table` and `prawn-svg` from the Gemfile: Gamba refuses to load next to the prawn gem, with a `LoadError` saying so, rather than mixing two engines in one process.
+`require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It defines no `Prawn` constant, so it loads next to the prawn gem.
+
+For code written for Prawn, replace `prawn`, `prawn-table` and `prawn-svg` in the Gemfile with `gem "gamba", require: "gamba/prawn"`. `gamba/prawn` refuses to load next to the prawn gem, with a `LoadError` saying so, rather than mixing two engines in one process.
 
 ### Drop-in usage
 
-Code written for Prawn runs as it is. Gamba provides `require "prawn"`, `require "prawn/table"`, `require "prawn-svg"` and `require "prawn/measurement_extensions"`, and the `Prawn` namespace: `Prawn::Document`, `Prawn::Table`, `Prawn::Errors`, `Prawn::SVG`.
+Code written for Prawn runs as it is once `require "gamba/prawn"` takes the place of `require "prawn"`, `require "prawn/table"` and `require "prawn-svg"`, and `require "gamba/measurement_extensions"` that of `require "prawn/measurement_extensions"`. It gives the `Prawn` namespace: `Prawn::Document`, `Prawn::Table`, `Prawn::Errors`, `Prawn::SVG`.
 
 ```ruby
-require "prawn"
+require "gamba/prawn"
 
 Prawn::Document.generate("invoice.pdf", page_size: "A4", info: {Title: "Invoice"}) do
   font "DejaVuSans.ttf"
-  text "Invoice INV-2026-0001", size: 14, style: :bold
+  text "Invoice INV-2026-0001", size: 14
   table [%w[SKU Qty Price], %w[A-1 2 $10.00]], header: true
   number_pages "<page>/<total>", at: [bounds.right - 50, 0], width: 50, align: :right
 end
@@ -517,7 +547,7 @@ The contract is Prawn 2.5’s public methods, listed in `test/contract/prawn-2.5
 
 ### Gamba’s own API
 
-`Gamba.document` writes a document without Prawn’s conventions. The block receives the document instead of running inside it, so your own methods and instance variables stay in reach. Options are keywords, and a mistyped one raises an `ArgumentError` that lists the accepted ones, where Prawn ignores it.
+`Gamba.document` writes a document without Prawn’s conventions. The block receives the document instead of running inside it, so your own methods and instance variables stay in reach. Options are keywords, and a mistyped one raises an `ArgumentError` that names the closest and lists the accepted ones, where Prawn ignores it. So does a mistyped value, such as `align: :centre`, a style name, or a colour written as in CSS, `"#ff0000"`. What Prawn raises about a box, a glyph no font has or an image it cannot read, names the box.
 
 ```ruby
 require "gamba"
@@ -534,7 +564,20 @@ end
 document.write("invoice.pdf") # or an IO; document.to_s gives the bytes
 ```
 
-A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`); the `:default` style applies to every text, and what a call passes wins over its style. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks; a character a standard font cannot draw raises, naming it and its code point.
+A style names text attributes (`font`, `size`, `weight`, `italic`, `color`, `align`, `leading`, `line_height`); the `:default` style applies to every text, and what a call passes wins over its style. `line_height` is the pitch of a text’s lines as a ratio of its size, as CSS’s `line-height`, where `leading` is the room Prawn adds below the font’s own height. `draw` takes any object that answers `call(document)`, so a document is made of small classes you can test one by one. Fonts registered here use their ligatures and kerning: there is no Prawn page to match. Pass `features: []` to `register_font` to turn them off. `fallback_fonts "Noto Sans", "Noto Emoji"`, or the `fallback_fonts:` document option, names families tried in order for each character a text’s font lacks, then the font `Gamba.last_resort_font = "fonts/NotoSans-Regular.ttf"` sets once for the whole application, in every face; a character none of them has raises, naming it, its code point and the fonts tried, instead of drawing an empty box. `missing_glyphs { |character| … }` draws what its block returns in its place instead, `""` to leave it out: a transliteration, which the block may also report. It is called once per character in a document, however many times a text is measured. A text in a language with [hyphenation patterns](https://levups.github.io/gamba/guide.html#hyphenation), its `lang` or the document’s, breaks its words at the end of its lines; `hyphenate: false` keeps them whole.
+
+A text takes spans in place of a string, for words set apart in one paragraph: each span is a string, or a hash of its `text` and the attributes it changes (`font`, `size`, `weight`, `italic`, `color`, `link`, `underline`), the others coming from the text. `link` is the URI its words open, as Prawn’s `<link href>`, and `underline: true` draws the line of `<u>`. They draw what Prawn’s `inline_format` draws from the same words in markup, without a markup to escape. A span given a `size` keeps it when its text shrinks, as in Prawn. Words kept with their markup, a legal note in a translation, are read with `inline_format: true`: `<b>`, `<i>`, `<u>`, `<color rgb>`, `<font name size>` and `<link href>` or `<a href>` become spans. A tag adds to the text’s weight and slant, as HTML nests them, where Prawn’s replaces them; one that no span holds, `<sub>` or `<strikethrough>`, raises instead of being drawn as plain words.
+
+```ruby
+document.text 'Terms at <link href="https://example.com/terms"><u>example.com/terms</u></link>, <b>due today</b>', inline_format: true
+```
+
+```ruby
+document.text ["Shipped ", {text: "today", weight: :bold}, ", the invoice follows by mail"], size: 12
+document.stack(height: 60, valign: :center, border_width: 1) do |zone|
+  zone.text [{text: "LANE", size: 10}, " ", {text: "12", size: 30, weight: :bold}], align: :center
+end
+```
 
 Layout is described, not computed. A `stack` puts its children one under the other, a `row` side by side; each box is measured before anything is drawn, so a row is as high as its tallest child and what follows starts below it, without a `bounding_box`, a `float` or a `move_down`.
 
@@ -569,9 +612,52 @@ document.grid(columns: 3, gap: [16, 12]) do |grid|
 end
 ```
 
-Every container takes `gap`, `padding` (one number, `[vertical, horizontal]` or `[top, right, bottom, left]`), `background`, `border_width` and `border_color`.
+A text given `width: :fit` is as wide as its widest line unwrapped, as CSS’s `max-content`, no wider than what the other children of its row leave it; `document.text_width` gives that width, measured through the document’s styles and fonts. A row with `valign: :stretch` draws each container child as high as the row, as CSS’s `align-items: stretch`: a price box as high as a label that wraps, rules as high as a title’s capitals.
 
-A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` move whole to the next page when the rest of this one is too short; one that is higher than a page raises `Prawn::Errors::CannotFit`, saying which box and by how much.
+```ruby
+document.row(gap: 8, valign: :stretch, background: "f5f5f5") do |row|
+  row.text "Wireless loudspeaker, black finish, with its wall bracket and remote control", size: 12
+  row.stack(width: 90, valign: :center, background: "213058") { |price| price.text "1 234 €", color: "ffffff", align: :center }
+end
+document.row(gap: 12, valign: :stretch) do |row|
+  row.stack(valign: :center) { |rule| rule.stack(height: 1, background: "213058") { nil } }
+  row.text "AMPLIFIERS", size: 16, weight: :bold, width: :fit, trim: :cap
+  row.stack(valign: :center) { |rule| rule.stack(height: 1, background: "213058") { nil } }
+end
+```
+
+`columns(count:)` spreads its children over as many columns, as wide as one another, in their order and each whole, so that the tallest column is as short as can be, as CSS’s balanced columns with `break-inside: avoid`; `gap` is one number or `[between children, between columns]`. It moves to the next page whole:
+
+```ruby
+document.columns(count: 3, gap: [8, 20]) do |columns|
+  paragraphs.each { |paragraph| columns.text paragraph, size: 8 }
+end
+```
+
+Every container takes `gap`, `padding` (one number, `[vertical, horizontal]` or `[top, right, bottom, left]`), `background`, `border_width`, `border_color` and `radius`, which rounds the corners of the background and the border as Prawn’s `fill_and_stroke_rounded_rectangle` does, cut to half the box’s shorter side.
+
+A container given a `height` in points keeps it whatever it holds and raises `Prawn::Errors::CannotFit` when its content is higher, saying by how much. In a line of a grid, such a cell keeps its own height instead of stretching to the line’s. One given a `min_height` is at least that high, its content aligned in it as in a box given that height, and grows with its content past it, breaking then as a stack without a height does. `valign` (`:top` unless told, `:center` or `:bottom`) moves the content down the room it leaves, in a box given a height or a cell stretched to its line; a row aligns each child on its own. A text is aligned the way Prawn’s `text_box` aligns one with `valign:`, from the top of its first line to the bottom of its last, but centred from the top of its first line to the baseline of its last; other boxes by their height. A text with `overflow: :shrink_to_fit` shrinks until it fits the height its box leaves it, through Prawn’s own text box, half a point at a time down to `min_size` (5 unless told), so it comes out as Prawn draws it; one that still does not fit raises instead of being cut. Texts that shrink share equally what the other children leave, and only live in a stack or a row given a height. With `overflow: :shrink_to_line`, a text shrinks the same way until none of its lines wraps, down to `min_size`, where it wraps: the width alone decides, so it needs no height, a title in a column of its own. `wrap: :balance` wraps a text in as many lines as it would take, about as wide as one another, as CSS’s `text-wrap: balance`. A shipping label of fixed zones:
+
+```ruby
+Gamba.document(page_size: [288, 432], margin: 0) do |document|
+  document.style :zone, size: 25, align: :center, overflow: :shrink_to_fit
+  document.stack(height: 72, valign: :center) { |zone| zone.text product.brand, style: :zone }
+  document.stack(height: 72, valign: :center, background: "000000", border_width: 1, radius: 1.5) do |zone|
+    zone.text product.name, style: :zone, color: "FFFFFF"
+  end
+  document.qr_code product.url, level: :h, size: 216, align: :center
+end
+```
+
+Capitals have no descender, so a word in capitals centred that way sits low in its box. `trim: :cap` trims a text to them, as CSS’s `text-box: trim-both cap alphabetic`: its box runs from the top of the capitals on its first line to the baseline of its last, at the size and weight of its first span, and a box centres what the eye sees. `font.capital_height` gives the same height in Prawn’s API. A trimmed text shrinks only to hold on one line, its capitals measured at the size it shrank to, and does not break: on the page, it moves whole to the next one.
+
+```ruby
+document.stack(height: 37, valign: :center, background: "213058", radius: 8) do |banner|
+  banner.text "AMPLIFIERS", size: 26, weight: :bold, color: "FFFFFF", align: :center, trim: :cap
+end
+```
+
+A stack breaks pages between its children, and a text between its lines. A grid breaks them between its lines. A stack or a grid with a background or a border is drawn around each page’s part of it, its padding kept clear at the top and the bottom of every page. A row, a line of a grid, and a stack or a grid with `keep_together: true` or a `height` move whole to the next page when the rest of this one is too short. One kept together that is higher than a page starts on a new one, unless it is the first thing on its page or follows boxes kept with it, which then go to the next page with its first lines when this one is too short for them; it breaks there as if it were not kept, like CSS’s `break-inside: avoid`; the boxes kept together inside it still move whole. A row, a line of a grid, or a box given a `height` that is higher than a page cannot be split: it raises `Prawn::Errors::CannotFit`, saying the page it does not fit on, which box (a text by its first words, its style and its role), and by how much. A row never breaks, so one holding a stack higher than a page raises too: indent such a stack with a plain stack’s `padding` instead.
 
 Pages break where a reader expects them. A paragraph never leaves fewer than `orphans` lines at the bottom of a page, nor fewer than `widows` at the top of the next: 2 each unless told, 1 to break anywhere. A paragraph too short to keep both moves whole to the next page; one that starts a page fills it whatever its rules.
 
@@ -589,7 +675,16 @@ document.table(lines, columns: columns)
 
 `document.page_break` starts what follows on a new page. This works in stacks and on the document, where a kept box waits for the next one to be placed with it; anything drawn through `document.prawn`, or the end of a `gamba` block, places it first. Boxes kept together that would not fit on one page break as if they were not kept.
 
-Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. Without `columns`, a table of hashes has those of its first row.
+A stack with `header: true` draws its first box again at the top of each page it goes on to, the stack’s `gap` below it, as a table does its header row: the title of a list that runs over several pages. The header goes to the next page with the start of the box after it, and the copies are artifacts in a tagged document, read once.
+
+```ruby
+document.stack(header: true, gap: 10) do |category|
+  category.text "AMPLIFIERS", size: 20, weight: :bold
+  category.stack { |rows| products.each { |product| rows.text product.name } }
+end
+```
+
+Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. A column given `header: true` heads its rows, as the titles head the columns: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads “Total HT” with “263,63 €”; it draws nothing, so give it a `weight` to see it too. Without `columns`, a table of hashes has those of its first row.
 
 ```ruby
 lines = [{sku: "A-1", description: "Gadget", quantity: 2, total: "20,00"}]
@@ -606,7 +701,7 @@ document.table(lines,
   cell: {size: 9, padding: 4, border_color: "cccccc"})
 ```
 
-A table’s cells start from the `:default` style’s font, size and colour. A table takes the width of its box, unless every column has its own, and in a stack it runs over pages with its header repeated. The header row is made of the titles, in bold; `header:` takes its style (`align`, `weight`, `italic`, `size`, `color`, `background`) or `false` to leave it out. `stripes` alternates row backgrounds, and `cell` styles every cell: `padding`, `size`, `font`, `color`, `background`, `borders`, `border_width`, `border_color`. For what these do not cover, such as a span or the style of one cell, the block receives the `Prawn::Table` before it is laid out; Prawn’s table of arrays itself stays at `document.prawn.table`.
+A table’s cells start from the `:default` style’s font, size, colour and [hyphenation](https://levups.github.io/gamba/guide.html#hyphenation). A table takes the width of its box, unless every column has its own, and in a stack it runs over pages with its header repeated. The header row is made of the titles, in bold; `header:` takes its style (`align`, `weight`, `italic`, `size`, `color`, `background`) or `false` to leave it out. `stripes` alternates row backgrounds, and `cell` styles every cell: `padding`, `size`, `font`, `color`, `background`, `borders`, `border_width`, `border_color`, `hyphenate`. For what these do not cover, such as a span or the style of one cell, the block receives the `Prawn::Table` before it is laid out; Prawn’s table of arrays itself stays at `document.prawn.table`.
 
 ```ruby
 document.table(lines, columns: columns) do |table|
@@ -615,7 +710,17 @@ document.table(lines, columns: columns) do |table|
 end
 ```
 
-An image keeps its own size unless told a `width` or a `height`, is never wider than its box, and keeps its proportions; `align` puts it on the left, the centre or the right of its box. The same file placed twice is embedded once. SVG is not a box yet: draw it through `document.prawn`.
+An image keeps its own size unless told a `width` or a `height`, is never wider than its box, and keeps its proportions unless told `fit: :fill` with both a `width` and a `height`, which stretches it to them as Prawn stretches an image given both; `align` puts it on the left, the centre or the right of its box. The same file placed twice is embedded once.
+
+An SVG is a box sized the same way, from its markup, a path, an IO or an Active Storage attachment. Its own `width` and `height` in absolute units, or else its `viewBox`, give its proportions: one with only a `viewBox` takes the width of its box unless told. Given both a `width` and a `height`, it fits within them, as a logo should. prawn-svg draws it, with the options of [its own](https://levups.github.io/gamba/guide.html#svg) that concern the drawing: `enable_web_requests` (off unless told), `enable_file_requests_with_root`, `cache_images`, `fallback_font_name`, `color_mode` and `language`. What prawn-svg cannot draw is left out with a warning, written to standard error, raised as `Prawn::SVG::Document::Error` with `warnings: :raise`, or dropped with `warnings: :ignore`. Markup that is not an SVG, or an SVG with neither a `viewBox` nor a size of its own, raises and says which one and why. Its text uses the document’s fonts by the names in its `font-family`; under PDF/A and PDF/UA, which embed every font, name a family registered with `register_font` there or in `fallback_font_name`.
+
+```ruby
+document.row(gap: 12) do |row|
+  row.svg "logo.svg", width: 120, height: 40, alt: "Example SAS"
+  row.text "Invoice INV-2026-0001", style: :title, align: :right
+end
+document.svg File.read("logo.svg"), height: 20, align: :center, role: :artifact
+```
 
 A header and a footer are declared once, before the body. Each block receives a stack to fill and the page, which answers `number` and `total`; it is run for every page when the document is rendered, once the pages are counted, in place of Prawn’s `repeat` and `number_pages`.
 
@@ -634,7 +739,7 @@ end
 
 Their room is taken from the page: the body, native or drawn with Prawn’s own calls, starts below the header and its `gap` and breaks pages above the footer and its `gap`. The room kept is the height each has on the page it is declared on, and it applies from that page on, so a cover page declared before them has neither. A header that comes out higher on a later page raises `Prawn::Errors::CannotFit` when the document is rendered, naming the page, instead of running over the body.
 
-Each box can say what it is to a reader with `role`: a text is a paragraph (`:p`, unless told), a heading from `:h1` to `:h6`, a `:list_item` or an `:artifact`; a container groups its children, or is a `:list`, a `:list_item` or a `:figure`; images and codes are figures, with their alternative text in `alt`; tables are tables. An `:artifact` only decorates the page, and `lang` gives the language of a box that differs from the document’s. Roles draw nothing: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads them. Headings already make the PDF’s bookmarks, nested by level, each pointing at the top of its first line; those of a header or a footer make none.
+Each box can say what it is to a reader with `role`: a text is a paragraph (`:p`, unless told), a heading from `:h1` to `:h6`, a `:list_item`, the `:list_label` of the list item it is in (its bullet or its number, read apart from the item’s body) or an `:artifact`; a container groups its children, or is a `:list`, a `:list_item` or a `:figure`; a list numbered by its labels says how with `numbering`: `:decimal`, `:lower_alpha`, `:upper_alpha`, `:lower_roman`, `:upper_roman`, or for bullets `:disc`, `:circle`, `:square`, `:none`; images and codes are figures, with their alternative text in `alt`; tables are tables. An `:artifact` only decorates the page, and `lang` gives the language of a box that differs from the document’s. Roles draw nothing: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads them. Headings already make the PDF’s bookmarks, nested by level, each pointing at the top of its first line; those of a header or a footer make none.
 
 ```ruby
 document.style :chapter, size: 18, weight: :bold, role: :h1, keep_with_next: true
@@ -645,6 +750,12 @@ document.image "chart.png", alt: "Sales by month, 2026"
 document.stack(role: :list) do |list|
   list.text "Bank transfer", role: :list_item
   list.text "Card", role: :list_item
+end
+document.stack(role: :list, numbering: :decimal) do |list|
+  list.row(role: :list_item) do |item|
+    item.text "1.", width: 20, role: :list_label
+    item.text "Order before noon"
+  end
 end
 ```
 
@@ -658,7 +769,42 @@ Prawn::Document.generate("report.pdf") do
 end
 ```
 
-The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API: tables, images, SVG and graphics go through it until the native API covers them. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+
+#### From Prawn code
+
+The [migration page](https://levups.github.io/gamba/migration.html) takes one invoice through three stages, each useful alone: switching the gem, native blocks inside the existing document, then the document written natively, with its size and render time at each. Call by call, Prawn’s API maps to the native one like this:
+
+| Prawn | Native |
+| --- | --- |
+| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `info` and `pdf_a` are the same keywords |
+| `text "…", style: :bold` | `document.text "…", weight: :bold`, and `italic: true` |
+| `font`, `font_size` and `fill_color`, set then reset | A `style`, or the attributes of one `text`; `register_font` for `font_families.update` |
+| `move_down`, `pad`, `indent` | The `gap` and `padding` of a stack |
+| `bounding_box`, `column_box`, `float` | `row`, `grid` and `columns`, with a child’s `width` and `grow` |
+| `width_of`, `height_of`, `font.height`, measured by hand | `width: :fit`, `min_height`, `valign: :stretch`, `overflow: :shrink_to_line`, `line_height`; `text_width` where a number is needed |
+| `formatted_text`, `inline_format: true` | Spans, or `inline_format: true` on a text |
+| `stroke_line`, `stroke_rectangle`, `dash`, `transparent` | `document.canvas`, its `line` and `rectangle` |
+| `group`, or `start_new_page if cursor < …` | `keep_together: true` and `keep_with_next: true`; `page_break` for `start_new_page` |
+| `table [[…]]`, styled by row and column number | `document.table rows, columns: {…}`, styled by column name |
+| `repeat(:all)`, `number_pages` | `header` and `footer`, with `page.number` and `page.total` |
+| `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
+| `image`, `pdf_page`, `svg`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document; `align` for `position`, and `svg` takes a path as well as the markup |
+
+Lines and rectangles at fixed places, out of the flow, go on `document.canvas`: points are `[x, y]` from the page’s bottom left corner, as in the PDF, and each stroke takes a `line_width` (1 unless told), a `color`, a `dash` (the length of a dash, or `[dash, space]`) and an `opacity`. What it draws decorates the page: an artifact in a [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf), which readers skip. Text at a fixed position (`text_box`, `draw_text`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+
+```ruby
+Gamba.document(page_size: "A4") do |document|
+  document.svg "logo.svg", width: 120, align: :right
+  document.text "Invoice INV-2026-0001", size: 18, weight: :bold
+  document.text 'Pay online at <link href="https://example.com/pay"><u>example.com/pay</u></link>', inline_format: true
+  document.canvas do |canvas|
+    canvas.line [36, 700], [559, 700], line_width: 0.5, color: "999999"
+    canvas.rectangle [36, 690], 523, 60, dash: [3, 2]
+  end
+  document.prawn.draw_text "Thank you", at: [36, 36]
+end.write("invoice.pdf")
+```
 
 ### Tables
 
@@ -673,7 +819,7 @@ end
 
 ### SVG
 
-The API of prawn-svg 0.40.4, built in: `svg data, options` loads SVG support on first use.
+The API of prawn-svg 0.40.4, built in: `svg data, options` loads SVG support on first use. In [Gamba’s own API](https://levups.github.io/gamba/guide.html#native), `svg` is a box, measured and placed like an image.
 
 ```ruby
 svg File.read("logo.svg"), width: 120, position: :right
@@ -693,7 +839,7 @@ svg File.read("logo.svg"), width: 120, position: :right
 
 ### Fonts
 
-Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) are unpacked into the font they hold, and draw the same document; WOFF 2 needs Brotli, which Ruby lacks, and raises.
+Prawn’s fonts, unchanged in use: the 14 standard PDF fonts, TrueType files (`.ttf`), collections (`.ttc`) and `.dfont`, `font_families.update`, and `fallback_fonts`. OpenType fonts with CFF outlines (`.otf`) embed like TrueType ones, and render like the font itself. Web fonts in WOFF (`.woff`) and WOFF 2 (`.woff2`) are unpacked into the font they hold, and draw the same document. WOFF 2 needs the `brotli` gem, 0.8 or later, which Gamba leaves optional: add `gem "brotli"` to the Gemfile to read them, or a WOFF 2 font raises saying so. WOFF 2 collections raise too: use the `.ttc`.
 
 A parsed font is shared by every document of the process, and every thread, until its file changes: a server reads `Inter.ttf` once, not once per PDF.
 
@@ -707,6 +853,22 @@ font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga k
 ```
 
 `liga` applies the font’s standard ligatures (GSUB); `kern` applies its GPOS pair kerning.
+
+#### Hyphenation
+
+Lines break at spaces, hyphens and the soft hyphens (U+00AD) a text holds. `hyphenate:` also breaks words where their language allows, with TeX’s hyphenation patterns, which evens the spacing of narrow and justified columns. It moves words from line to line, so Prawn’s API leaves it off unless asked for, per call:
+
+```ruby
+Prawn::Document.generate("letter.pdf", lang: "en") do
+  text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
+  text_box "La typographie exige une hyphénation soignée.", at: [0, 200], width: 120, hyphenate: "fr"
+  text "Hyphenated in the document’s lang:", hyphenate: true
+end
+```
+
+Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it, and a table’s cells through `cell_style: {hyphenate: "en"}` or the cell’s own `hyphenate`. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
+
+Gamba’s own API hyphenates every text in its language when patterns ship for it: its `lang:` (a named style’s included), or else that of the nearest stack, row or grid around it that has one, the `:default` style’s, or the document’s: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text’s own `lang:` has no patterns, or when it has no language at all; a language it takes from around it without patterns leaves it whole. A table hyphenates its cells the same way, in its `lang:` or else its containers’, the `:default` style’s or the document’s, and so does `cells.hyphenate = true` in its block; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
 
 ### Images
 
@@ -762,7 +924,7 @@ It is drawn when the document renders, so its font may be registered after the d
 labels = Gamba.combine([File.binread("label-1.pdf"), File.binread("label-2.pdf")],
   page_size: [288, 432], orientation: :portrait)
 binder = Gamba.combine([cover, {pdf: report, pages: 2..5, rotate: 90, outline: "Report"},
-  {pdf: terms, pages: [3, 1]}])
+  {pdf: appendix, pages: [3, 1]}])
 ```
 
 With `page_size`, a name such as `"A4"` or `[width, height]` in points, each page is scaled from its lower left corner to fit, keeping its proportions. With `orientation`, `:portrait` or `:landscape`, a page the other way round turns a quarter counterclockwise, as combine_pdf does. A page’s `/Rotate` is applied to its content, where combine_pdf left it to the viewer. A source given as a Hash takes its PDF as `pdf:`, and these options; an unknown one raises `ArgumentError`.
@@ -847,12 +1009,17 @@ Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true,
 
 #### Signatures
 
-`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PKCS#7 detached signature (`adbe.pkcs7.detached`) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A; encrypted and tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PAdES baseline B-B signature (`ETSI.CAdES.detached`, ETSI EN 319 142-1) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A and with `encrypt_document`, RC4 or AES-256, whose signature stays in clear as the standard has it; tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+
+A key kept elsewhere, in an HSM or a cloud service, signs through `signer:`, a callable that receives the SHA-256 digest to sign and returns the signature: PKCS#1 v1.5 for RSA, DER for ECDSA. `timestamp: "https://tsa.example.com"` adds an RFC 3161 timestamp of the signature from that authority, which makes it PAdES B-T and proves it existed at that time. A callable in place of the URL receives the request’s DER and returns the response’s, for an authority behind a proxy or a client of your own; Gamba sends nothing out of the process without `timestamp:`.
+
+`Gamba.sign(pdf, certificate:, key:)` signs a PDF written elsewhere, with the same options, and returns its bytes. It appends the signature to the file as an incremental update, so the bytes before stay as they are and a signature already there stays valid: a contract signed by one party is signed by the next this way. The signature field takes the first free name, `Signature1`, `Signature2` and so on. `appearance:` draws its box on the page it names, the first by default, in points from that page’s lower left corner; a PDF/A file refuses it, as a document does. An encrypted PDF opens with `password:`, its user or owner password, and what the signature appends is encrypted with the file’s own key, its signature in clear; when the file’s permissions forbid adding annotations and filling forms, only the owner password signs it. A PDF whose cross-reference data is damaged raises instead.
 
 ```ruby
 key = OpenSSL::PKey.read(File.read("alice.key"))
 certificate = OpenSSL::X509::Certificate.new(File.read("alice.crt"))
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
 ```
 
 #### Spot colours, bleed and crop marks
@@ -921,7 +1088,7 @@ Each profile writes the part of the invoice its schema holds: `:minimum` the par
 
 #### Tagged PDF and PDF/UA
 
-A screen reader reads an untagged PDF glyph by glyph, in drawing order. `pdf: :ua` writes a PDF/UA-1 document (ISO 14289-1), and `pdf_a: :a` a PDF/A-3a one; they combine. Both tag the boxes of Gamba’s own API from their [roles](https://levups.github.io/gamba/guide.html#native): headings, paragraphs, lists, figures with their alternative text, and tables with their header cells, in the order the boxes are placed. A paragraph or a table across pages stays one; the copy of a table’s header atop each later page, headers and footers, backgrounds and borders are artifacts, which readers skip. Pages look the same as untagged ones with the same default font.
+A screen reader reads an untagged PDF glyph by glyph, in drawing order. `pdf: :ua` writes a PDF/UA-1 document (ISO 14289-1), and `pdf_a: :a` a PDF/A-3a one; they combine. Both tag the boxes of Gamba’s own API from their [roles](https://levups.github.io/gamba/guide.html#native): headings, paragraphs, lists, figures with their alternative text, and tables with their header cells, those of a column’s titles and those of a `header: true` column’s rows, in the order the boxes are placed. A span’s `link` is read where its words are, as a link holding them and the annotation that opens it, which its words describe; wrapped over several lines, it is still one link. A paragraph or a table across pages stays one; the copy of a table’s header atop each later page, headers and footers, backgrounds and borders are artifacts, which readers skip. Pages look the same as untagged ones with the same default font.
 
 ```ruby
 Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"}) do |document|
@@ -933,7 +1100,7 @@ Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"
 end
 ```
 
-What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, and anything drawn through `document.prawn`, which no reader would see. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
+What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link in a header, a footer or a figure, which readers skip, an annotation other than a span’s link, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
 
 ### Output
 
@@ -1241,7 +1408,7 @@ end.write("totals.pdf")
 
 ### What still goes through Prawn
 
-SVG, vector graphics, text boxes at fixed positions, links and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
+Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions, form fields and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
 
 The [guide](https://levups.github.io/gamba/guide.html#native) describes every native call, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
 

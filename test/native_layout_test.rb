@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # Stacks and rows of Gamba's own API: boxes measured, then placed, with pages broken between a stack's children.
 class NativeLayoutTest < Minitest::Test
@@ -134,6 +134,121 @@ class NativeLayoutTest < Minitest::Test
     assert_equal [0, 6], lines_by_page(document.to_s)
   end
 
+  def test_a_stack_kept_together_higher_than_a_page_opens_the_next_one_and_breaks_there
+    document = Gamba.document do |yielded|
+      yielded.text "before"
+      yielded.stack(keep_together: true) { |stack| 60.times { |index| stack.text "line #{index}" } }
+    end
+    first_page, second_page, third_page = pages(document.to_s)
+
+    assert_equal %w[before], lines(first_page)
+    assert_equal "line 0", lines(second_page).first
+    assert_equal "line 59", lines(third_page).last
+  end
+
+  def test_a_stack_kept_together_higher_than_a_page_starts_at_the_top_of_one_without_leaving_it_empty
+    [0, 20].each do |padding|
+      document = Gamba.document do |yielded|
+        yielded.stack(padding:) { |outer| outer.stack(keep_together: true) { |stack| 60.times { |index| stack.text "line #{index}" } } }
+      end
+
+      assert_equal "line 0", lines(pages(document.to_s).first).first, "padding #{padding}"
+    end
+  end
+
+  # Its top padding and a first child that fits a page but not below that padding would leave the new page empty:
+  # the stack starts where it is, and the child moves to the next page on its own.
+  def test_a_stack_kept_together_higher_than_a_page_does_not_open_one_its_start_would_leave_empty
+    document = Gamba.document do |yielded|
+      yielded.text "before"
+      yielded.stack(keep_together: true, padding: 30) do |outer|
+        outer.stack(keep_together: true) { |inner| 50.times { |index| inner.text "inner #{index}" } }
+        10.times { |index| outer.text "line #{index}" }
+      end
+    end
+    first_page, second_page = pages(document.to_s)
+
+    assert_equal %w[before], lines(first_page)
+    assert_equal "inner 0", lines(second_page).first
+  end
+
+  # A chat transcript: each message a bubble kept whole, indented by a plain stack's padding. One higher than a
+  # page is cut into parts, each with its background and its padding.
+  def test_a_bubble_higher_than_a_page_breaks_with_its_background_drawn_around_each_part
+    document = Gamba.document do |yielded|
+      yielded.stack(gap: 10) do |thread|
+        [2, 70, 2].each_with_index do |count, message|
+          thread.stack(keep_together: true) do |entry|
+            entry.stack(padding: [0, 0, 0, 160]) do |indent|
+              indent.stack(padding: 8, gap: 4, background: "eeeeee", radius: 6) do |bubble|
+                count.times { |index| bubble.text "message #{message} line #{index}" }
+              end
+            end
+          end
+        end
+      end
+    end
+    pdf = document.to_s
+    first_page, second_page = pages(pdf)
+
+    assert_equal ["message 0 line 0", "message 0 line 1"], lines(first_page)
+    assert_equal "message 1 line 0", lines(second_page).first
+    # One rounded background per part: message 0 on page 1, message 1 on pages 2 and 3, message 2 on page 3.
+    assert_equal [1, 1, 2], page_contents(pdf).map { _1.scan(/^h\nf$/).size }
+    assert_nil with_file(pdf) { |path| Oracle.invalidity(path) }
+  end
+
+  def test_a_stack_kept_together_inside_one_higher_than_a_page_still_moves_whole
+    document = Gamba.document do |yielded|
+      yielded.stack(keep_together: true) do |outer|
+        48.times { |index| outer.text "line #{index}" }
+        outer.stack(keep_together: true) { |inner| 6.times { |index| inner.text "kept #{index}" } }
+        20.times { |index| outer.text "after #{index}" }
+      end
+    end
+    first_page, second_page = pages(document.to_s)
+
+    assert_equal "line 47", lines(first_page).last
+    assert_equal ["kept 0", "kept 5"], lines(second_page).values_at(0, 5)
+  end
+
+  # The stack starts right below what is kept with it, which goes to the next page with its first lines when this
+  # one is too short for them: a heading is never left alone.
+  def test_a_heading_kept_with_a_stack_higher_than_a_page_stays_above_it
+    tall = ->(box, **options) { box.stack(keep_together: true, **options) { |stack| 55.times { |index| stack.text "line #{index}" } } }
+    sections = {
+      "kept" => ->(document) { tall.call(document) },
+      "kept with a caption" => ->(document) { tall.call(document, keep_with_next: true) && document.text("Caption") },
+      "decorated" => ->(document) { tall.call(document, padding: 30, background: "eeeeee") },
+      "in a decorated stack" => ->(document) { document.stack(padding: 30, background: "eeeeee") { |section| tall.call(section) } }
+    }
+    sections.each do |name, section|
+      [0, 632, 670, 690].each do |room_taken|
+        document = Gamba.document do |yielded|
+          yielded.text "before"
+          yielded.prawn.move_down room_taken
+          yielded.text "Heading", keep_with_next: true
+          section.call(yielded)
+        end
+        all_lines = pages(document.to_s).map { lines(_1) }
+        heading_page = all_lines.find { _1.include?("Heading") }
+
+        assert_equal "line 0", heading_page[heading_page.index("Heading") + 1], "#{name}, #{room_taken} pt taken"
+        assert all_lines.none?(&:empty?), "#{name}, #{room_taken} pt taken: an empty page"
+      end
+    end
+  end
+
+  def test_a_stack_given_a_height_higher_than_a_page_still_raises
+    [{}, {keep_together: true}].each do |options|
+      error = assert_raises(Prawn::Errors::CannotFit) do
+        Gamba.document { |document| document.stack(height: 1000, **options) { |stack| stack.text "line" } }
+      end
+
+      assert_equal "page 1: a stack given a height is 1000.0 pt high, the page has 720.0 pt: it cannot be split", error.message
+    end
+  end
+
   # Found by the layout fuzzer: the gap below a last line, or the bottom padding of a plain stack inside, reached
   # past the page and took the frame with it. Three lines of 13.872 pt leave 1.5 pt of the last one's gap past the
   # page, and a padding of 30 pt runs past it.
@@ -176,7 +291,7 @@ class NativeLayoutTest < Minitest::Test
       Gamba.document { |document| document.row { |row| row.text "word " * 5000 } }
     end
 
-    assert_match(/\Aa row is [\d.]+ pt high, the page has 720\.0 pt: it cannot be split\z/, error.message)
+    assert_match(/\Apage 1: a row is [\d.]+ pt high, the page has 720\.0 pt: it cannot be split\z/, error.message)
   end
 
   def test_children_wider_than_their_row_raise
@@ -184,13 +299,166 @@ class NativeLayoutTest < Minitest::Test
       Gamba.document { |document| document.row(gap: 10) { |row| 2.times { row.text "A", width: 300 } } }
     end
 
-    assert_equal "a row's children are 70.0 pt wider than the row", error.message
+    assert_equal "a row's children are 70.0 pt wider than the row: their widths and gaps take 610.0 pt of its 540.0 pt", error.message
+  end
+
+  def test_a_box_that_does_not_fit_is_named_with_its_style_its_role_and_its_page
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.style(:poster, size: 800)
+        document.text "Alice"
+        document.page_break
+        document.text "i", style: :poster, role: :h1
+      end
+    end
+
+    assert_match(/\Apage 2: the text "i" \(style :poster, role :h1\) has a line [\d.]+ pt high, the page has 720\.0 pt\z/, error.message)
+    role = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document { |document| document.stack(height: 10, role: :figure, alt: "Bob") { |stack| stack.text "Alice\nBob" } }
+    end
+
+    assert_match(/\Aa stack given a height \(role :figure\) holds [\d.]+ pt more than its 10 pt let in\z/, role.message)
+  end
+
+  def test_a_mistyped_value_names_the_closest_accepted_one
+    document = Gamba.document
+
+    assert_equal "align is :centre (did you mean :center?): accepted alignments are :left, :center, :right, :justify", assert_raises(ArgumentError) { document.text "Alice", align: :centre }.message
+    assert_match(/\Avalign is :botom \(did you mean :bottom\?\): /, assert_raises(ArgumentError) { document.stack(valign: :botom) { nil } }.message)
+    assert_match(/\Aweight is :blod \(did you mean :bold\?\): /, assert_raises(ArgumentError) { document.text "Alice", weight: :blod }.message)
+    assert_match(/\Arole is :figur \(did you mean :figure\?\): /, assert_raises(ArgumentError) { document.image "alice.png", role: :figur }.message)
+    assert_match(/\Aoverflow is :shrink_to_fix \(did you mean :shrink_to_fit\?\): /, assert_raises(ArgumentError) { document.text "Alice", overflow: :shrink_to_fix }.message)
+    assert_equal "align is :middle: accepted alignments are :left, :center, :right", assert_raises(ArgumentError) { document.qr_code "alice", align: :middle }.message
+    colour = 'give an RGB hex such as "1a2b3c", [c, m, y, k] or a spot colour'
+    assert_equal %(color is "#ff0000" (did you mean "ff0000"?): #{colour}), assert_raises(ArgumentError) { document.text "Alice", color: "#ff0000" }.message
+    assert_equal %(color is "blue": #{colour}), assert_raises(ArgumentError) { document.text ["Alice", {text: "Bob", color: "blue"}] }.message
+    assert_equal %(background is "#eeeeee" (did you mean "eeeeee"?): #{colour}), assert_raises(ArgumentError) { document.stack(background: "#eeeeee") { nil } }.message
+    assert_equal %(color is [255, 0, 0]: #{colour}), assert_raises(ArgumentError) { document.text "Alice", color: [255, 0, 0] }.message
+    assert_equal %(color is "red": #{colour}), assert_raises(ArgumentError) { document.table([{name: "alice"}], columns: {name: {color: "red"}}) }.message
+    assert_equal %(background is "#eeeeee" (did you mean "eeeeee"?): #{colour}), assert_raises(ArgumentError) { document.table([{name: "alice"}], header: {background: "#eeeeee"}) }.message
+    assert_match(/\Aalign is :centre \(did you mean :center\?\)/, assert_raises(ArgumentError) { document.table([{name: "alice"}], columns: {name: {align: :centre}}) }.message)
+    assert_equal %(color is "#000000" (did you mean "000000"?): #{colour}), assert_raises(ArgumentError) { document.qr_code "alice", color: "#000000" }.message
+    assert_equal %(color is "black": #{colour}), assert_raises(ArgumentError) { document.barcode "ALICE", type: :code128, color: "black" }.message
+  end
+
+  def test_the_right_value_in_the_wrong_type_names_its_accepted_form
+    document = Gamba.document
+
+    assert_match(/\Aalign is "center" \(did you mean :center\?\): /, assert_raises(ArgumentError) { document.text "Alice", align: "center" }.message)
+    assert_match(/\Ahyphenate is :fr \(did you mean "fr"\?\): /, assert_raises(ArgumentError) { document.text "Alice", hyphenate: :fr }.message)
+  end
+
+  def test_false_means_no_colour_as_before
+    document = Gamba.document do |yielded|
+      yielded.stack(background: false, border_color: nil) { |stack| stack.text ["Alice", {text: "Bob", color: false}] }
+      yielded.text "Carol", color: [0, 100, 100, 0]
+    end
+
+    assert_match(/%PDF/, document.to_s)
+  end
+
+  def test_what_prawn_raises_about_a_box_names_the_box
+    wide = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.text "W", size: 900 } }
+    glyph = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.text "Ελλάδα" } }
+    image = assert_raises(Prawn::Errors::UnsupportedImageType) { Gamba.document { _1.image StringIO.new("alice"), role: :artifact } }
+    table = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.table([{name: "alice"}], columns: {name: {width: 900}}) } }
+
+    assert_equal 'the text "W" has a glyph wider than its box', wide.message
+    assert_match(/\Athe text "Ελλάδα": "Ε" \(U\+0395\) is in none of the fonts tried: /, glyph.message)
+    assert_equal "an image (role :artifact): image file is an unrecognised format", image.message
+    assert_equal "a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
+  end
+
+  def test_errors_name_a_box_whatever_its_content
+    mixed = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.text ["Ελλάδα", "caf\xC3\xA9".b] } }
+    header = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document(page_size: [200, 100]) { |document| document.table([], columns: {name: {title: "alice " * 80}}) }
+    end
+    bytes = assert_raises(ArgumentError) { Gamba.document { _1.image "\x89PNG\r\n\x1A\n\0\0alice".b } }
+    jpeg = assert_raises(Prawn::Images::JPG::FormatError) { Gamba.document { _1.image StringIO.new("\xFF\xD8\xFF\x00".b) } }
+    missing = assert_raises(ArgumentError) { Gamba.document { _1.image "missing.png" } }
+    pdf = assert_raises(Prawn::Errors::MalformedPDF) { Gamba.document { _1.pdf_page StringIO.new("%PDF-1.4 alice") } }
+    cell_glyph = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.table([{name: "W"}], columns: {name: {width: 10, size: 40}}) } }
+    cell_encoding = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.document { _1.table([{name: "Ελλάδα"}]) } }
+
+    assert_match(/\Athe text "Ελλάδαcaf��": /, mixed.message)
+    assert_match(/\Aa table: its header is [\d.]+ pt high, the page has 28\.0 pt\z/, header.message)
+    assert_equal "an image (15 bytes) is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)", bytes.message
+    assert_nil jpeg.cause
+    assert_equal "an image: Truncated JPEG", jpeg.message
+    assert_equal "the image missing.png is not found", missing.message
+    assert_equal "the image logo is not found", assert_raises(ArgumentError) { Gamba.document { _1.image "logo" } }.message
+    assert_equal "", Gamba::Suggestion.for("Helvetic\xFF", %w[Helvetica])
+    assert_match(/\Aa PDF page: /, pdf.message)
+    assert_equal "a table has a glyph wider than its cell", cell_glyph.message
+    assert_match(/\Aa table: "Ε" \(U\+0395\) is in none of the fonts tried: /, cell_encoding.message)
+  end
+
+  def test_errors_name_what_holds_the_refused_value
+    colour = 'give an RGB hex such as "1a2b3c", [c, m, y, k] or a spot colour'
+    binary = assert_raises(ArgumentError) { Gamba.document { _1.image "\xFF\xD8\xFF\xE0alice".b } }
+    stripes = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], stripes: ["ffffff", "#eeeeee"]) } }
+    border = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], cell: {border_color: ["ff0000", "green"]}) } }
+    default = assert_raises(ArgumentError) { Gamba.document { |document| document.style(:default, color: "#333333").table([{name: "alice"}]) } }
+    named = assert_raises(ArgumentError) { Gamba.document { |document| document.style(:title, align: :centre).text "Alice", style: :title } }
+
+    assert_equal "an image (9 bytes) is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)", binary.message
+    assert_equal %(stripes is "#eeeeee" (did you mean "eeeeee"?): #{colour}), stripes.message
+    assert_equal %(border_color is "green": #{colour}), border.message
+    assert_equal %(style :default: color is "#333333" (did you mean "333333"?): #{colour}), default.message
+    assert_equal "style :title: align is :centre (did you mean :center?): accepted alignments are :left, :center, :right, :justify", named.message
+    Gamba.document { _1.table([{name: "alice"}], stripes: %w[ffffff eeeeee], cell: {border_color: %w[ff0000 00ff00 0000ff]}) }.to_s
+  end
+
+  def test_a_code_without_a_colour_is_drawn_black
+    document = Gamba.document do |yielded|
+      yielded.qr_code "alice", color: nil
+      yielded.data_matrix "alice", color: false
+      yielded.barcode "ALICE", type: :code128, color: nil
+    end
+
+    assert_equal ["0.0 0.0 0.0 scn"] * 3, page_contents(document.to_s).first.scan(/^.* scn$/)
+  end
+
+  # Only what fails where the cursor is names a page: a box measured before it is placed may end up on another one.
+  def test_a_box_measured_before_it_is_placed_names_no_page
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.text "Alice"
+        document.page_break
+        document.stack(keep_together: true) { |stack| stack.stack(height: 10) { |inner| inner.text "Alice\nBob" } }
+      end
+    end
+
+    assert_match(/\Aa stack given a height holds [\d.]+ pt more than its 10 pt let in\z/, error.message)
+  end
+
+  def test_what_a_page_hook_raises_is_not_blamed_on_the_text
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.prawn.on_page_create { raise Prawn::Errors::CannotFit, "the page hook" }
+        document.text "Alice " * 2000
+      end
+    end
+
+    assert_equal "the page hook", error.message
+  end
+
+  def test_a_name_matching_itself_suggests_nothing_in_prawns_api
+    error = assert_raises(Prawn::Errors::UnknownFont) do
+      Prawn::Document.new do
+        font_families.update("Alice" => {normal: "#{Prawn::DATADIR}/fonts/DejaVuSans.ttf"})
+        font("Alice", style: :bold)
+      end
+    end
+
+    assert_equal "Alice (bold) is not a known font.", error.message
   end
 
   def test_unknown_or_contradictory_options_raise
     document = Gamba.document
 
-    assert_match(/\Aunknown option :gab \(did you mean :gap\?\): accepted options are :width, :grow, :keep_with_next, :role, :alt, :lang, :gap, /, assert_raises(ArgumentError) { document.stack(gab: 2) { nil } }.message)
+    assert_match(/\Aunknown option :gab \(did you mean :gap\?\): accepted options are :width, :grow, :keep_with_next, :role, :alt, :lang, :height, :min_height, :valign, :gap, /, assert_raises(ArgumentError) { document.stack(gab: 2) { nil } }.message)
     assert_raises(ArgumentError) { document.row(keep_together: true) { nil } }
     assert_raises(ArgumentError) { document.stack(padding: [1, 2, 3]) { nil } }
     assert_raises(ArgumentError) { document.row { |row| row.text "A", width: 10, grow: 1 } }
@@ -269,6 +537,10 @@ class NativeLayoutTest < Minitest::Test
 
   def lines_by_page(pdf)
     pages(pdf).map { |page| page.map(&:last).uniq.size }
+  end
+
+  def lines(page)
+    page.chunk_while { |glyph, following| glyph.last == following.last }.map { |line| line.map(&:first).join }
   end
 
   def glyphs(pdf)

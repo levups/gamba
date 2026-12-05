@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 
 # Where pages break in Gamba's own API: no paragraph leaves fewer than `orphans` lines at the bottom of a page nor
 # fewer than `widows` at the top of the next, and a box kept with the next one starts the same page as it.
@@ -146,6 +146,123 @@ class NativeBreaksTest < Minitest::Test
     end
 
     assert_equal ["Kept", "Next page"], pages
+  end
+
+  def test_a_stack_header_is_drawn_again_at_the_top_of_each_page_the_stack_goes_on_to
+    pages = texts_by_page do |document|
+      room_for(document, 4).stack(header: true) do |stack|
+        stack.text "Header"
+        stack.text paragraph(120)
+      end
+      document.text "After"
+    end
+
+    assert_equal 4, pages.size
+    assert(pages.all? { _1.start_with?("Header") })
+    assert_equal 1, pages.last.scan("Header").size
+    assert pages.last.end_with?("line 120After")
+  end
+
+  def test_a_stack_header_comes_back_for_breaks_deep_in_its_children_and_in_tables
+    nested = texts_by_page do |document|
+      room_for(document, 4).stack(header: true) do |stack|
+        stack.text "Header"
+        stack.stack { |rows| 6.times { |index| rows.row { _1.text "row #{index}" } } }
+      end
+    end
+    table = texts_by_page do |document|
+      room_for(document, 4).stack(header: true) do |stack|
+        stack.text "Header"
+        stack.table(Array.new(6) { {item: "row #{_1}"} })
+      end
+    end
+
+    assert_equal ["Headerrow 0row 1row 2", "Headerrow 3row 4row 5"], nested
+    assert_equal 2, table.size
+    assert table.last.start_with?("HeaderItemrow")
+  end
+
+  def test_a_stack_header_is_never_left_alone_at_the_bottom_of_a_page
+    pages = texts_by_page do |document|
+      room_for(document, 1).stack(header: true) do |stack|
+        stack.text "Header"
+        stack.text paragraph(5)
+      end
+    end
+
+    assert_equal ["", "Header#{(1..5).map { "line #{_1}" }.join}"], pages
+  end
+
+  def test_a_stack_header_is_drawn_once_when_the_stack_fits_or_moves_whole
+    [{}, {keep_together: true}, {background: "eeeeee", padding: 4}].each do |options|
+      pages = texts_by_page do |document|
+        room_for(document, 7).stack(header: true, **options) do |stack|
+          stack.text "Header"
+          stack.text paragraph(5)
+        end
+      end
+
+      assert_equal 1, pages.join.scan("Header").size, options.inspect
+    end
+  end
+
+  def test_a_decorated_stack_header_comes_back_inside_its_padding
+    pages = texts_by_page do |document|
+      room_for(document, 6).stack(header: true, background: "eeeeee", padding: 10) do |stack|
+        stack.text "Header"
+        stack.text paragraph(120)
+      end
+    end
+
+    assert(pages.all? { _1.start_with?("Header") })
+    assert_equal 120, pages.join.scan(/line \d+/).size
+  end
+
+  def test_a_stack_header_too_high_to_leave_room_below_it_raises
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.stack(header: true) do |stack|
+          stack.stack(height: PAGE_POINTS - 10) { _1.text "Header" }
+          stack.row { _1.text "row" }
+        end
+      end
+    end
+
+    assert_match(/cannot be split/, error.message)
+  end
+
+  def test_nested_stack_headers_come_back_outermost_first
+    pages = texts_by_page do |document|
+      room_for(document, 4).stack(header: true) do |outer|
+        outer.text "Outer"
+        outer.stack(header: true) do |inner|
+          inner.text "Inner"
+          inner.text paragraph(60)
+        end
+      end
+    end
+
+    assert_operator pages.size, :>, 1
+    assert(pages.all? { _1.start_with?("OuterInner") })
+  end
+
+  def test_a_stack_header_leaving_no_room_under_it_raises_before_drawing
+    error = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.stack(header: true, gap: 20) do |stack|
+          stack.stack(height: PAGE_POINTS - 10) { _1.text "Header" }
+          stack.text paragraph(5)
+        end
+      end
+    end
+
+    assert_match(/a stack's header is 730\.0 pt high with the gap below it, the page has 720\.0 pt/, error.message)
+  end
+
+  def test_header_takes_true_or_false
+    error = assert_raises(ArgumentError) { Gamba.document.stack(header: 1) { _1.text "A" } }
+
+    assert_match(/header is 1: give true/, error.message)
   end
 
   def test_widows_and_orphans_take_a_number_of_lines

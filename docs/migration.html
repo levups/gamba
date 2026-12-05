@@ -11,7 +11,11 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://levups.github.io/gamba/migration.html">
 <meta property="og:site_name" content="Level UP Solutions">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://levups.github.io/gamba/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Gamba, Ruby gem: invoices, reports, labels: beautiful, accessible PDFs from Ruby. Your Prawn code runs as is.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#c2361b">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -285,7 +289,7 @@
     <section id="prawn" aria-labelledby="prawn-title">
       <h2 id="prawn-title">What still goes through Prawn</h2>
       <div class="prose">
-        <p>SVG, vector graphics, text boxes at fixed positions, links and encryption have no native call yet: <code>document.prawn</code> gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at <code>document.prawn.table</code>, and a native table’s block receives the <code>Prawn::Table</code> for spans and single cells.</p>
+        <p>Links are spans, or <code>inline_format: true</code>, and lines and rectangles go on <code>document.canvas</code>. Text boxes at fixed positions, form fields and encryption have no native call yet: <code>document.prawn</code> gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at <code>document.prawn.table</code>, and a native table’s block receives the <code>Prawn::Table</code> for spans and single cells.</p>
         <p>The <a href="guide.html#native">guide</a> describes every native call, and <code>test/contract/gamba.yml</code> lists each public method with its signature: a change there is a decision, never an accident.</p>
       </div>
     </section>

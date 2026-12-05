@@ -30,6 +30,7 @@ module Gamba
     # Each source is a PDF (bytes, or an IO), or a Hash: {pdf:, pages: 1..3 or [2, 5] (from 1, in the order given),
     # rotate: a quarter turn clockwise or more (90, 180, 270), outline: a title its bookmarks go under}.
     def call(sources)
+      sources = sources.to_a
       @objects = []
       @kids = []
       @identifiers = {}
@@ -37,16 +38,25 @@ module Gamba
       @outline_items = []
       @form = nil
       @structure = nil
+      @pages_found = false
+      count_io_uses(sources)
       @pages_reference = reference({Type: :Pages})
       root = reference({Type: :Catalog, Pages: @pages_reference})
       info = reference({Producer: "Gamba"})
-      version = sources.map { copy_source(**source_options(_1)) }.max || 1.3
+      version = sources.filter_map { copy_source(**source_options(_1)) }.max || 1.3
+      if @kids.empty?
+        raise Prawn::Errors::MalformedPDF, "This PDF has no pages" unless sources.empty? || @pages_found
+        raise ArgumentError, "no pages to combine: a PDF needs one"
+      end
+
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
       finish_structure(root) if @structure
       finish_catalog(root)
       PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
+    ensure
+      @io_uses = @bytes_by_io = nil
     end
 
     private
@@ -65,8 +75,23 @@ module Gamba
       [width.to_f, height.to_f]
     end
 
+    # How many times each IO is given: one given more than once is read once, and its bytes kept until its last use.
+    def count_io_uses(sources)
+      @io_uses = {}.compare_by_identity
+      @bytes_by_io = {}.compare_by_identity
+      sources.each do |source|
+        pdf = source.is_a?(Hash) ? source[:pdf] : source
+        @io_uses[pdf] = @io_uses.fetch(pdf, 0) + 1 if pdf.respond_to?(:read)
+      end
+    end
+
+    # An IO is read from where the caller left it, and never again: a pipe cannot be read twice.
     def source_bytes(source)
-      source.respond_to?(:read) ? source.read : source.to_s
+      return source.to_s unless source.respond_to?(:read)
+
+      bytes = @bytes_by_io.delete(source) || source.read
+      @bytes_by_io[source] = bytes if (@io_uses[source] -= 1).positive?
+      bytes
     end
 
     def source_options(source)
@@ -85,12 +110,16 @@ module Gamba
       source
     end
 
+    # The source's version, or nil when it gives no page: the version follows what is copied.
     def copy_source(pdf:, pages: nil, rotate: 0, outline: nil)
       reader = PDF::Core::Reader.new(source_bytes(pdf))
       all_pages = reader.pages
+      @pages_found ||= !all_pages.empty?
       numbers = page_numbers(pages, all_pages.size)
       selected = numbers.map { all_pages[_1 - 1] }
       copies = copy_pages(reader, selected, all_pages, rotate % 360)
+      return if copies.empty?
+
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
       copy_structure(reader, copies)
@@ -227,7 +256,7 @@ module Gamba
 
       numbers = case pages
       when Integer then [pages]
-      when Range then pages.to_a
+      when Range then range_numbers(pages, count)
       when Array then pages
       else raise ArgumentError, "pages is #{pages.inspect}: give a Range, an Array or an Integer, from 1"
       end
@@ -235,6 +264,16 @@ module Gamba
       raise ArgumentError, "pages #{outside.inspect}: this PDF has pages 1 to #{count}" unless outside.empty?
 
       numbers
+    end
+
+    # A range is checked by its ends before it is listed: one without an end, or reaching far past the file, would be
+    # listed forever or at length. What it lists is checked page by page after.
+    def range_numbers(range, count)
+      first, last = range.begin, range.end
+      listable = first.is_a?(Integer) && last.is_a?(Numeric) && last.finite? && (first > last || (first >= 0 && last <= count + 1))
+      raise ArgumentError, "pages #{range.inspect}: this PDF has pages 1 to #{count}" unless listable
+
+      range.to_a
     end
 
     def reference(data)
@@ -260,7 +299,9 @@ module Gamba
       annotations_to_move = []
       pages.each do |copy, page|
         matrix, *sizes = transformation(page)
-        copy.data = @copier.copy(matrix ? page.except(:Parent, :B, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B))
+        # A page of a damaged page tree may carry page tree keys: they and what they lead to are left out.
+        copy.data = @copier.copy(matrix ? page.except(:Parent, :B, :Kids, :Count, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B, :Kids, :Count))
+        copy.data[:Type] = :Page
         copy.data[:Parent] = @pages_reference
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.
         copy.data[:Resources] ||= {}
@@ -340,10 +381,13 @@ module Gamba
     end
 
     # The source's bookmarks, with their destinations on the copies, after those of the sources before it; under one
-    # item titled outline, leading to the source's first page, when it is given.
+    # item titled outline, leading to the source's first page, when it is given. Each source walks its tree with a
+    # budget of MAX_OUTLINE_ITEMS and visits each item once, however many times its file links to it.
     def copy_outline(reader, title, first_page)
       outlines = reader.resolve(reader.catalog[:Outlines])
-      items = outlines.is_a?(Hash) ? outline_items(reader.resolve(outlines[:First]), 0) : []
+      @outline_count = 0
+      @outline_visited = {}
+      items = outlines.is_a?(Hash) ? outline_items(outlines[:First], 0) : []
       @copier.finish
       if title
         @outline_items << {Title: PDF::Core::ByteString.new(title.encode(Encoding::UTF_16BE).prepend("\uFEFF".encode(Encoding::UTF_16BE)).b), Dest: first_page && [first_page, :Fit], children: items}
@@ -353,16 +397,11 @@ module Gamba
     end
 
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
-    def outline_items(item, depth)
+    def outline_items(reference, depth)
       items = []
-      @outline_count ||= 0
-      visited = {}
-      while item.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
-        break if visited[item.object_id]
-
-        visited[item.object_id] = true
+      while depth < MAX_NAME_TREE_DEPTH && (item = unvisited_outline_item(reference)) && (@outline_count += 1) <= MAX_OUTLINE_ITEMS
         title = @reader.resolve(item[:Title])
-        entry = {Title: title.is_a?(String) ? title : PDF::Core::ByteString.new(""), children: outline_items(@reader.resolve(item[:First]), depth + 1)}
+        entry = {Title: title.is_a?(String) ? title : PDF::Core::ByteString.new(""), children: outline_items(item[:First], depth + 1)}
         action = @reader.resolve(item[:A])
         if item[:Dest]
           entry[:Dest] = copied_destination(item[:Dest])
@@ -373,9 +412,21 @@ module Gamba
         end
         # A bookmark to a page left out goes, unless it holds others.
         items << entry if entry[:Dest] || entry[:A] || !entry[:children].empty? || !(item[:Dest] || action)
-        item = @reader.resolve(item[:Next])
+        reference = item[:Next]
       end
       items
+    end
+
+    # The item a reference leads to, once by its number, or an item written in place: ISO 32000-1 §12.3.3 makes items
+    # objects of their own, but one written in place cannot be reached twice, so it cannot loop.
+    def unvisited_outline_item(reference)
+      if reference.is_a?(PDF::Core::Reader::Ref)
+        return if @outline_visited[reference.number]
+
+        @outline_visited[reference.number] = true
+        reference = @reader.resolve(reference)
+      end
+      reference if reference.is_a?(Hash)
     end
 
     # The outline tree of the items, each level linked both ways, closed below the top level.

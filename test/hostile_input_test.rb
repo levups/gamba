@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 require "timeout"
 require "zlib"
 
@@ -88,6 +88,83 @@ class HostileInputTest < Minitest::Test
     assert_operator Gamba::TrueType::File::FILES_BY_KEY.size, :<=, Gamba::TrueType::File::MAXIMUM_CACHED_FILES
   end
 
+  # A slow font, a crafted WOFF 2 among them, is parsed outside the cache's lock: other fonts open meanwhile.
+  def test_a_font_being_parsed_holds_back_no_other
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    parsing = Queue.new
+    release = Queue.new
+    Gamba::TrueType::File.open(FONT)
+    Dir.mktmpdir do |directory|
+      slow = File.join(directory, "slow.ttf")
+      FileUtils.cp(FONT, slow)
+      held_parses do
+        if Thread.current[:hold_parse]
+          parsing << true
+          release.pop
+        end
+      end
+      thread = Thread.new do
+        Thread.current[:hold_parse] = true
+        Gamba::TrueType::File.open(slow)
+      end
+      parsing.pop
+
+      assert Timeout.timeout(SECONDS) { Gamba::TrueType::File.open(FONT) }
+    ensure
+      release.push(true)
+      thread&.join
+      unhold_parses
+    end
+  end
+
+  def test_threads_opening_one_font_at_once_parse_it_once
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    parses = Queue.new
+    release = Queue.new
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "shared.ttf")
+      FileUtils.cp(FONT, path)
+      held_parses do
+        parses << true
+        release.pop
+      end
+      first = Thread.new { Gamba::TrueType::File.open(path) }
+      Timeout.timeout(SECONDS) { Thread.pass until parses.size == 1 }
+      # A waiter killed meanwhile, as a request timing out would be, leaves the next one waiting on the same parse.
+      killed = Thread.new { Gamba::TrueType::File.open(path) }
+      Timeout.timeout(SECONDS) { Thread.pass until killed.status == "sleep" }
+      killed.kill.join
+      second = Thread.new { Gamba::TrueType::File.open(path) }
+      Timeout.timeout(SECONDS) { Thread.pass until second.status == "sleep" }
+      release.push(true)
+
+      assert_same(*Timeout.timeout(SECONDS) { [first.value, second.value] })
+      assert_equal 1, parses.size
+    ensure
+      3.times { release.push(true) }
+      [first, killed, second].compact.each { |thread| thread.join(SECONDS) }
+      unhold_parses
+    end
+  end
+
+  # A collection's font count sized the array of names: a TTF named .ttc, or a count past the file, raise instead.
+  def test_a_collection_counts_no_more_fonts_than_it_holds
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Dir.mktmpdir do |directory|
+      not_a_collection = File.join(directory, "alice.ttc")
+      FileUtils.cp(FONT, not_a_collection)
+      lying = File.join(directory, "lying.ttc")
+      File.binwrite(lying, ["ttcf", 0x00010000, 0xFFFFFFFF, 16].pack("a4 N3") + File.binread(FONT))
+
+      [not_a_collection, lying].each do |path|
+        assert_raises(Gamba::TrueType::Error) { Timeout.timeout(SECONDS) { Gamba::Prawn::Fonts::TTC.font_names(path) } }
+      end
+    end
+  end
+
   def test_truncated_or_empty_jpegs_raise_a_format_error
     sof = "\xFF\xD8\xFF\xC0\x00\x11\x08".b
     ["\xFF\xD8\xFF\xE0".b, "\xFF\xD8\xFF\xC0\x00\x11\x08\x00".b, sof + [0, 10, 3].pack("nnC"), sof + [10, 0, 3].pack("nnC"),
@@ -170,6 +247,18 @@ class HostileInputTest < Minitest::Test
   end
 
   private
+
+  # Gamba::TrueType::File.new runs the hook before parsing, until unhold_parses.
+  def held_parses(&hook)
+    Gamba::TrueType::File.define_singleton_method(:new) do |bytes, **options|
+      hook.call # rubocop:disable Performance/RedundantBlockCall -- yield here would call the block given to new
+      super(bytes, **options)
+    end
+  end
+
+  def unhold_parses
+    Gamba::TrueType::File.singleton_class.remove_method(:new) if Gamba::TrueType::File.singleton_methods(false).include?(:new)
+  end
 
   def png(idat, width: 1, height: 1, color_type: 0, bits: 8, extra: "".b)
     "\x89PNG\r\n\x1A\n".b + chunk("IHDR", [width, height, bits, color_type, 0, 0, 0].pack("NNCCCCC")) + extra +

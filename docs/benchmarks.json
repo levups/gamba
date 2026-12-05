@@ -13,19 +13,19 @@
       "gamba": {
         "median_milliseconds": 242.2,
         "allocations": 1717915,
-        "bytes": 132448,
+        "bytes": 134085,
         "peak_memory_megabytes": 172.5
       },
       "gamba_native": {
         "median_milliseconds": 278.8,
         "allocations": 1831934,
-        "bytes": 136400,
+        "bytes": 138087,
         "peak_memory_megabytes": 170.6
       },
       "gamba_tagged": {
         "median_milliseconds": 324.1,
         "allocations": 2211262,
-        "bytes": 224567,
+        "bytes": 228031,
         "peak_memory_megabytes": 147.3
       }
     },
@@ -39,19 +39,19 @@
       "gamba": {
         "median_milliseconds": 5.2,
         "allocations": 26718,
-        "bytes": 28877,
+        "bytes": 28990,
         "peak_memory_megabytes": 49.8
       },
       "gamba_native": {
         "median_milliseconds": 5.7,
         "allocations": 30054,
-        "bytes": 28879,
+        "bytes": 28993,
         "peak_memory_megabytes": 56.6
       },
       "gamba_tagged": {
         "median_milliseconds": 6.8,
         "allocations": 36141,
-        "bytes": 31065,
+        "bytes": 31182,
         "peak_memory_megabytes": 52.8
       }
     },
@@ -65,19 +65,19 @@
       "gamba": {
         "median_milliseconds": 152.8,
         "allocations": 766398,
-        "bytes": 153768,
+        "bytes": 164923,
         "peak_memory_megabytes": 74.7
       },
       "gamba_native": {
         "median_milliseconds": 218.8,
         "allocations": 839132,
-        "bytes": 157256,
+        "bytes": 167927,
         "peak_memory_megabytes": 80.0
       },
       "gamba_tagged": {
         "median_milliseconds": 220.2,
         "allocations": 904470,
-        "bytes": 177198,
+        "bytes": 187764,
         "peak_memory_megabytes": 67.5
       }
     }

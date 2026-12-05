@@ -6,11 +6,19 @@ Prawn, PDF::Core, TTFunk and prawn-table are copyrighted free software produced 
 Brown along with community contributions. See their git logs for authorship
 information. Gamba is Copyright (c) 2026 Level UP Solutions and its contributors.
 
-lib/prawn-svg.rb and lib/prawn/svg come from prawn-svg 0.40.4, copyright 2010-2019
+lib/gamba/svg.rb and lib/gamba/svg come from prawn-svg 0.40.4, copyright 2010-2019
 Roger Nesbitt, under the MIT license in LICENSE-prawn-svg, adapted to Gamba.
+
+lib/gamba/svg/css/parser.rb follows the parser of css_parser 3.4, copyright
+2007-11 Alex Dunae, under the MIT license in LICENSE-css_parser.
 
 The files in data/fonts are Adobe's Core 14 AFM files, distributed under the
 terms of data/fonts/MustRead.html.
+
+The files in data/hyphenation are TeX hyphenation patterns from the hyph-utf8
+package (https://www.hyphenation.org/tex), unmodified, each under the copyright
+and licence stated in its header: MIT for French, German, Spanish, Italian and
+Dutch, and a permissive notice for American English.
 
 You can redistribute Gamba and/or modify it under either the terms of the GPLv2
 or GPLv3 (see GPLv2 and GPLv3 files), or the conditions below:

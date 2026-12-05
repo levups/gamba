@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 require_relative "support/pdf_objects"
 
 # Signed documents, verified by Poppler's pdfsig: the whole file but the signature is signed, a changed byte
@@ -20,7 +20,7 @@ class SigningTest < Minitest::Test
     report = pdfsig(document.render)
 
     assert_match(/Signer Certificate Common Name: Alice Martin/, report)
-    assert_match(/Signature Type: adbe.pkcs7.detached/, report)
+    assert_match(/Signature Type: ETSI.CAdES.detached/, report)
     assert_match(/Total document signed/, report)
     assert_match(/Signature Validation: Signature is Valid/, report)
   end
@@ -78,6 +78,173 @@ class SigningTest < Minitest::Test
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).sign(certificate:, key:, appearance: {at: [0, 100]}) }
   end
 
+  def test_a_key_kept_elsewhere_signs_through_a_signer
+    key = OpenSSL::PKey::EC.generate("prime256v1")
+    _, authority = self_signed("Example CA", authority: true)
+    certificate = certificate("Alice Martin", key, nil, key)
+    digests = []
+    signer = ->(digest) { digests << digest && key.sign_raw("SHA256", digest) }
+    pdf = Gamba.document { |document| document.text "Contract" }.sign(certificate:, signer:, chain: [authority]).to_s
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_equal [32], digests.map(&:bytesize)
+    assert_equal [certificate, authority].map(&:to_der), OpenSSL::PKCS7.new(signature_bytes(pdf)).certificates.map(&:to_der)
+    assert_raises(ArgumentError) { Gamba.document { _1.text "Contract" }.sign(certificate:, signer: ->(_) { 42 }).to_s }
+  end
+
+  def test_a_timestamp_from_the_authority_makes_it_pades_b_t
+    key, certificate = self_signed("Alice Martin")
+    authority = TimestampAuthority.new
+    requests = []
+    transport = ->(request) { requests << request && authority.respond(request) }
+    pdf = Gamba.document { |document| document.text "Contract" }.sign(certificate:, key:, timestamp: transport).to_s
+    signer_info = OpenSSL::ASN1.decode(signature_bytes(pdf)).value[1].value[0].value[4].value[0]
+    unsigned = signer_info.value.last
+    token = unsigned.value[0].value[1].value[0]
+    # The token's SignedData holds the TSTInfo in its encapsulated content.
+    stamped = OpenSSL::Timestamp::TokenInfo.new(token.value[1].value[0].value[2].value[1].value[0].value)
+    signature = signer_info.value[5].value
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_equal 1, requests.size
+    assert_equal "1.2.840.113549.1.9.16.2.14", unsigned.value[0].value[0].oid
+    assert_equal OpenSSL::Digest.digest("SHA256", signature), stamped.message_imprint
+  end
+
+  def test_a_timestamp_authority_that_refuses_or_stamps_another_digest_raises
+    key, certificate = self_signed("Alice Martin")
+    authority = TimestampAuthority.new
+    other = ->(request) { authority.respond(OpenSSL::Timestamp::Request.new(request).tap { _1.message_imprint = "\0".b * 32 }.to_der) }
+
+    [->(_) { "not a response" }, other, "ftp://tsa.example.com"].each do |timestamp|
+      assert_raises(ArgumentError) { Gamba.document { _1.text "Contract" }.sign(certificate:, key:, timestamp:).to_s }
+    end
+    assert_raises(ArgumentError) { Gamba.document.sign(certificate:, key:, timestamp: 42) }
+  end
+
+  def test_an_existing_pdf_is_signed_by_appending_to_its_bytes
+    key, certificate = self_signed("Alice Martin")
+    original = Gamba.document { |document| document.text "Contract" }.to_s
+    [original, qpdf(original, "--object-streams=disable")].each do |pdf|
+      signed = Gamba.sign(pdf, certificate:, key:, reason: "Approval")
+      report = pdfsig(signed)
+
+      assert signed.start_with?(pdf)
+      assert_match(/Signature Type: ETSI.CAdES.detached/, report)
+      assert_match(/Total document signed/, report)
+      assert_match(/Signature is Valid/, report)
+      assert_equal 1, Gamba.page_count(signed)
+      assert_match(/No syntax or stream encoding errors/, qpdf_check(signed))
+    end
+  end
+
+  def test_a_signed_pdf_signed_again_keeps_both_signatures_valid
+    alice_key, alice = self_signed("Alice Martin")
+    bob_key, bob = self_signed("Bob Durand")
+    document = Prawn::Document.new { text_field "Signature1", at: [0, 700], width: 100, height: 20 }
+    document.sign(certificate: alice, key: alice_key)
+    signed = Gamba.sign(Gamba.sign(document.render, certificate: bob, key: bob_key), certificate: alice, key: alice_key, timestamp: ->(request) { TimestampAuthority.new.respond(request) })
+    report = pdfsig(signed)
+    objects = PdfObjects.new(signed)
+
+    assert_equal 3, report.scan("Signature is Valid").size
+    assert_equal ["Alice Martin", "Bob Durand", "Alice Martin"], report.scan(/Common Name: (.+)/).flatten
+    assert_equal %w[Signature1 Signature2 Signature3 Signature4], objects.value(objects.catalog["/AcroForm"])["/Fields"].map { objects.value(_1)["/T"].delete_prefix("u:") }
+    tampered = signed.dup
+    tampered[tampered.index("%PDF-") + 7] = "9"
+    assert_equal 0, pdfsig(tampered).scan("Signature is Valid").size
+  end
+
+  def test_an_encrypted_document_is_signed_its_signature_in_clear
+    key, certificate = self_signed("Alice Martin")
+    [:rc4_40, :aes_256].each do |algorithm|
+      document = Prawn::Document.new { text "Payslip" }
+      document.encrypt_document(user_password: "alice", owner_password: "owner", algorithm:)
+      document.sign(certificate:, key:, reason: "Approval")
+      pdf = document.render
+      report = Dir.mktmpdir do |directory|
+        File.binwrite(File.join(directory, "signed.pdf"), pdf)
+        Open3.capture2e("pdfsig", "-opw", "owner", File.join(directory, "signed.pdf")).first
+      end
+
+      assert_match(/Signature is Valid/, report, algorithm)
+      assert_match(/Common Name: Alice Martin/, report, algorithm)
+      refute_includes pdf, "Approval"
+      assert_equal "Payslip", pdftotext(pdf, "alice").strip
+    end
+  end
+
+  def test_an_existing_pdf_is_signed_visibly_on_the_page_asked_and_signed_again
+    alice_key, alice = self_signed("Alice Martin")
+    bob_key, bob = self_signed("Bob Durand")
+    original = Prawn::Document.new do
+      text "Contract"
+      start_new_page
+    end.render
+    signed = Gamba.sign(original, certificate: alice, key: alice_key, reason: "Approval", location: "Paris", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
+    signed = Gamba.sign(signed, certificate: bob, key: bob_key, appearance: {at: [36, 140]})
+    signed = Gamba.sign(signed, certificate: alice, key: alice_key)
+    objects = PdfObjects.new(signed)
+    widgets = objects.pages.map { |page| Array(objects.value(page)["/Annots"]).map { objects.value(_1) } }
+
+    assert signed.start_with?(original)
+    assert_equal 3, pdfsig(signed).scan("Signature is Valid").size
+    assert_match(/No syntax or stream encoding errors/, qpdf_check(signed))
+    assert_equal [[36, 90, 216, 140], [0, 0, 0, 0]], widgets.first.map { _1["/Rect"] }
+    assert_equal [[360, 90, 560, 140]], widgets.last.map { _1["/Rect"] }
+    assert_includes pdftotext(signed, "", page: 1), "Signed by Bob Durand"
+    ["Signed by Alice Martin", "Reason: Approval", "Location: Paris"].each { assert_includes pdftotext(signed, "", page: 2), _1 }
+    assert_raises(ArgumentError) { Gamba.sign(original, certificate: alice, key: alice_key, appearance: {page: 3, at: [0, 100]}) }
+    assert_raises(ArgumentError) { Gamba.sign(original, certificate: alice, key: alice_key, appearance: {at: [0, 100], color: "red"}) }
+  end
+
+  def test_an_existing_encrypted_pdf_is_signed_with_its_key_its_signature_in_clear
+    key, certificate = self_signed("Alice Martin")
+    original = Gamba.document { |document| document.text "Payslip" }.to_s
+    sources = %i[rc4_40 aes_256].to_h do |algorithm|
+      [algorithm, Prawn::Document.new { text "Payslip" }.tap { _1.encrypt_document(user_password: "alice", owner_password: "owner", algorithm:) }.render]
+    end
+    sources[:rc4_128] = qpdf(original, "--allow-weak-crypto", "--encrypt", "alice", "owner", "128", "--use-aes=n", "--")
+    sources[:aes_128] = qpdf(original, "--encrypt", "alice", "owner", "128", "--use-aes=y", "--")
+    sources[:aes_256_object_streams] = qpdf(original, "--object-streams=generate", "--encrypt", "alice", "owner", "256", "--")
+    sources.each do |name, source|
+      signed = Gamba.sign(source, certificate:, key:, password: "alice", reason: "Approval", appearance: {at: [36, 140]})
+      signed = Gamba.sign(signed, certificate:, key:, password: "owner", reason: "Second")
+      report = pdfsig(signed, "-opw", "owner")
+
+      assert signed.start_with?(source), name
+      assert_equal 2, report.scan("Signature is Valid").size, "#{name}: #{report}"
+      assert_match(/No syntax or stream encoding errors/, qpdf_check(signed, "--password=alice"), name)
+      refute_includes signed, "Approval", name
+      assert_includes pdftotext(signed, "alice"), "Reason: Approval", name
+      assert_includes qpdf(signed, "--password=alice", "--decrypt", "--qdf", "--object-streams=disable"), "/Reason (Second)", name
+    end
+  end
+
+  def test_an_encrypted_pdf_whose_permissions_forbid_annotating_signs_only_with_its_owner_password
+    key, certificate = self_signed("Alice Martin")
+    locked = Prawn::Document.new { text "Payslip" }
+    locked.encrypt_document(user_password: "alice", owner_password: "owner", algorithm: :aes_256, permissions: {modify_annotations: false})
+    pdf = locked.render
+
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(pdf, certificate:, key:, password: "alice") }
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(pdf, certificate:, key:, password: "mallory") }
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(pdf, certificate:, key:) }
+    assert_match(/Signature is Valid/, pdfsig(Gamba.sign(pdf, certificate:, key:, password: "owner"), "-opw", "owner"))
+  end
+
+  def test_what_cannot_sign_an_existing_pdf_raises
+    key, certificate = self_signed("Alice Martin")
+    pdf = Gamba.document { |document| document.text "Contract" }.to_s
+
+    assert_match(/Signature is Valid/, pdfsig(Gamba.sign(Prawn::Document.new.tap(&:encrypt_document).render, certificate:, key:)))
+    assert_raises(Prawn::Errors::EncryptedPDF) { Gamba.sign(Prawn::Document.new.tap { _1.encrypt_document(user_password: "alice") }.render, certificate:, key:) }
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.sign(pdf.sub(/startxref\s+\d+/, "startxref\n7"), certificate:, key:) }
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.sign("not a PDF", certificate:, key:) }
+    assert_raises(ArgumentError) { Gamba.sign(pdf, certificate:) }
+    assert_raises(ArgumentError) { Gamba.sign(pdf, certificate:, key:, password: nil) }
+  end
+
   def test_what_cannot_sign_raises
     key, certificate = self_signed("Alice Martin")
     other_key = OpenSSL::PKey::RSA.new(2048)
@@ -86,10 +253,38 @@ class SigningTest < Minitest::Test
     assert_raises(ArgumentError) { document.sign(certificate: "alice.pem", key:) }
     assert_raises(ArgumentError) { document.sign(certificate:, key: other_key) }
     assert_raises(ArgumentError) { document.sign(certificate:, key:, chain: ["ca.pem"]) }
-    assert_raises(ArgumentError) { Prawn::Document.new.tap { _1.encrypt_document }.sign(certificate:, key:) }
+    assert_raises(ArgumentError) { document.sign(certificate:) }
+    assert_raises(ArgumentError) { document.sign(certificate:, key:, signer: ->(_) {}) }
+    assert_raises(ArgumentError) { document.sign(certificate:, signer: "hsm") }
   end
 
   private
+
+  # An RFC 3161 authority answering in the process, with a certificate for timestamping only.
+  class TimestampAuthority
+    def initialize
+      @key = OpenSSL::PKey::RSA.new(2048)
+      @certificate = OpenSSL::X509::Certificate.new
+      @certificate.version = 2
+      @certificate.serial = 1
+      @certificate.subject = @certificate.issuer = OpenSSL::X509::Name.parse("/CN=Example TSA")
+      @certificate.public_key = @key.public_key
+      @certificate.not_before = Time.now - 60
+      @certificate.not_after = Time.now + 3600
+      extensions = OpenSSL::X509::ExtensionFactory.new(@certificate, @certificate)
+      @certificate.add_extension(extensions.create_extension("extendedKeyUsage", "timeStamping", true))
+      @certificate.sign(@key, OpenSSL::Digest.new("SHA256"))
+    end
+
+    def respond(request)
+      factory = OpenSSL::Timestamp::Factory.new
+      factory.gen_time = Time.now
+      factory.serial_number = 1
+      factory.allowed_digests = ["sha256"]
+      factory.default_policy_id = "1.2.3.4"
+      factory.create_timestamp(@key, @certificate, OpenSSL::Timestamp::Request.new(request)).to_der
+    end
+  end
 
   def self_signed(name, authority: false)
     key = OpenSSL::PKey::RSA.new(2048)
@@ -112,11 +307,34 @@ class SigningTest < Minitest::Test
     certificate
   end
 
-  def pdfsig(pdf)
+  def pdftotext(pdf, password, page: nil)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "signed.pdf"), pdf)
+      pages = page ? ["-f", page.to_s, "-l", page.to_s] : []
+      Open3.capture2("pdftotext", "-upw", password, *pages, File.join(directory, "signed.pdf"), "-").first
+    end
+  end
+
+  def qpdf(pdf, *options)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "in.pdf"), pdf)
+      system("qpdf", *options, File.join(directory, "in.pdf"), File.join(directory, "out.pdf"), exception: true)
+      File.binread(File.join(directory, "out.pdf"))
+    end
+  end
+
+  def qpdf_check(pdf, *options)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "signed.pdf"), pdf)
+      Open3.capture2e("qpdf", *options, "--check", File.join(directory, "signed.pdf")).first
+    end
+  end
+
+  def pdfsig(pdf, *options)
     Dir.mktmpdir do |directory|
       path = File.join(directory, "signed.pdf")
       File.binwrite(path, pdf)
-      Open3.capture2e("pdfsig", path).first
+      Open3.capture2e("pdfsig", *options, path).first
     end
   end
 

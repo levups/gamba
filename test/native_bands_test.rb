@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 
 # Headers and footers of Gamba's own API: declared once, built for each page with its number and the total.
 class NativeBandsTest < Minitest::Test

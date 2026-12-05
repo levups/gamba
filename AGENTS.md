@@ -1,7 +1,8 @@
 # Gamba
 
 Prawn 2.5, prawn-table 0.2.2 and prawn-svg 0.40.4 rewritten for speed: same API, same pages pixel for pixel, lighter
-files. `lib/prawn*.rb` and `lib/pdf` answer Prawn's requires; the code lives in `lib/gamba`.
+files. The code lives in `lib/gamba`: `require "gamba"` keeps it under `Gamba::Prawn` and `Gamba::PDF`, `require
+"gamba/prawn"` gives these modules Prawn's top-level names.
 
 `README.md` covers usage, `STYLE.md` code style, `CONTRIBUTING.md` contributions; this file adds what they leave out.
 
@@ -19,7 +20,7 @@ bundle exec rubocop
 bundle exec rake bench                                          # Prawn against Gamba, and Gamba tagged, writes docs/benchmarks.json
 ```
 
-CI also runs `ruby-head` and `truffleruby-head`, and the oracle and the three fuzzers on a fresh seed.
+CI also runs the oracle and the three fuzzers on a fresh seed.
 
 ## Traps
 
@@ -34,7 +35,9 @@ CI also runs `ruby-head` and `truffleruby-head`, and the oracle and the three fu
 - Without `corpus/cache`, the oracle, fuzz and determinism tests skip: fetch it before trusting a green run.
 - An example in `test/oracle_passing.txt` must stay identical to Prawn's; one that becomes identical joins the list.
 - PDF/A tests use veraPDF when installed, and Mustang (`MUSTANG_JAR`, `JAVA`) for Factur-X.
-- Gamba refuses to load with the prawn gem in the same bundle: Prawn only ever runs from `oracle/Gemfile`.
+- `gamba/prawn` refuses to load with the prawn gem in the same bundle: Prawn only ever runs from `oracle/Gemfile`.
+- Every file of `lib` opens the engine inside `module Gamba`: a top-level `Prawn::` or `PDF::` fails without
+  `gamba/prawn`, which `test/load_test.rb` catches.
 
 ## Rules for all our gems
 

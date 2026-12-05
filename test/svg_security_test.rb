@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
-require "prawn-svg"
+require "gamba/prawn"
 require "socket"
 require "timeout"
 require "base64"
@@ -77,6 +76,15 @@ class SvgSecurityTest < Minitest::Test
   def test_a_selector_value_holding_brackets_matches_nothing
     body = %(<style>[a='"] | /descendant::g/descendant::g/descendant::g/descendant::g/descendant::g | /descendant::g["'] { fill: red }</style>)
     render_within_time(svg(body + "<g>" * 12 + "<g/>" * 30 + "</g>" * 12))
+  end
+
+  def test_an_element_name_that_is_not_an_xml_name_matches_nothing
+    ["-z rect", "- rect"].each { |selector| assert_equal draw_styled_rect("circle"), draw_styled_rect(selector), selector }
+  end
+
+  # As prawn-svg does, whatever REXML makes of the key.
+  def test_an_attribute_key_that_is_not_an_xml_name_still_matches
+    assert_equal draw_styled_rect("rect"), draw_styled_rect("rect[-z]")
   end
 
   def test_a_font_face_does_not_outlive_its_svg
@@ -178,6 +186,10 @@ class SvgSecurityTest < Minitest::Test
   end
 
   private
+
+  def draw_styled_rect(selector)
+    Prawn::Document.new { svg %(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>#{selector} { fill: red }</style><rect width="10" height="10"/></svg>) }.render
+  end
 
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
 

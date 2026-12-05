@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 require "tempfile"
 
 # Ligatures and GPOS kerning, applied only to fonts loaded with features: they move pixels away from Prawn's.

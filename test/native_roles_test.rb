@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "json"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 
 # What each box is to a reader, for tagged PDF: headings, paragraphs, lists, tables, figures with their alternative
 # text, artifacts. Headings already make the PDF's outline, nested by level, each pointing at its first line.
@@ -43,6 +43,18 @@ class NativeRolesTest < Minitest::Test
     assert_equal [2], flatten(outline(document.to_s)).map { _1["destpageposfrom1"] }
   end
 
+  def test_a_stack_header_drawn_again_on_the_next_pages_is_bookmarked_once
+    document = Gamba.document do |yielded|
+      yielded.stack(header: true) do |stack|
+        stack.text "Prices", role: :h1
+        stack.text (1..120).map { "line #{_1}" }.join("\n")
+      end
+      yielded.text "After", role: :h2
+    end
+
+    assert_equal [["Prices", [["After", []]]]], titles(outline(document.to_s))
+  end
+
   def test_headings_of_prawn_code_blocks_share_one_outline_and_headers_bookmark_nothing
     prawn = Prawn::Document.new do
       gamba do |document|
@@ -59,11 +71,11 @@ class NativeRolesTest < Minitest::Test
   def test_roles_are_checked_and_carried_by_each_box
     assert_equal :figure, Gamba::Layout::Image.new("logo.png", alt: "Example logo").role
     assert_equal "Example logo", Gamba::Layout::Image.new("logo.png", alt: "Example logo").alt
-    assert_equal :table, Gamba::Layout::Table.new([{name: "alice"}], nil, nil).role
+    assert_equal :table, Gamba::Layout::Table.new([{name: "alice"}], nil, Gamba::Layout::Styles.new(Prawn::Document.new, [])).role
     assert_nil Gamba::Layout::Stack.new(Gamba::Layout::Styles.new(Prawn::Document.new, [])).role
 
     error = assert_raises(ArgumentError) { Gamba.document { |document| document.text "Hi", role: :h7 } }
-    assert_equal "role is :h7: a text takes :p, :h1, :h2, :h3, :h4, :h5, :h6, :list_item, :artifact", error.message
+    assert_equal "role is :h7: a text takes :p, :h1, :h2, :h3, :h4, :h5, :h6, :list_item, :list_label, :artifact", error.message
     error = assert_raises(ArgumentError) { Gamba.document { |document| document.stack(role: :list, alt: "x") { _1.text "a" } } }
     assert_equal "alt is the alternative text of a figure: give it with role: :figure, not :list", error.message
     assert_raises(ArgumentError) { Gamba.document { |document| document.table([{name: "alice"}], role: :figure) } }

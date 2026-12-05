@@ -13,6 +13,17 @@ on:
 permissions:
   contents: read
 
+# The gems' Gemfile.lock is not committed, so each run resolves the bundle afresh, with Bundler 4.1 on every Ruby
+# (pinned like the actions). Its cooldown keeps out gem versions under a week old, as Dependabot does for the
+# actions: a compromised release is usually yanked by then, and CI tests what users had a week ago. For an urgent
+# bump, set the repository variable BUNDLE_COOLDOWN to 0 until it merges. RubyGems 4.1 (Ruby 4.1 and later) holds
+# `gem install` to BUNDLE_COOLDOWN too, and older ones reject its --cooldown 0: a first setup-ruby step installs the
+# pinned Bundler with the cooldown off, then a second one the gems with it on. BUNDLER_VERSION makes every bundle
+# command run the pinned Bundler, whatever the Ruby ships.
+env:
+  BUNDLE_COOLDOWN: ${{ vars.BUNDLE_COOLDOWN || 7 }}
+  BUNDLER_VERSION: 4.1.1
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -28,11 +39,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Ruby
+      - name: Set up Ruby and Bundler
         uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "4.0"
+          bundler: ${{ env.BUNDLER_VERSION }}
+        env:
+          BUNDLE_COOLDOWN: "0"
+      - name: Install the gems
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
+        with:
+          ruby-version: "4.0"
+          bundler: none
           bundler-cache: true
+        env:
+          BUNDLER_VERSION: 4.1.1
       - name: Lint with RuboCop
         run: bundle exec rubocop --format github
 
@@ -44,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every Ruby the core team still maintains (https://endoflife.date/ruby); the -head ones are in head.
+        # Every Ruby the core team still maintains (https://endoflife.date/ruby).
         ruby: ["3.3", "3.4", "4.0"]
         rails: [{version: "8.1", gemfile: Gemfile}, {version: "8.0", gemfile: gemfiles/rails_8_0.gemfile}]
     env:
@@ -54,11 +75,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Ruby
+      - name: Set up Ruby and Bundler
         uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: ${{ matrix.ruby }}
+          bundler: ${{ env.BUNDLER_VERSION }}
+        env:
+          BUNDLE_COOLDOWN: "0"
+      - name: Install the gems
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler: none
           bundler-cache: true
+        env:
+          BUNDLER_VERSION: 4.1.1
       - name: Cache the corpus, Mustang and the PDF tools' packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -142,23 +173,6 @@ jobs:
       - name: Fuzz 1000 trees of boxes
         run: LAYOUT_FUZZ_SEED=$GITHUB_RUN_ID LAYOUT_FUZZ_CASES=1000 bundle exec ruby -Itest test/layout_fuzz_test.rb
 
-  # Allowed to fail, and truffleruby-head takes twice as long as the others: CI passed doesn't wait for them.
-  head:
-    name: Ruby ${{ matrix.ruby }}${{ matrix.rails && format(' · Rails {0}', matrix.rails.version) || '' }}
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        # ruby-head, then this gem's extra ones.
-        ruby: [ruby-head, truffleruby-head]
-        rails: [{version: "8.1", gemfile: Gemfile}, {version: "8.0", gemfile: gemfiles/rails_8_0.gemfile}]
-    env:
-      BUNDLE_GEMFILE: ${{ matrix.rails.gemfile != 'Gemfile' && matrix.rails.gemfile || '' }}
-    steps: *test-steps
-
   docs:
     name: Docs
     if: ${{ !github.event.pull_request.draft }}
@@ -169,11 +183,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Ruby
+      - name: Set up Ruby and Bundler
         uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "4.0"
+          bundler: ${{ env.BUNDLER_VERSION }}
+        env:
+          BUNDLE_COOLDOWN: "0"
+      - name: Install the gems
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
+        with:
+          ruby-version: "4.0"
+          bundler: none
           bundler-cache: true
+        env:
+          BUNDLER_VERSION: 4.1.1
       - name: Check the highlighted docs
         run: bundle exec rake docs:highlight:check
       - name: Check llms.txt and llms-full.txt

@@ -16,15 +16,25 @@ website's pages as one Markdown file: <https://levups.github.io/gamba/llms-full.
 
 ## Installation
 
-Gamba needs Ruby 3.3 or later. In your Gemfile, replace `prawn`, `prawn-table` and `prawn-svg` with one line:
+Gamba needs Ruby 3.3 or later. In your Gemfile:
 
 ```ruby
 gem "gamba"
 ```
 
-Gamba refuses to load if the prawn gem is in the same bundle, so remove it. Your existing `require "prawn"`,
-`require "prawn/table"` and `require "prawn-svg"` lines keep working, and `pdf.table` and `pdf.svg` are available
-without them.
+`require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It
+defines no `Prawn` constant, so it loads next to the prawn gem.
+
+To run code written for Prawn, replace `prawn`, `prawn-table` and `prawn-svg` in your Gemfile with one line that
+loads Gamba under Prawn's names:
+
+```ruby
+gem "gamba", require: "gamba/prawn"
+```
+
+Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require "prawn/table"` and
+`require "prawn-svg"`, and `require "gamba/measurement_extensions"` in place of `require "prawn/measurement_extensions"`.
+`pdf.table` and `pdf.svg` need nothing more. `gamba/prawn` refuses to load next to the prawn gem.
 
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
 and its parameters; nothing of them loads with `require "gamba"`.
@@ -45,7 +55,7 @@ This writes `hello.pdf` with a heading, which also makes the PDF's first bookmar
 numbering the pages. The same document with Prawn's API, which Gamba runs as it is:
 
 ```ruby
-require "prawn"
+require "gamba/prawn"
 
 Prawn::Document.generate("hello.pdf") do
   text "Hello, World!"
@@ -57,7 +67,7 @@ Everything else Prawn documents works the same way: fonts, colors, images, colum
 encryption. Prawn's manual applies as it is, and [the guide](https://levups.github.io/gamba/guide.html) covers what
 Gamba adds.
 
-The constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
+With `gamba/prawn`, the constant is still `Prawn`, so you don't have to rename anything. `Prawn::VERSION` reports `2.5.0`, the
 version of the API Gamba reproduces, for code that checks it. Gamba's own version is `Gamba::VERSION`.
 
 ## What Gamba adds
@@ -101,10 +111,11 @@ document.table(lines, columns: {sku: {title: "SKU", width: 60}, description: {},
 ```
 
 Pages break where a reader expects them: a paragraph leaves no single line at the bottom or the top of a page
-(`widows` and `orphans`, 2 unless told), and a heading with `keep_with_next: true` moves with what follows it.
+(`widows` and `orphans`, 2 unless told), a heading with `keep_with_next: true` moves with what follows it, and a
+stack with `header: true` draws its first box again at the top of each page it goes on to.
 
-Text, styles, components, stacks, rows, grids, tables, images, codes, headers, footers, these page breaks and
-semantic roles are there today; complex scripts come next
+Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, headers, footers, these page breaks
+and semantic roles are there today; complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
 Ligatures and kerning from OpenType fonts, per font:
@@ -118,6 +129,15 @@ Characters a font lacks, such as Greek in a Latin font, come from the families n
 
 ```ruby
 Gamba.document(fallback_fonts: ["DejaVu"]) { |document| document.register_font "DejaVu", normal: "DejaVuSans.woff" }
+```
+
+Hyphenation, with TeX's patterns for English, French, German, Spanish, Italian and Dutch: per call in Prawn's API,
+and in Gamba's for every text and table cell whose language, its `lang`, its container's, the `:default` style's
+or the document's, has patterns (`hyphenate: false` keeps a text's words whole, `cell: {hyphenate: false}` a
+table's):
+
+```ruby
+text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
 ```
 
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
@@ -144,7 +164,8 @@ of France's e-invoicing reform too; `Gamba::Invoice::RuleViolation` names each r
 `BR-CO-25: an invoice with an amount due needs due_on or payment_terms`.
 
 Tagged PDF for screen readers: `pdf: :ua` (PDF/UA-1) and `pdf_a: :a` (PDF/A-3a) tag the boxes of Gamba's own API
-from their roles, and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
+from their roles (a list item's bullet or number is its `role: :list_label`, and `numbering: :decimal` says how a
+`role: :list` counts), and raise where a rule is broken (a figure without `alt`, a list item outside a list; under `pdf: :ua`
 also no `lang`, no title, a skipped heading level).
 
 ```ruby
@@ -190,10 +211,14 @@ check_box "terms", at: [0, 670], checked: true
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
-Signatures over the whole file, with a certificate and key from OpenSSL, which Acrobat and Poppler verify:
+PAdES signatures over the whole file, which Acrobat and Poppler verify, timestamped by the authority you name, with a
+key from OpenSSL or one kept in an HSM:
 
 ```ruby
 document.sign(certificate:, key:, reason: "Approval", location: "Paris")
+document.sign(certificate:, signer: ->(digest) { hsm.sign(digest) }, timestamp: "https://tsa.example.com")
+Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and signatures kept
+Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
 Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
@@ -232,7 +257,9 @@ Gamba.eager_load!
 `Gamba.combine` takes the bytes of each PDF and returns the bytes of the merged one. It reads the cross-reference
 formats PDF writers use, including incremental updates, and files encrypted with an owner password only (RC4,
 AES-128 and AES-256). A file that needs a password to open raises `Prawn::Errors::EncryptedPDF`, and a damaged one
-it cannot repair raises `Prawn::Errors::MalformedPDF`.
+it cannot repair raises `Prawn::Errors::MalformedPDF`. A file without pages adds none; when no source has a page,
+`Gamba.combine`, `Gamba.fill` and `Gamba.split` raise `Prawn::Errors::MalformedPDF`, and when the pages chosen leave
+none, `Gamba.combine` raises `ArgumentError`, since a PDF needs one.
 
 Pages are copied as they were encoded, and resources several files share, like a carrier's fonts and logo, are
 written once. With `page_size`, each page is scaled from its lower left corner to fit, keeping its proportions.
@@ -267,8 +294,8 @@ Any of it can be built to attack the server that renders it.
   names (`Prawn::Errors::UnsupportedImageType`, `Prawn::Images::JPG::FormatError`, `Gamba::TrueType::Error`,
   `Prawn::Errors::MalformedPDF`, or `Prawn::Errors::CannotFit` when a damaged font makes a glyph wider than the
   page). A PNG inflates no further than the size its header gives. A WOFF font unpacks to 64 MB at most, each table
-  no further than the length it declares, and a WOFF 2 font raises `Gamba::TrueType::Error` saying it needs Brotli.
-  CI corrupts sample files on every run to check this.
+  no further than the length it declares, and a WOFF 2 font, read with the optional `brotli` gem, no further than
+  100 times its own size. CI corrupts sample files on every run to check this.
 - `Gamba.combine` and `pdf_page` stop at 64 levels of nested arrays and dictionaries and at 256 MB of decompressed data, and
   ignores references that lead back to themselves, so a crafted PDF can't send it into a loop or fill
   memory.
@@ -324,9 +351,9 @@ Ruby 4.0.9:
 
 | Document | Prawn | Gamba | Allocations, Prawn → Gamba | Weight, Prawn → Gamba |
 |---|---:|---:|---:|---:|
-| Invoice, one page | 22.5 ms | 5.2 ms | 163,879 → 26,718 | 38,766 → 28,877 bytes |
-| Report, 101 pages | 529.0 ms | 152.8 ms | 3,350,867 → 766,398 | 207,815 → 153,768 bytes |
-| Catalog, 1,000 table rows | 545.7 ms | 242.2 ms | 3,979,956 → 1,717,915 | 147,731 → 132,448 bytes |
+| Invoice, one page | 22.5 ms | 5.2 ms | 163,879 → 26,718 | 38,766 → 28,990 bytes |
+| Report, 101 pages | 529.0 ms | 152.8 ms | 3,350,867 → 766,398 | 207,815 → 164,923 bytes |
+| Catalog, 1,000 table rows | 545.7 ms | 242.2 ms | 3,979,956 → 1,717,915 | 147,731 → 134,085 bytes |
 
 Files are lighter because Gamba compresses streams and packs objects together, which PDF 1.5 allows and Prawn
 doesn't do. The same documents written with Gamba's own API are measured untagged and tagged for PDF/UA: tagging

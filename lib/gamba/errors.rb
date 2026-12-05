@@ -1,40 +1,44 @@
 # frozen_string_literal: true
 
 # Errors Prawn raises from PDF::Core keep that name: apps rescue them by it.
-module PDF
-  module Core
-    module Errors
-      EmptyGraphicStateStack = Class.new(StandardError)
-      FailedObjectConversion = Class.new(StandardError)
-      InvalidPageLayout = Class.new(StandardError)
+module Gamba
+  module PDF
+    module Core
+      module Errors
+        EmptyGraphicStateStack = Class.new(StandardError)
+        FailedObjectConversion = Class.new(StandardError)
+        InvalidPageLayout = Class.new(StandardError)
+      end
     end
   end
 end
 
-module Prawn
-  module Errors
-    EmptyGraphicStateStack = PDF::Core::Errors::EmptyGraphicStateStack
-    FailedObjectConversion = PDF::Core::Errors::FailedObjectConversion
-    InvalidPageLayout = PDF::Core::Errors::InvalidPageLayout
-    BlockRequired = Class.new(StandardError)
-    CannotFit = Class.new(StandardError)
-    CannotGroup = Class.new(StandardError)
-    EncryptedPDF = Class.new(StandardError)
-    IncompatibleStringEncoding = Class.new(StandardError)
-    InvalidGraphicsPath = Class.new(StandardError)
-    InvalidJoinStyle = Class.new(StandardError)
-    InvalidName = Class.new(StandardError)
-    InvalidTableSpan = Class.new(StandardError)
-    MalformedPDF = Class.new(StandardError)
-    NameTaken = Class.new(StandardError)
-    NotOnPage = Class.new(StandardError)
-    RequiredOption = Class.new(StandardError)
-    UndefinedObjectName = Class.new(StandardError)
-    UnknownFont = Class.new(StandardError)
-    UnknownOption = Class.new(StandardError)
-    UnknownOutlineTitle = Class.new(StandardError)
-    UnrecognizedTableContent = Class.new(StandardError)
-    UnsupportedImageType = Class.new(StandardError)
+module Gamba
+  module Prawn
+    module Errors
+      EmptyGraphicStateStack = PDF::Core::Errors::EmptyGraphicStateStack
+      FailedObjectConversion = PDF::Core::Errors::FailedObjectConversion
+      InvalidPageLayout = PDF::Core::Errors::InvalidPageLayout
+      BlockRequired = Class.new(StandardError)
+      CannotFit = Class.new(StandardError)
+      CannotGroup = Class.new(StandardError)
+      EncryptedPDF = Class.new(StandardError)
+      IncompatibleStringEncoding = Class.new(StandardError)
+      InvalidGraphicsPath = Class.new(StandardError)
+      InvalidJoinStyle = Class.new(StandardError)
+      InvalidName = Class.new(StandardError)
+      InvalidTableSpan = Class.new(StandardError)
+      MalformedPDF = Class.new(StandardError)
+      NameTaken = Class.new(StandardError)
+      NotOnPage = Class.new(StandardError)
+      RequiredOption = Class.new(StandardError)
+      UndefinedObjectName = Class.new(StandardError)
+      UnknownFont = Class.new(StandardError)
+      UnknownOption = Class.new(StandardError)
+      UnknownOutlineTitle = Class.new(StandardError)
+      UnrecognizedTableContent = Class.new(StandardError)
+      UnsupportedImageType = Class.new(StandardError)
+    end
   end
 end
 
@@ -43,9 +47,17 @@ module Gamba
   module Suggestion
     # " (did you mean …?)" for a name close to one of the candidates, or nothing.
     def self.for(name, candidates)
+      # DidYouMean compares UTF-8 text: a name in another encoding, or broken, is close to none.
+      text = name.to_s.dup.force_encoding(Encoding::UTF_8)
+      return "" unless text.valid_encoding?
+
       require "did_you_mean"
       names_by_text = candidates.to_h { [_1.to_s, _1] }
-      closest = DidYouMean::SpellChecker.new(dictionary: names_by_text.keys).correct(name.to_s).first
+      # The right name in the wrong type, "center" for :center: no other name is closer.
+      same_name = names_by_text[name.to_s]
+      return " (did you mean #{same_name.inspect}?)" if same_name && same_name != name
+
+      closest = DidYouMean::SpellChecker.new(dictionary: names_by_text.keys).correct(text).first
       closest ? " (did you mean #{names_by_text.fetch(closest).inspect}?)" : ""
     end
   end

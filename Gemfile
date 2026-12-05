@@ -5,6 +5,7 @@ source "https://rubygems.org"
 gemspec
 
 group :development, :test do
+  gem "brotli", require: false # WOFF 2 fonts need it, and Gamba leaves it optional
   gem "minitest"
   gem "railties" # test/rails boots an application on it
   gem "rake"

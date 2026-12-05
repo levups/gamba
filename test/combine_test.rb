@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 require "timeout"
 require_relative "support/pdf_objects"
 
@@ -204,6 +204,86 @@ d) Tj"
     assert_equal 4, Gamba.page_count(combined)
   end
 
+  # Combined or drawn with pdf_page, a page declares a version that exists; Gamba writes 1.5 at least.
+  def test_the_version_written_is_one_that_exists
+    {["1.4", "/1.75"] => "1.7", ["1.9", nil] => "2.0", ["9.9", nil] => "2.0", ["1.4", "/1e999"] => "1.5"}.each do |(header, version), written|
+      source = classic_pdf({1 => "<< /Type /Catalog /Pages 2 0 R #{"/Version #{version}" if version} >>"}).sub("%PDF-1.4", "%PDF-#{header}")
+
+      assert_equal "%PDF-#{written}", Gamba.combine([source])[0, 8], [header, version].inspect
+      assert_equal "%PDF-#{written}", Prawn::Document.new { pdf_page source }.render[0, 8], [header, version].inspect
+    end
+  end
+
+  def test_a_source_giving_no_page_sets_no_version
+    future = classic_pdf({}).sub("%PDF-1.4", "%PDF-2.0")
+
+    assert Gamba.combine([document("alice"), {pdf: future, pages: []}]).start_with?("%PDF-1.5\n")
+  end
+
+  # A pipe reads once: an IO given twice gives its pages twice, read from where the caller left it.
+  def test_an_io_given_twice_is_read_once
+    pipe = Object.new
+    bytes = document("alice")
+    pipe.define_singleton_method(:read) { bytes.tap { bytes = +"" } }
+    bob = document("bob", page_size: "A4")
+    after_bob = StringIO.new(bob + document("alice", page_size: "LETTER"))
+    after_bob.read(bob.bytesize)
+
+    assert_equal 2, Gamba.page_count(Gamba.combine([pipe, pipe]))
+    assert_equal [[0, 0, *LETTER]] * 2, media_boxes(Gamba.combine([after_bob, after_bob]))
+    alice = StringIO.new(document("alice"))
+    assert_equal 4, Gamba.page_count(Gamba.combine([alice, {pdf: alice, pages: [1]}, StringIO.new(document("bob")), alice]))
+  end
+
+  def test_sources_are_walked_once
+    bob = document("bob")
+
+    assert_equal 2, Gamba.page_count(Gamba.combine([1, 2].lazy.map { StringIO.new(bob) }))
+  end
+
+  def test_bookmarks_written_in_place_are_copied
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First << /Title (Alice) /Next << /Title (Bob) >> >> >>"
+    })
+
+    assert_equal 2, mutool(Gamba.combine([bookmarks]), "outline").lines.size
+  end
+
+  def test_a_combine_used_again_counts_bookmarks_afresh
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First 7 0 R >>",
+      7 => "<< /Title (Alice) /Next 8 0 R >>",
+      8 => "<< /Title (Bob) >>"
+    })
+    limit = Gamba::Combine::MAX_OUTLINE_ITEMS
+    begin
+      Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS)
+      Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, 1)
+      combine = Gamba::Combine.new
+      Timeout.timeout(5) { combine.call([bookmarks]) }
+
+      assert PDF::Core::Reader.new(Timeout.timeout(5) { combine.call([bookmarks]) }).catalog[:Outlines]
+    ensure
+      Gamba::Combine.send(:remove_const, :MAX_OUTLINE_ITEMS) if Gamba::Combine.const_defined?(:MAX_OUTLINE_ITEMS, false)
+      Gamba::Combine.const_set(:MAX_OUTLINE_ITEMS, limit)
+    end
+  end
+
+  # Two bookmarks, each holding both: each is copied once, instead of 2 to the power of the depth.
+  def test_bookmarks_linked_in_a_loop_are_copied_once
+    bookmarks = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+      6 => "<< /Type /Outlines /First 7 0 R >>",
+      7 => "<< /Title (Alice) /Next 8 0 R /First 7 0 R >>",
+      8 => "<< /Title (Bob) /First 7 0 R >>"
+    })
+
+    combined = Timeout.timeout(5) { Gamba.combine([bookmarks]) }
+    assert_equal 2, mutool(combined, "outline").lines.size
+  end
+
   def test_bookmarks_and_named_link_destinations_land_on_the_copies
     alice = Prawn::Document.new do
       text "alice 1"
@@ -252,9 +332,81 @@ d) Tj"
     assert_raises(ArgumentError) { Gamba.combine([{pages: [1]}]) }
   end
 
+  def test_ranges_without_an_end_or_far_past_the_file_are_refused_at_once
+    alice = document("alice", pages: 2)
+
+    [1..Float::INFINITY, (1..), (..2), 1..10**12, -10**12..1].each do |pages|
+      error = Timeout.timeout(5) { assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages:}]) } }
+      assert_match(/: this PDF has pages 1 to 2\z/, error.message, pages.inspect)
+    end
+    assert_equal 2, Gamba.page_count(Gamba.combine([{pdf: alice, pages: 1...3}]))
+  end
+
+  def test_a_combination_without_pages_is_refused_instead_of_written
+    alice = document("alice")
+    pageless = classic_pdf({2 => "<< /Type /Pages /Kids [] /Count 0 >>"})
+
+    assert_match(/\Ano pages to combine/, assert_raises(ArgumentError) { Gamba.combine([]) }.message)
+    assert_match(/\Ano pages to combine/, assert_raises(ArgumentError) { Gamba.combine([{pdf: alice, pages: []}, {pdf: alice, pages: 2..1}]) }.message)
+    assert_match(/\Ano pages to combine/, assert_raises(ArgumentError) { Gamba.combine([pageless, {pdf: alice, pages: []}]) }.message)
+    assert_equal "This PDF has no pages", assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([pageless, pageless]) }.message
+    assert_equal "This PDF has no pages", assert_raises(Prawn::Errors::MalformedPDF) { Gamba.fill(pageless) }.message
+    assert_equal "This PDF has no pages", assert_raises(Prawn::Errors::MalformedPDF) { Gamba.split(pageless) }.message
+    assert_equal 1, Gamba.page_count(Gamba.combine([alice, pageless]))
+  end
+
+  def test_a_node_of_a_damaged_page_tree_is_written_as_a_page
+    combined = Gamba.combine([classic_pdf({3 => PAGE.sub("/Type /Page ", "/Type /Leaf /Kids [] /Count 0 ")})])
+    _, page = PDF::Core::Reader.new(combined).pages.first
+
+    assert_equal "Page", page[:Type].value
+    refute page.key?(:Kids)
+    refute page.key?(:Count)
+  end
+
+  def test_a_page_tree_node_whose_type_is_damaged_keeps_its_pages
+    two_pages = classic_pdf({
+      2 => "<< /Type /Pagez /Kids [3 0 R 6 0 R] /Count 2 >>",
+      6 => PAGE.sub("/Contents 4 0 R", "/Contents 7 0 R"),
+      7 => stream("BT /F1 24 Tf 72 700 Td (bob) Tj ET")
+    })
+
+    assert_equal 2, Gamba.page_count(two_pages)
+    assert_equal 2, Gamba.page_count(Gamba.combine([two_pages]))
+  end
+
+  def test_what_page_tree_keys_on_a_page_lead_to_is_not_written
+    page = PAGE.sub("/Type /Page ", "/Type /Page /Kids [6 0 R] /Count 1 ")
+    combined = Gamba.combine([classic_pdf({3 => page, 6 => "<< /Title (unreachable) >>"})])
+
+    refute_includes qpdf(combined, %w[--qdf --object-streams=disable --preserve-unreferenced]), "unreachable"
+  end
+
+  def test_sources_may_be_any_enumerable
+    pageless = classic_pdf({2 => "<< /Type /Pages /Kids [] /Count 0 >>"})
+
+    assert_equal 1, Gamba.page_count(Gamba.combine([document("alice")].each))
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([pageless].each) }
+    assert_raises(ArgumentError) { Gamba.combine([].each) }
+  end
+
+  def test_a_source_without_pages_chosen_brings_nothing_along
+    bob = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 100, height: 20, value: "Bob"
+      outline.define { page(title: "Bob", destination: 1) }
+    end.render
+
+    catalog = PdfObjects.new(Gamba.combine([document("alice"), {pdf: bob, pages: [], outline: "Bob’s file"}])).catalog
+
+    assert_nil catalog["/Outlines"]
+    assert_nil catalog["/AcroForm"]
+  end
+
   def test_unknown_options_are_refused
-    assert_raises(ArgumentError) { Gamba.combine([], orientation: :sideways) }
-    assert_raises(ArgumentError) { Gamba.combine([], page_size: "B42") }
+    alice = document("alice")
+
+    assert_match(/orientation/, assert_raises(ArgumentError) { Gamba.combine([alice], orientation: :sideways) }.message)
+    assert_match(/page size/, assert_raises(ArgumentError) { Gamba.combine([alice], page_size: "B42") }.message)
   end
 
   def test_damaged_files_fail_cleanly

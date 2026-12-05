@@ -3,6 +3,7 @@
 require_relative "layout"
 require_relative "table"
 require_relative "band"
+require_relative "canvas"
 
 module Gamba
   # Gamba's own API, over a Prawn::Document that stays reachable through #prawn. Blocks receive this object,
@@ -22,7 +23,7 @@ module Gamba
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
       @prawn = prawn || Prawn::Document.new(options)
-      @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES)
+      @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
     end
 
@@ -40,6 +41,17 @@ module Gamba
     def prawn
       place_kept
       @prawn
+    end
+
+    # Called once per document with each character that neither a text's font, nor the fallback fonts, nor
+    # Gamba.last_resort_font has, instead of raising: the block returns what to draw in its place, in the first of
+    # those fonts that has it, or "" to leave it out. A text is measured several times: the answer is kept.
+    def missing_glyphs(&replacement)
+      raise ArgumentError, "missing_glyphs takes a block, which receives the character and returns what to draw in its place" unless replacement
+
+      replacement_by_character = {}
+      @prawn.missing_glyph_replacement = ->(character) { replacement_by_character.fetch(character) { replacement_by_character[character] = yield(character) } }
+      self
     end
 
     def register_font(family, normal:, bold: nil, italic: nil, bold_italic: nil, features: DEFAULT_FONT_FEATURES)
@@ -63,8 +75,23 @@ module Gamba
       @prawn.spot_color(name, cmyk:, rgb:, tint:)
     end
 
-    def text(string, style: nil, **attributes)
-      add(Layout::Text.new(string, **@styles.text_arguments(style, attributes)))
+    def text(content, style: nil, **attributes)
+      add(Layout::Text.new(**@styles.text_arguments(content, style, attributes)))
+    end
+
+    # How wide the text would be drawn, its widest line unwrapped, in points: the width width: :fit gives it in a row.
+    def text_width(content, style: nil, **attributes)
+      Layout::Text.new(width: :fit, prawn: @prawn, **@styles.text_arguments(content, style, attributes)).width
+    end
+
+    # Lines and rectangles at fixed places on the current page, outside the flow (Layout::Canvas): the boxes waiting
+    # for a next one are placed first.
+    def canvas
+      raise ArgumentError, "canvas takes a block, which receives the canvas to draw lines and rectangles on" unless block_given?
+
+      canvas = Layout::Canvas.new(@prawn)
+      prawn.tag_artifact { @prawn.canvas { yield canvas } }
+      self
     end
 
     # What follows starts at the top of a new page, the boxes waiting for a next one placed first.
@@ -90,8 +117,8 @@ module Gamba
     end
 
     # Signs the document when it is written: see Gamba::Signing#sign.
-    def sign(certificate:, key:, chain: [], reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
-      @prawn.sign(certificate:, key:, chain:, reason:, location:, contact:, signed_at:, appearance:)
+    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
+      @prawn.sign(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:, appearance:)
       self
     end
 
@@ -122,6 +149,7 @@ module Gamba
     # kept with the next waits for it, and they are placed together.
     def add(box)
       raise ArgumentError, "grow shares the width of a row: it means nothing on the document" if box.grow
+      raise ArgumentError, "#{Layout::Text::SHRINKING_NEEDS_A_HEIGHT}, not on the document" if box.shrinks?
 
       if @kept.nil? && !box.keep_with_next
         place(box)
@@ -143,7 +171,7 @@ module Gamba
     def place(box)
       bounds = @prawn.bounds
       cursor = Layout::Cursor.new(@prawn)
-      box.flow_tagged(@prawn, cursor, bounds.absolute_left, [box.width || bounds.width, bounds.width].min)
+      box.flow_tagged(@prawn, cursor, bounds.absolute_left, [box.stacked_width || bounds.width, bounds.width].min)
       @prawn.y = cursor.y
     end
   end

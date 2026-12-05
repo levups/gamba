@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require_relative "support/pdf_objects"
-require "prawn"
+require "gamba/prawn"
 require_relative "../bench/native_bench"
 
 # Tagged PDF, PDF/UA-1 and PDF/A-3a: a structure tree read back with qpdf, checked by veraPDF when installed
@@ -42,6 +42,29 @@ class TaggingTest < Minitest::Test
     end
   end
 
+  # What used to be measured or drawn through document.prawn, which PDF/UA refuses, in one tagged document.
+  def test_the_native_calls_in_place_of_measuring_and_drawing_pass_pdf_ua_1_and_pdf_a_3a
+    document = Gamba.document(**TAGGED) do |yielded|
+      yielded.register_font "DejaVu", normal: "#{DATA_DIRECTORY}/fonts/DejaVuSans.ttf", bold: "#{DATA_DIRECTORY}/fonts/DejaVuSans-Bold.ttf"
+      yielded.style :default, font: "DejaVu", line_height: 1.4
+      yielded.missing_glyphs { "?" }
+      yielded.text "Quarterly report 翻", role: :h1, size: 18, overflow: :shrink_to_line
+      yielded.row(valign: :stretch, min_height: 30) do |row|
+        row.text "Wireless loudspeaker with its wall bracket", wrap: :balance
+        row.stack(width: 80, valign: :center, background: "eeeeee") { _1.text "1 234 €", width: :fit }
+      end
+      yielded.table [{label: "Order", value: "2026-0042"}], columns: {label: {width: :fit, min_width: 100}, value: {}}
+      yielded.columns(count: 2, gap: [6, 20]) do |columns|
+        columns.text "Payment <b>due today</b>, by bank transfer", inline_format: true
+        columns.text "Goods remain ours until paid in full."
+      end
+      yielded.canvas { _1.rectangle [36, 700], 100, 50, dash: 1 }
+    end
+
+    assert_valid "ua1", document.to_s
+    assert_valid "3a", document.to_s
+  end
+
   def test_a_bench_standard_is_one_the_bench_knows
     assert_raises(KeyError) { NativeBench.render("", "invoice.rb", "pdf_x") }
   end
@@ -57,10 +80,56 @@ class TaggingTest < Minitest::Test
     assert_equal "u:fr", tree[:kids].last[:attributes]["/Lang"]
   end
 
+  def test_a_list_label_is_read_as_its_item_label_beside_its_body
+    document = dejavu(Gamba.document(**TAGGED))
+    document.stack(role: :list, numbering: :decimal) do |list|
+      %w[Order Pay].each.with_index(1) do |step, number|
+        list.row(role: :list_item) do |item|
+          item.text "#{number}.", width: 20, role: :list_label
+          item.text step
+          item.text "Within a week."
+        end
+      end
+    end
+    document.stack(role: :list) do |list|
+      list.row(role: :list_item) do |item|
+        item.text "•", width: 10, role: :list_label
+        item.text "Free returns"
+      end
+    end
+    pdf = document.to_s
+    ordered, unordered = structure(pdf)[:kids]
+
+    assert_equal({"/O" => "/List", "/ListNumbering" => "/Decimal"}, ordered[:attributes]["/A"])
+    assert_equal [%w[Lbl LBody]] * 2, ordered[:kids].map { |item| item[:kids].map { _1[:type] } }
+    assert_equal [%w[P P]] * 2, ordered[:kids].map { |item| item[:kids].last[:kids].map { _1[:type] } }
+    assert_equal 1, ordered[:kids].first[:kids].first[:content].size
+    assert_equal [%w[Lbl LBody]], unordered[:kids].map { |item| item[:kids].map { _1[:type] } }
+    assert_nil unordered[:attributes]["/A"]
+    assert_nil PdfObjects.new(pdf).marked_content_problem
+    assert_valid "ua1", pdf
+    assert_valid "3a", pdf
+  end
+
+  def test_a_list_label_outside_a_list_item_and_a_numbering_off_a_list_raise
+    document = dejavu(Gamba.document(**TAGGED))
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /role: :list_label to a text directly in a box of role: :list_item/) do
+      document.text "1.", role: :list_label
+    end
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /directly in a box of role: :list_item/) do
+      document.stack(role: :list) { |list| list.stack(role: :list_item) { |item| item.stack(lang: "fr") { _1.text "1.", role: :list_label } } }
+    end
+    assert_raises_with(ArgumentError, /numbering is :decimals \(did you mean :decimal\?\)/) { document.stack(role: :list, numbering: :decimals) {} }
+    assert_raises_with(ArgumentError, /with role: :list, not :list_item/) { document.stack(role: :list_item, numbering: :disc) {} }
+    assert_equal Gamba.document { _1.text "1." }.to_s, Gamba.document { _1.text "1.", role: :list_label }.to_s
+  end
+
   def test_a_paragraph_across_a_page_break_stays_one_paragraph
-    long = structure(report(**TAGGED))[:kids][2]
+    pdf = report(**TAGGED)
+    long = structure(pdf)[:kids][2]
 
     assert_equal [1, 2], long[:content].map(&:first).uniq
+    assert_includes structure_text(pdf), ("A quarterly report gathers sales figures from every region. " * 120).strip
   end
 
   def test_a_table_across_pages_stays_one_table_with_its_header_once
@@ -76,11 +145,128 @@ class TaggingTest < Minitest::Test
     assert_operator table[:kids].flat_map { |row| row[:kids].flat_map { _1[:content].map(&:first) } }.uniq.size, :>, 1
   end
 
+  def test_a_header_column_heads_its_rows
+    document = dejavu(Gamba.document(**TAGGED))
+    document.table([{label: "Total HT", amount: "263,63 €"}, {label: "TVA", amount: "52,73 €"}], columns: {label: {header: true}, amount: {align: :right}})
+    document.table([{label: "Total TTC", amount: "316,36 €"}], columns: {label: {header: true}, amount: {}}, header: false)
+    pdf = document.to_s
+    with_titles, without_titles = structure(pdf)[:kids]
+    scopes = ->(table) { table[:kids].map { |row| row[:kids].map { [_1[:type], _1[:attributes].dig("/A", "/Scope")] } } }
+
+    assert_equal [[%w[TH /Column], %w[TH /Column]], [%w[TH /Row], ["TD", nil]], [%w[TH /Row], ["TD", nil]]], scopes.call(with_titles)
+    assert_equal [[%w[TH /Row], ["TD", nil]]], scopes.call(without_titles)
+    assert_valid "ua1", pdf
+    assert_valid "3a", pdf
+    plain = ->(columns) { Gamba.document { _1.table([{label: "Total HT", amount: "263.63"}], columns:) }.to_s }
+    assert_equal plain.call(label: {}, amount: {}), plain.call(label: {header: true}, amount: {})
+    assert_raises_with(ArgumentError, /header is "yes"/) { plain.call(label: {header: "yes"}, amount: {}) }
+  end
+
   def test_marked_content_is_balanced_on_each_page_and_mapped_back_to_its_elements
     reader = PdfObjects.new(report(**TAGGED))
 
     assert_nil reader.marked_content_problem
-    assert_equal reader.pages.size, reader.parent_tree.size
+    assert_equal reader.pages.size + reader.of_type("/Annot").size, reader.parent_tree.size
+  end
+
+  def test_a_link_is_read_in_its_paragraph_with_its_words_and_its_annotation
+    document = dejavu(Gamba.document(**TAGGED))
+    document.text ["Read the ", {text: "terms of sale", link: "https://example.com/terms"}, " before ordering."]
+    pdf = document.to_s
+    objects = PdfObjects.new(pdf)
+    paragraph = structure(pdf)[:kids].first
+    link = paragraph[:kids].first
+    annotation = objects.of_type("/Annot").first
+
+    assert_equal [[1, 0], [1, 2]], paragraph[:content]
+    assert_equal "Link", link[:type]
+    assert_equal [[1, 1]], link[:content]
+    objr = link_objects(objects).first["/K"].grep(Hash).find { _1["/Type"] == "/OBJR" }
+    assert_equal annotation, objects.value(objr["/Obj"])
+    assert_equal objects.pages.first, objr["/Pg"]
+    assert_equal "u:terms of sale", annotation["/Contents"]
+    assert_equal link_objects(objects).first, objects.value(objects.parent_tree.fetch(annotation["/StructParent"]))
+    assert_equal "/S", objects.value(objects.pages.first)["/Tabs"]
+    assert_nil objects.marked_content_problem
+    assert_nil nested_tagged_sequence(objects)
+    assert_valid "ua1", pdf
+    assert_valid "3a", pdf
+  end
+
+  def test_a_link_wrapped_over_lines_is_one_link_read_whole
+    document = dejavu(Gamba.document(**TAGGED))
+    document.stack(width: 120) do |narrow|
+      narrow.text ["See ", {text: "the terms of sale of the shop", link: "https://example.com/terms"}, "."]
+    end
+    pdf = document.to_s
+    objects = PdfObjects.new(pdf)
+    links = []
+    walk(structure(pdf)) { links << _1 if _1[:type] == "Link" }
+    annotations = objects.of_type("/Annot")
+
+    assert_equal 1, links.size
+    assert_operator links.first[:content].size, :>, 1
+    assert_equal links.first[:content].size, annotations.size
+    assert_equal ["u:the terms of sale of the shop"], annotations.map { _1["/Contents"] }.uniq
+    assert_nil nested_tagged_sequence(objects)
+    assert_valid "ua1", pdf
+  end
+
+  def test_words_read_apart_where_their_line_wraps_or_breaks_and_whole_where_a_word_is_cut
+    text = structure_text(word_breaks(**TAGGED))
+
+    ["Covered products are listed on the vendor's site and in its terms of sale.", "Wikke 7 1422 MZ Netherlands",
+      "A centred line wraps in the middle of the box.", "A right-aligned line wraps on the right side.",
+      "A justified line wraps and spreads its words.", "See the terms of sale of the shop.", "Hyphenation cuts a language word",
+      "Buy at a well-known shop", "Supercalifragilisticexpialidocious", "Pneumonoultramicroscopicsilicovolcanoconiosis",
+      "Exactly Next", "Fitting Next", "Remise exceptionnelle Uitzonderlijke korting", "A cell of the table wraps"].each { assert_includes text, _1 }
+    refute_match(/\S {2}\S/, text)
+  end
+
+  def test_word_breaks_move_no_glyph
+    tagged = word_breaks(**TAGGED.except(:pdf_a))
+    plain = word_breaks(**TAGGED.slice(:lang, :info))
+    positions = ->(pdf) { PdfObjects.new(pdf).then { |reader| reader.pages.map { reader.content(_1).scan(/^.* Td$/) } } }
+
+    assert_equal positions.call(plain), positions.call(tagged)
+    assert pixels(plain, resolution: 144) == pixels(tagged, resolution: 144), "word breaks move pixels"
+    assert_valid "ua1", tagged
+  end
+
+  def test_a_font_without_a_space_glyph_leaves_its_lines_joined_rather_than_draw_notdef
+    document = dejavu(Gamba.document(**TAGGED.except(:pdf_a)))
+    document.prawn.font.define_singleton_method(:glyph_present?) { |character| character != " " && super(character) }
+    document.text "Wikke\n1422"
+    pdf = document.to_s
+
+    assert_includes structure_text(pdf), "Wikke1422"
+    assert_valid "ua1", pdf
+  end
+
+  def test_a_link_in_an_artifact_raises_and_an_untagged_link_is_written_as_before
+    document = dejavu(Gamba.document(**TAGGED))
+    document.header { |stack| stack.text [{text: "example.com", link: "https://example.com"}] }
+    document.text "Body"
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /in an artifact or a figure/) { document.to_s }
+
+    plain = Gamba.document { _1.text [{text: "example.com", link: "https://example.com"}] }.to_s
+    annotation = PdfObjects.new(plain).of_type("/Annot").first
+    assert_nil annotation["/StructParent"]
+    assert_nil annotation["/Contents"]
+  end
+
+  def test_combined_documents_keep_each_link_in_its_structure
+    linked = ->(name) do
+      document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: name}))
+      document.text [{text: "#{name}'s page", link: "https://example.com/#{name}"}]
+      document.to_s
+    end
+    objects = PdfObjects.new(Gamba.combine([linked.call("alice"), linked.call("bob")]))
+    annotations = objects.of_type("/Annot")
+
+    assert_nil objects.marked_content_problem
+    assert_equal [1, 3], annotations.map { _1["/StructParent"] }.sort
+    assert_equal %w[/Link /Link], annotations.map { objects.value(objects.parent_tree.fetch(_1["/StructParent"]))["/S"] }
   end
 
   def test_headers_footers_backgrounds_and_borders_are_artifacts
@@ -204,6 +390,21 @@ class TaggingTest < Minitest::Test
     assert kept.instance_variable_get(:@kept), "a style placed the box waiting for the next one"
   end
 
+  def test_a_page_imported_from_pdf_2_0_leaves_a_pdf_ua_document_pdf_1_7
+    data = DATA_DIRECTORY
+    page = Prawn::Document.new do
+      font "#{data}/fonts/DejaVuSans.ttf"
+      text "Post"
+    end.render.sub(/\A%PDF-\d\.\d/, "%PDF-2.0")
+    document = dejavu(Gamba.document(**TAGGED.except(:pdf_a)))
+    document.text "Report", role: :h1
+    document.pdf_page(page, alt: "A post")
+    pdf = document.to_s
+
+    assert pdf.start_with?("%PDF-1.7\n")
+    assert_valid "ua1", pdf
+  end
+
   def test_lists_imported_pages_annotations_and_attribute_values_are_checked
     document = dejavu(Gamba.document(**TAGGED.except(:pdf_a)))
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list item in a list/) { document.text "Alone", role: :list_item }
@@ -213,7 +414,7 @@ class TaggingTest < Minitest::Test
     helvetica = Prawn::Document.new { text "Letterhead" }.render
     assert_raises_with(Prawn::Errors::PdfUaViolation, /PDF\/UA embeds every font/) { document.pdf_page(helvetica, alt: "Letterhead") }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /outside any tagged box/) { document.prawn.make_cell("x").draw }
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /annotations and links/) { document.prawn.link_annotation([0, 0, 10, 10], A: {S: :URI}) }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /no other annotation/) { document.prawn.link_annotation([0, 0, 10, 10], A: {S: :URI}) }
     assert_raises_with(ArgumentError, /alt is " "/) { document.image "#{DATA_DIRECTORY}/images/dice.png", alt: " " }
     assert_raises_with(ArgumentError, /language tag/) { Gamba.document.text "Bonjour", lang: :fr }
     assert_raises_with(ArgumentError, /language tag/) { Gamba.document(**TAGGED, lang: "en_US") }
@@ -300,6 +501,15 @@ class TaggingTest < Minitest::Test
     assert_nil document.prawn.default_font_family
   end
 
+  def test_a_tagged_source_with_no_page_chosen_tags_nothing
+    alice = Prawn::Document.new { text "alice" }.render
+    catalog = PdfObjects.new(Gamba.combine([alice, {pdf: tagged_pages("bob", 1), pages: []}])).catalog
+
+    assert_nil catalog["/StructTreeRoot"]
+    assert_nil catalog["/MarkInfo"]
+    assert_nil catalog["/Lang"]
+  end
+
   def test_combined_tagged_documents_keep_their_structure_and_drop_what_sat_on_pages_left_out
     alice = tagged_pages("alice", 2)
     bob = tagged_pages("bob", 3)
@@ -320,6 +530,26 @@ class TaggingTest < Minitest::Test
   end
 
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
+  def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
+    document = dejavu(Gamba.document(**TAGGED))
+    document.stack(header: true, background: "eeeeee") do |stack|
+      stack.text "Prices", role: :h1
+      stack.stack { |rows| 120.times { |index| rows.row { _1.text "row #{index}", role: :p } } }
+      stack.text "A quarterly report gathers sales figures from every region. " * 120
+      stack.table(Array.new(80) { {name: "alice #{_1}", total: "$#{_1 * 3}.00"} })
+    end
+    pdf = document.to_s
+    reader = PdfObjects.new(pdf)
+    headings = []
+    walk(structure(pdf)) { headings << _1 if _1[:type] == "H1" }
+
+    assert_operator reader.pages.size, :>, 1
+    assert_equal [[1]], headings.map { |heading| heading[:content].map(&:first) }
+    assert_includes reader.content(reader.pages[1]), "/Artifact <</Type /Pagination /Subtype /Header>> BDC"
+    assert_nil reader.marked_content_problem
+    assert_valid "ua1", pdf
+  end
+
   def test_a_decorated_stack_within_an_artifact_stays_an_artifact
     document = dejavu(Gamba.document(**TAGGED))
     document.stack(role: :artifact) do |artifact|
@@ -357,8 +587,45 @@ class TaggingTest < Minitest::Test
     document.stack(background: "eeeeee", border_width: 1, padding: 8) { |stack| stack.text "A boxed summary. " * 200 }
     document.image "#{DATA_DIRECTORY}/images/dice.png", width: 100, alt: "Two dice"
     document.table(Array.new(80) { {name: "alice #{_1}", total: "$#{_1 * 3}.00"} }, stripes: %w[ffffff eeeeee])
-    document.text "Merci de votre lecture.", lang: "fr"
+    document.text ["Merci de votre ", {text: "lecture", link: "https://example.com/merci"}, "."], lang: "fr"
     document.to_s
+  end
+
+  # Lines that wrap on spaces, break on newlines, end exactly on a space or a newline, or cut a word.
+  def word_breaks(**options)
+    document = dejavu(Gamba.document(**options))
+    exact = document.prawn.width_of("Exactly")
+    document.stack(width: 90) do |narrow|
+      narrow.text "Covered products are listed on the vendor's site and in its terms of sale."
+      narrow.text "Wikke 7\n1422 MZ\n\nNetherlands"
+      narrow.text "A centred line wraps in the middle of the box.", align: :center
+      narrow.text "A right-aligned line wraps on the right side.", align: :right
+      narrow.text "A justified line wraps and spreads its words.", align: :justify
+      narrow.text ["See ", {text: "the terms of sale of the shop", link: "https://example.com/terms", underline: true}, "."]
+      narrow.stack(width: 40) { _1.text "Hyphenation cuts a language word", hyphenate: "en" }
+      narrow.text "Buy at a well-known shop"
+      narrow.text "Supercalifragilisticexpialidocious"
+      narrow.text "Pneumonoultramicroscopicsilicovolcanoconiosis", hyphenate: false
+      document.prawn.text_direction(:rtl)
+      narrow.text "שלום עולם, מה שלומך היום?"
+      document.prawn.text_direction(:ltr)
+    end
+    document.stack(width: exact) do |exactly|
+      exactly.text "Exactly Next"
+      exactly.text "Fitting\nNext"
+    end
+    document.table([{name: "alice", total: "Remise exceptionnelle\nUitzonderlijke korting"}, {name: "A cell of the table wraps", total: "1"}],
+      columns: {name: {width: 80}, total: {}})
+    document.to_s
+  end
+
+  # What a screen reader reads of the structure tree, as poppler extracts it.
+  def structure_text(pdf)
+    Gamba::PdfCheck.with_path(pdf) do |path|
+      output, status = Open3.capture2("pdfinfo", "-struct-text", path)
+      assert status.success?
+      output.force_encoding(Encoding::UTF_8).scan(/"(.*)"$/).join
+    end
   end
 
   def dejavu(document)
@@ -380,10 +647,10 @@ class TaggingTest < Minitest::Test
     assert_match message, raised.message
   end
 
-  def pixels(pdf)
+  def pixels(pdf, resolution: 36)
     Gamba::PdfCheck.with_path(pdf) do |path|
       Dir.mktmpdir do |directory|
-        system("mutool", "draw", "-q", "-r", "36", "-o", File.join(directory, "%03d.png"), path, exception: true)
+        system("mutool", "draw", "-q", "-r", resolution.to_s, "-o", File.join(directory, "%03d.png"), path, exception: true)
         Dir[File.join(directory, "*.png")].sort.map { File.binread(_1) }
       end
     end
@@ -405,6 +672,28 @@ class TaggingTest < Minitest::Test
       kids: Array(dictionary["/K"]).zip(kids).filter_map { |kid, value| element(reader, kid) if value["/Type"] == "/StructElem" },
       content: kids.select { _1["/Type"] == "/MCR" }.map { [reader.pages.index(_1["/Pg"]) + 1, _1["/MCID"]] }
     }
+  end
+
+  def link_objects(objects)
+    objects.of_type("/StructElem").select { _1["/S"] == "/Link" }
+  end
+
+  # The first page where a sequence with an MCID opens inside another one, nil when none does.
+  def nested_tagged_sequence(objects)
+    objects.pages.each_with_index do |page, index|
+      open = []
+      objects.content(page).each_line(chomp: true) do |line|
+        if line.end_with?("BDC", "BMC")
+          tagged = line.include?("MCID")
+          return "page #{index + 1}: #{line}" if tagged && open.include?(true)
+
+          open << tagged
+        elsif line == "EMC"
+          open.pop
+        end
+      end
+    end
+    nil
   end
 
   def walk(element, &block)

@@ -26,19 +26,40 @@ module Gamba
 
       FILES_BY_KEY = {}
       FILES_LOCK = Mutex.new
+      PARSING_BY_KEY = {}
       # Fonts kept parsed, the most recently used last: apps that write each request's font to a new temporary
       # file would otherwise keep every one of them for the life of the process.
       MAXIMUM_CACHED_FILES = 64
 
-      # Parsed fonts are shared by every document of the process, until their file changes.
+      # Parsed fonts are shared by every document of the process, until their file changes. Each font is parsed under
+      # a lock of its own: threads asking for it wait for one parse, while a slow font holds back no other.
       def self.open(path, index: 0, resource: false)
         key = [::File.expand_path(path), index, resource, ::File.mtime(path)]
+        owner = false
+        parsing = FILES_LOCK.synchronize do
+          file = FILES_BY_KEY.delete(key)
+          return FILES_BY_KEY[key] = file if file
+
+          PARSING_BY_KEY.fetch(key) do
+            owner = true
+            PARSING_BY_KEY[key] = Mutex.new
+          end
+        end
+        parsing.synchronize do
+          FILES_LOCK.synchronize { FILES_BY_KEY[key] } || cache(key, new(::File.binread(path), index:, resource:))
+        end
+      ensure
+        # Only the thread that made the lock removes it: a waiter killed or timed out leaves it to the others.
+        FILES_LOCK.synchronize { PARSING_BY_KEY.delete(key) } if owner
+      end
+
+      def self.cache(key, file)
         FILES_LOCK.synchronize do
-          file = FILES_BY_KEY.delete(key) || new(::File.binread(path), index:, resource:)
           FILES_BY_KEY.delete(FILES_BY_KEY.each_key.first) while FILES_BY_KEY.size >= MAXIMUM_CACHED_FILES
           FILES_BY_KEY[key] = file
         end
       end
+      private_class_method :cache
 
       attr_reader :bytes, :offset
 
@@ -110,6 +131,11 @@ module Gamba
 
       def italic_angle_fixed
         table("post")&.unpack1("@4 N")
+      end
+
+      # The head table's macStyle: bit 0 bold, bit 1 italic.
+      def mac_style
+        table("head").unpack1("@44 n")
       end
 
       def fixed_pitch?

@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 require "stringio"
 
 # A page of another PDF drawn like an image, or under every page: what a viewer shows of it, written once.

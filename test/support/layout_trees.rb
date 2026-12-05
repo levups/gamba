@@ -1,13 +1,19 @@
 # frozen_string_literal: true
 
 # Random documents of native boxes from a seed, as Ruby source: stacks, rows and grids nested a few levels deep,
-# with gaps, paddings, backgrounds, borders and page break rules, holding texts and tables. Every word of a text
-# or a cell is its id, t0001 or c0001, so each line drawn says which box it belongs to: a word broken across lines
-# leaves pieces too short to pass for an id.
+# with gaps, paddings, backgrounds, borders and page break rules, holding texts, tables and SVGs. Every word of a
+# text, a cell or an SVG's label is its id, t0001, c0001 or s0001, so each line drawn says which box it belongs to: a
+# word broken across lines leaves pieces too short to pass for an id. English words, hyphenated, may follow the ids
+# of a text or a cell.
 class LayoutTrees
   PAGE_SIZES = ["LETTER", "A5", [400, 300]].freeze
   MAX_DEPTH = 3
   FONT_SIZES = [8, 10, 12, 14].freeze
+  # A label filling most of a 100 by 40 viewBox: its glyphs stay within the box at any size.
+  SVG = %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect width="100" height="40" fill="#cccccc"/>) +
+    %(<text x="4" y="28" font-size="20" font-family="sans-serif">%s</text></svg>)
+  # Words long enough to hyphenate, which a text in English breaks at the end of its lines.
+  LONG_WORDS = %w[hyphenation typography extraordinary responsibilities internationalization].freeze
 
   def initialize(seed)
     @random = Random.new(seed)
@@ -29,17 +35,31 @@ class LayoutTrees
     kind = if depth > MAX_DEPTH
       leaf(inline)
     else
-      (inline ? %i[text text stack] : %i[text text text table stack stack row grid]).sample(random: @random)
+      (inline ? %i[text text stack svg] : %i[text text text table svg stack stack row grid]).sample(random: @random)
     end
     indent = "  " * depth
     case kind
-    when :text then "#{indent}#{receiver}.text #{words("t", @random.rand(1..(inline ? 12 : 80))).inspect}#{text_options(parent, inline)}\n"
-    when :table then "#{indent}#{receiver}.table(#{table_rows.inspect}#{", header: false" if chance(0.3)}#{width_options(parent, inline)})\n"
+    when :text then text(receiver, indent, parent, inline)
+    when :table then table(receiver, indent, parent, inline)
+    when :svg then "#{indent}#{receiver}.svg(#{format(SVG, words("s", 1)).inspect}, alt: \"Label\"#{svg_options(parent, inline)})\n"
     else container(receiver, depth, parent, kind, indent, inline || %i[row grid].include?(kind))
     end
   end
 
+  # One text in four is in English, its words hyphenated.
+  def text(receiver, indent, parent, inline)
+    string = words("t", @random.rand(1..(inline ? 12 : 80)))
+    options = text_options(parent, inline)
+    if chance(0.25)
+      string += " #{Array.new(@random.rand(1..12)) { LONG_WORDS.sample(random: @random) }.join(" ")}"
+      options << ", lang: \"en\"#{", align: :justify" if chance(0.5)}"
+    end
+    "#{indent}#{receiver}.text #{string.inspect}#{options}\n"
+  end
+
   def leaf(inline)
+    return :svg if chance(0.1)
+
     (inline || chance(0.85)) ? :text : :table
   end
 
@@ -60,6 +80,7 @@ class LayoutTrees
     options << ", border_width: #{[0.5, 1, 2].sample(random: @random)}" if chance(0.3)
     options << ", keep_together: true" if kind != :row && chance(inline ? 0.1 : 0.2)
     options << ", keep_with_next: true" if chance(0.15)
+    options << ", header: true" if kind == :stack && chance(0.2)
     options
   end
 
@@ -83,8 +104,23 @@ class LayoutTrees
     end
   end
 
-  def table_rows
-    Array.new(@random.rand(1..40)) { {name: words("c", @random.rand(1..6)), quantity: words("c", 1)} }
+  def svg_options(parent, inline)
+    options = +""
+    options << ", height: #{@random.rand(10..(inline ? 60 : 200))}" if chance(0.5)
+    options << ", align: #{%i[center right].sample(random: @random).inspect}" if chance(0.3)
+    options << ", keep_with_next: true" if chance(0.1)
+    options + width_options(parent, inline)
+  end
+
+  # One table in four is in English, long words after the ids of some of its cells.
+  def table(receiver, indent, parent, inline)
+    english = chance(0.25)
+    rows = Array.new(@random.rand(1..40)) do
+      name = words("c", @random.rand(1..6))
+      name += " #{Array.new(@random.rand(1..4)) { LONG_WORDS.sample(random: @random) }.join(" ")}" if english && chance(0.5)
+      {name:, quantity: words("c", 1)}
+    end
+    "#{indent}#{receiver}.table(#{rows.inspect}#{", header: false" if chance(0.3)}#{", lang: \"en\"" if english}#{width_options(parent, inline)})\n"
   end
 
   def gap(kind)

@@ -2,7 +2,7 @@
 
 require_relative "test_helper"
 require "open3"
-require "prawn"
+require "gamba/prawn"
 require "tmpdir"
 
 # Each business rule Gamba checks, broken by one change to a valid French invoice: Gamba names the rule, and Mustang,

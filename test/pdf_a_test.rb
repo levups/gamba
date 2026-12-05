@@ -3,7 +3,7 @@
 require_relative "test_helper"
 require "open3"
 require "tempfile"
-require "prawn"
+require "gamba/prawn"
 require_relative "support/pdf_objects"
 
 # PDF/A-3b and Factur-X, checked by veraPDF (brew install verapdf) and by Mustang, the Factur-X validator, when
@@ -37,9 +37,13 @@ class PdfATest < Minitest::Test
       font "#{data}/fonts/DejaVuSans.ttf"
       text "Signed"
     end
+    unsigned = document.render
     document.sign(certificate:, key:)
 
+    assert_raises(Prawn::Errors::PdfAViolation) { Gamba.sign(unsigned, certificate:, key:, appearance: {at: [36, 140]}) }
     assert_valid_pdf_a document.render
+    assert_valid_pdf_a Gamba.sign(unsigned, certificate:, key:)
+    assert_valid_pdf_a Gamba.sign(document.render, certificate:, key:)
   end
 
   def test_images_transparency_gradients_and_links_stay_valid_pdf_a_3b
@@ -53,6 +57,18 @@ class PdfATest < Minitest::Test
       formatted_text [{text: "link", link: "https://example.com"}]
     end.render
 
+    assert_valid_pdf_a pdf
+  end
+
+  def test_a_page_imported_from_pdf_2_0_leaves_the_document_pdf_1_7
+    data = DATA_DIRECTORY
+    page = Prawn::Document.new do
+      font "#{data}/fonts/DejaVuSans.ttf"
+      text "Post"
+    end.render.sub(/\A%PDF-\d\.\d/, "%PDF-2.0")
+    pdf = Prawn::Document.new(pdf_a: true) { pdf_page page }.render
+
+    assert pdf.start_with?("%PDF-1.7\n")
     assert_valid_pdf_a pdf
   end
 

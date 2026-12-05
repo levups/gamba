@@ -8,7 +8,7 @@ require "tmpdir"
 require "logger"
 require "rails"
 require "action_controller/railtie"
-require "gamba"
+require "gamba/prawn"
 require_relative "../support/oracle"
 
 CORPUS_MISSING_MESSAGE = "corpus/cache is empty: run `bundle exec rake corpus:fetch`"

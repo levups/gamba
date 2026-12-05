@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
-module Prawn
-  module Errors
-    PdfUaViolation = Class.new(StandardError)
+module Gamba
+  module Prawn
+    module Errors
+      PdfUaViolation = Class.new(StandardError)
+    end
   end
 end
 
@@ -34,6 +36,25 @@ module Gamba
         (@rows ||= {})[index] ||= Element.new(:TR, self)
       end
     end
+
+    # The words of a link and the annotations that open it (ISO 14289-1 §7.18.5): a link wrapped over several lines
+    # is one element, each line's words and annotation in it. Its text describes each annotation, as /Contents.
+    class Link < Element
+      attr_reader :target, :words
+
+      def initialize(parent, target)
+        super(:Link, parent)
+        @target = target
+        @words = []
+      end
+
+      def text
+        @words.join(" ").split.join(" ")
+      end
+    end
+
+    # An annotation in the element of the link it opens, an OBJR kid of that element.
+    Annotation = Struct.new(:reference, :page)
 
     # A marked-content sequence: around an element's content, or an artifact when element is nil. page is the page
     # it is open on, nil once a page break closed it there: it opens again on the next page, when something is drawn.
@@ -94,18 +115,19 @@ module Gamba
       end
     end
 
-    # A cell of the table element being drawn, in the row element of its row index: a header cell for a column,
-    # or a data cell. In a figure, the cell is part of it; outside a table element, nothing is made.
-    def tag_table_cell(row, header:, colspan:, rowspan:, &)
+    # A cell of the table element being drawn, in the row element of its row index: a header cell for the :Column
+    # or the :Row its scope says, or a data cell. In a figure, the cell is part of it; outside a table element,
+    # nothing is made.
+    def tag_table_cell(row, scope:, colspan:, rowspan:, &)
       return yield unless tagging_structure?
       return tag_content(&) if @tagging.last.whole?
       return yield unless (table = @tagging.last).type == :Table
 
       attributes = {}
-      attributes[:Scope] = :Column if header
+      attributes[:Scope] = scope if scope
       attributes[:ColSpan] = colspan if colspan > 1
       attributes[:RowSpan] = rowspan if rowspan > 1
-      cell = Tagging::Element.new(header ? :TH : :TD, table.row(row), attributes.empty? ? {} : {A: {O: :Table, **attributes}})
+      cell = Tagging::Element.new(scope ? :TH : :TD, table.row(row), attributes.empty? ? {} : {A: {O: :Table, **attributes}})
       within_element(cell) { within_mark(Tagging::Mark.new(cell), &) }
     end
 
@@ -115,6 +137,25 @@ module Gamba
 
       check_list_nesting(nil)
       within_mark(Tagging::Mark.new(@tagging.last), &)
+    end
+
+    # What the block draws is the label of the list item being drawn, its bullet or its number: an Lbl element of
+    # the item, beside the body that holds the rest of its content (ISO 32000-1 §14.8.4.3.3).
+    def tag_list_label(**attributes, &)
+      return yield unless tagging_structure? && !@tagging.last.whole?
+
+      body = @tagging[-1]
+      item = @tagging[-2]
+      unless body.type == :LBody && item&.type == :LI
+        raise tagging_violation, "#{tagging_standard} reads a list label as the label of its list item: give role: :list_label to a " \
+          "text directly in a box of role: :list_item"
+      end
+
+      label = Tagging::Element.new(:Lbl, nil, attributes.compact)
+      item.kids.insert(item.kids.index(body), label)
+      within_element(label, &)
+    ensure
+      item.kids.delete(label) if label&.kids&.empty?
     end
 
     # What the block draws only decorates the page, as a header or a footer of type :Pagination and subtype
@@ -134,7 +175,50 @@ module Gamba
       tag_artifact(&)
     end
 
+    # What the block draws, the words of a link to target, is the content of a Link element under the current
+    # element, the one drawn just before when it opens the same target: a link wrapped over several lines. The
+    # current element's sequences close around it, a marked-content sequence holding no other with an MCID, and
+    # open again with what is drawn after it.
+    def tag_link(target, words, &)
+      return yield unless tagged?
+
+      unless tagging_structure? && !@tagging.last.whole?
+        raise tagging_violation, "#{tagging_standard} reads each link with the content, and this one is in an " \
+          "artifact or a figure: draw it in a box of the content, or leave the link out (#{words.strip.inspect})"
+      end
+
+      link = continued_link(target) || Tagging::Link.new(@tagging.last, target)
+      link.words << words
+      close_marks_on_page
+      outer_marks = @marks
+      @marks = []
+      within_element(link) { within_mark(Tagging::Mark.new(link), &) }
+    ensure
+      @marks = outer_marks if outer_marks
+    end
+
+    # An annotation goes in the Link element whose words are being drawn: no other can be tagged yet.
+    def tag_annotation(options)
+      return yield unless tagged?
+
+      link = @marks.last&.element
+      unless options[:Subtype] == :Link && link.is_a?(Tagging::Link)
+        raise tagging_violation, "#{tagging_standard} tags the links of a text's words, and no other annotation " \
+          "yet: give a span a link, or leave the annotation out"
+      end
+
+      reference = yield
+      link.kids << Tagging::Annotation.new(reference, page)
+      (@tagged_annotations ||= []) << [reference, link, page]
+      reference
+    end
+
     private
+
+    def continued_link(target)
+      last = @tagging.last.kids.last
+      last if last.is_a?(Tagging::Link) && last.target == target
+    end
 
     def initialize_tagging(options)
       pdf = options.delete(:pdf)
@@ -278,7 +362,8 @@ module Gamba
     def finalize_tagging
       raise ArgumentError, "a marked-content sequence is still open" unless @marks.empty?
 
-      min_version(1.7)
+      # PDF/UA-1 is PDF 1.7, whatever version an imported page came from.
+      pdf_ua? ? @version = 1.7 : min_version(1.7)
       references = (@structure_references ||= {}.compare_by_identity)
       kept_pages = pages.to_h { [_1, true] }.compare_by_identity
       tree = (@structure_tree ||= ref!({}))
@@ -291,6 +376,7 @@ module Gamba
         page.dictionary.data[:StructParents] = nums.size / 2
         nums << (nums.size / 2) << elements.map { references.fetch(_1) }
       end
+      finalize_annotations(nums, references, kept_pages)
       tree.data[:ParentTree] = (@parent_tree ||= ref!({})).tap { _1.data.replace(Nums: nums) }
       tree.data[:ParentTreeNextKey] = nums.size / 2
       @root.data[:StructTreeRoot] = tree
@@ -298,14 +384,30 @@ module Gamba
       @root.data[:ViewerPreferences] = {**(@root.data[:ViewerPreferences] || {}), DisplayDocTitle: true}
     end
 
+    # Each annotation maps back to its Link element, after the pages in the parent tree, and is described by the
+    # link's words. A page with annotations orders them as its structure does (ISO 14289-1 §7.18.3).
+    def finalize_annotations(nums, references, kept_pages)
+      @tagged_annotations&.each do |annotation, link, page|
+        next unless kept_pages[page]
+
+        annotation.data[:StructParent] = nums.size / 2
+        annotation.data[:Contents] = link.text.empty? ? link.target : link.text
+        nums << (nums.size / 2) << references.fetch(link)
+        page.dictionary.data[:Tabs] = :S
+      end
+    end
+
     def structure_reference(element, parent, references, kept_pages)
       reference = (references[element] ||= ref!({}))
       reference.data.replace(Type: :StructElem, S: element.type, P: parent, **element.attributes)
       reference.data[:K] = element.kids.filter_map do |kid|
-        next structure_reference(kid, reference, references, kept_pages) if kid.is_a?(Tagging::Element)
-
-        page, mcid = kid
-        {Type: :MCR, Pg: page.dictionary, MCID: mcid} if kept_pages[page]
+        case kid
+        when Tagging::Element then structure_reference(kid, reference, references, kept_pages)
+        when Tagging::Annotation then {Type: :OBJR, Obj: kid.reference, Pg: kid.page.dictionary} if kept_pages[kid.page]
+        else
+          page, mcid = kid
+          {Type: :MCR, Pg: page.dictionary, MCID: mcid} if kept_pages[page]
+        end
       end
       reference
     end

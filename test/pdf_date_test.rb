@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "prawn"
+require "gamba/prawn"
 
 class PdfDateTest < Minitest::Test
   def test_a_date_keeps_the_minutes_of_its_offset
