@@ -144,7 +144,17 @@ module Gamba
       role_map = reader.resolve(tree[:RoleMap])
       @structure[:role_map] = @copier.copy(role_map).merge(@structure[:role_map]) if role_map.is_a?(Hash)
       @copier.finish
-      @structure[:kids].concat(kids.select { prune_structure(_1, 0) })
+      kept = kids.select { prune_structure(_1, 0) }
+      keep_language(kept, reader.resolve(reader.catalog[:Lang]))
+      @structure[:kids].concat(kept)
+    end
+
+    # A source in another language than the document's keeps it on its top elements that name none: they inherited
+    # the catalog's, which the document's replaces.
+    def keep_language(kids, lang)
+      return if lang.nil? || lang == @structure[:lang]
+
+      kids.each { |kid| value_of(kid)[:Lang] ||= lang if value_of(kid).is_a?(Hash) }
     end
 
     # Each key of a number tree (ISO 32000-1 §7.9.7) with its value, as the source holds them.

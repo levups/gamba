@@ -529,6 +529,16 @@ class TaggingTest < Minitest::Test
     assert_equal [0, 1, 2, 3], headings.sort
   end
 
+  def test_a_combined_source_in_another_language_keeps_it
+    combined = Gamba.combine([tagged_pages("alice", 1), tagged_pages("bob", 1, lang: "fr"), tagged_pages("carol", 1)])
+    objects = PdfObjects.new(combined)
+    tree = objects.value(objects.catalog["/StructTreeRoot"])
+
+    assert_equal "u:en", objects.catalog["/Lang"]
+    assert_equal [nil, "u:fr", nil], tree["/K"].map { objects.value(_1)["/Lang"] }
+    assert_nil objects.marked_content_problem
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
     document = dejavu(Gamba.document(**TAGGED))
@@ -564,8 +574,8 @@ class TaggingTest < Minitest::Test
 
   private
 
-  def tagged_pages(name, count)
-    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: name}))
+  def tagged_pages(name, count, lang: "en")
+    document = dejavu(Gamba.document(pdf: :ua, lang:, info: {Title: name}))
     count.times do |index|
       document.page_break unless index.zero?
       document.text "#{name} heading #{index}", role: :h1
