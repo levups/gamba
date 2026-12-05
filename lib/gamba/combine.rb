@@ -142,11 +142,39 @@ module Gamba
       end
       kids = Array(reader.resolve(tree[:K])).filter_map { @copier.copy(_1) }
       role_map = reader.resolve(tree[:RoleMap])
-      @structure[:role_map] = @copier.copy(role_map).merge(@structure[:role_map]) if role_map.is_a?(Hash)
+      role_map = role_map.is_a?(Hash) ? @copier.copy(role_map) : {}
       @copier.finish
+      renames = merge_role_map(role_map)
       kept = kids.select { prune_structure(_1, 0) }
+      kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
+    end
+
+    # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
+    # Note_2, Note_3…, so each source's elements keep their own role: the renames, by name.
+    def merge_role_map(role_map)
+      merged = @structure[:role_map]
+      renames = role_map.each_with_object({}) do |(name, role), found|
+        next unless merged.key?(name) && merged[name] != role
+
+        found[name] = (2..).lazy.map { :"#{name}_#{_1}" }.find { !merged.key?(_1) && !role_map.key?(_1) }
+      end
+      role_map.each do |name, role|
+        role = PDF::Core::Name.new(value: renames[role.value.to_sym].to_s) if role.is_a?(PDF::Core::Name) && renames.key?(role.value.to_sym)
+        merged[renames.fetch(name, name)] ||= role
+      end
+      renames
+    end
+
+    # The structure types of an element and of those beneath it, renamed.
+    def rename_roles(element, renames, depth)
+      data = value_of(element)
+      return unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH && !content_reference?(data)
+
+      type = data[:S]
+      data[:S] = PDF::Core::Name.new(value: renames[type.value.to_sym].to_s) if type.is_a?(PDF::Core::Name) && renames.key?(type.value.to_sym)
+      Array(data[:K]).each { rename_roles(_1, renames, depth + 1) }
     end
 
     # A source in another language than the document's keeps it on its top elements that name none: they inherited

@@ -539,6 +539,15 @@ class TaggingTest < Minitest::Test
     assert_nil objects.marked_content_problem
   end
 
+  def test_combined_sources_mapping_a_custom_type_to_different_roles_keep_their_own
+    combined = Gamba.combine([custom_role_pdf(:P, "alice"), custom_role_pdf(:H2, "bob"), custom_role_pdf(:P, "carol")])
+    objects = PdfObjects.new(combined)
+    tree = objects.value(objects.catalog["/StructTreeRoot"])
+
+    assert_equal({"/Note" => "/P", "/Note_2" => "/H2"}, objects.value(tree["/RoleMap"]))
+    assert_equal %w[/Note /Note_2 /Note], tree["/K"].map { objects.value(_1)["/S"] }
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
     document = dejavu(Gamba.document(**TAGGED))
@@ -573,6 +582,21 @@ class TaggingTest < Minitest::Test
   end
 
   private
+
+  # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given.
+  def custom_role_pdf(role, text)
+    Prawn::Document.new do |pdf|
+      pdf.add_content "/Note <</MCID 0>> BDC"
+      pdf.text text
+      pdf.add_content "EMC"
+      page = pdf.state.page.dictionary
+      root = pdf.ref!(Type: :StructTreeRoot, RoleMap: {Note: role})
+      element = pdf.ref!(Type: :StructElem, S: :Note, P: root, Pg: page, K: 0)
+      root.data.update(K: [element], ParentTree: pdf.ref!(Nums: [0, [element]]), ParentTreeNextKey: 1)
+      page.data[:StructParents] = 0
+      pdf.instance_variable_get(:@root).data.update(StructTreeRoot: root, MarkInfo: {Marked: true}) # the catalog
+    end.render
+  end
 
   def tagged_pages(name, count, lang: "en")
     document = dejavu(Gamba.document(pdf: :ua, lang:, info: {Title: name}))
