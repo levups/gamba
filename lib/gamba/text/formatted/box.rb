@@ -16,6 +16,9 @@ module Gamba
           SHRINK_STEP = 0.5
 
           attr_reader :text, :at, :line_height, :ascender, :descender, :leading
+          # With direction: :auto, the level of the paragraph this box goes on with, from the box before it, which
+          # its first letter may contradict.
+          attr_writer :continued_paragraph_level
 
           # Modules every new box of this class extends itself with: a subclass starts with its parent's.
           def self.extensions
@@ -63,6 +66,11 @@ module Gamba
             options[:kerning] = @document.default_kerning? if options[:kerning].nil?
             @options = {kerning: options[:kerning], size: options[:size], style: options[:style]}
             super
+          end
+
+          # The level of the paragraph its last line leaves unfinished, nil when that line ends one.
+          def unfinished_paragraph_level
+            @paragraph_level
           end
 
           def nothing_printed?

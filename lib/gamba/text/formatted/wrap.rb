@@ -101,7 +101,7 @@ module Gamba
               fragment, start, length, level = pieces[index]
               next fragment if level.even? && length == fragment.text.length
 
-              piece = Fragment.new(level.odd? ? Bidi.mirror(line[start, length].reverse) : line[start, length],
+              piece = Fragment.new(level.odd? ? mirrored(fragment, line[start, length].reverse) : line[start, length],
                 fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
               piece.word_break_after = word_break && index == pieces.size - 1
               piece.shaping = level.odd? ? right_to_left_shaping(line, start, length) : fragment.shaping
@@ -126,16 +126,22 @@ module Gamba
             Gamba::TrueType::ArabicShaping::Run.new(reversed: true, before:, after:)
           end
 
-          # Rules P2 and P3 over the rest of the paragraph: its first strong letter, on this line or the next ones.
+          # Rules P2 and P3 over the paragraph, from this line to its end, read once: isolates may span fragments.
           def bidi_paragraph_level(fragments)
-            texts = fragments.map(&:text) + @arranger.unconsumed.map { _1[:text] }.take_while { _1 != "\n" }
-            texts.each do |text|
-              next unless text.encoding == ::Encoding::UTF_8
+            texts = fragments.map(&:text)
+            @arranger.unconsumed.each do |hash|
+              break if hash[:text] == "\n"
 
-              level = Bidi.paragraph_level(text)
-              return level if level
+              texts << hash[:text]
             end
-            0
+            Bidi.paragraph_level(texts.select { _1.encoding == ::Encoding::UTF_8 }.join) || 0
+          end
+
+          # A line drawn from right to left mirrors only the characters its font has a mirror image for.
+          def mirrored(fragment, text)
+            mirrored_text = text
+            @arranger.apply_font_settings(fragment) { mirrored_text = Bidi.mirror(text) { @document.font.glyph_present?(_1) } }
+            mirrored_text
           end
 
           # A line breaks between two words on a newline or on the white space wrapping dropped, its own or the
@@ -176,7 +182,7 @@ module Gamba
             @baseline_y = 0
             @printed_lines = []
             @laid_out_lines&.clear
-            @paragraph_level = nil
+            @paragraph_level = @continued_paragraph_level
             @nothing_printed = true
             @everything_printed = false
           end
