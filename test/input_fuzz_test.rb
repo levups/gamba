@@ -20,6 +20,8 @@ class InputFuzzTest < Minitest::Test
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
   SVG_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn-svg/spec")
   FIXTURE_FONTS = File.join(Oracle::ROOT, "test/fixtures/fonts")
+  # Drawn at a position of its own, so that its variation tables are read.
+  VARIABLE_FONT = File.join(FIXTURE_FONTS, "Inter-Variable-Subset.ttf")
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
@@ -54,7 +56,7 @@ class InputFuzzTest < Minitest::Test
   def test_corrupted_images_fonts_and_pdfs_fail_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
 
-    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.woff2"]
+    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.woff2"] + [VARIABLE_FONT]
     corrupter = CorruptInputs.new(SEED)
     picker = Random.new(SEED)
     failures = []
@@ -62,7 +64,7 @@ class InputFuzzTest < Minitest::Test
       samples += pdf_samples(directory)
       CASES.times do |index|
         sample = samples.sample(random: picker)
-        path = File.join(directory, "case_#{index}#{File.extname(sample)}")
+        path = File.join(directory, "case_#{index}#{"-variable" if sample == VARIABLE_FONT}#{File.extname(sample)}")
         File.binwrite(path, corrupter.corrupt(File.binread(sample)))
         failure = unclean_failure(path)
         failures << "case #{index} from #{File.basename(sample)}: #{failure}" if failure
@@ -314,7 +316,7 @@ class InputFuzzTest < Minitest::Test
       elsif path.end_with?(".pdf")
         pdf_page path, width: 100
       else
-        font path
+        font path, **(path.include?("-variable") ? {variations: {wght: 650}} : {})
         text "Avocado, café €"
       end
     end.render

@@ -81,6 +81,7 @@ module Gamba
           end
         end
         key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}"
+        key = "#{key}:#{options[:variations]}:#{options[:instance]}" if options[:variations] || options[:instance]
         return font_registry[key] = name if name.is_a?(Prawn::Font)
 
         font_registry[key] ||= Font.load(self, name, options.merge(family:))
@@ -194,14 +195,18 @@ module Gamba
       end
 
       def hash
-        [self.class, name, family].hash
+        [self.class, name, family, variation].hash
       end
 
       def eql?(other)
-        self.class == other.class && name == other.name && family == other.family && size == other.size
+        self.class == other.class && name == other.name && family == other.family && variation == other.variation && size == other.size
       end
 
       protected
+
+      def variation
+        @options.values_at(:variations, :instance)
+      end
 
       def size
         @document.font_size

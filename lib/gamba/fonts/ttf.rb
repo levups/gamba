@@ -202,7 +202,12 @@ module Gamba
         end
 
         def read_ttf_file
-          Gamba::TrueType::File.open(@name)
+          Gamba::TrueType::File.open(@name, **variation_options)
+        end
+
+        # A variable font's position: variations: (axis tags and values) and instance: (a named instance's name).
+        def variation_options
+          @options.slice(:variations, :instance)
         end
 
         def cmap
@@ -400,7 +405,7 @@ module Gamba
 
         def read_ttf_file
           index = @options[:font].is_a?(Numeric) ? @options[:font] : self.class.font_names(@name).index(@options[:font]) || 0
-          Gamba::TrueType::File.open(@name, index:)
+          Gamba::TrueType::File.open(@name, index:, **variation_options)
         end
       end
 
@@ -408,7 +413,7 @@ module Gamba
         private
 
         def read_ttf_file
-          Gamba::TrueType::File.open(@name, index: @options[:font] || 0, resource: true)
+          Gamba::TrueType::File.open(@name, index: @options[:font] || 0, resource: true, **variation_options)
         end
       end
     end

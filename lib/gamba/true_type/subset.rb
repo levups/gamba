@@ -54,7 +54,7 @@ module Gamba
         # Offsets are even, glyphs being padded to 4 bytes: under 128 KiB of glyphs, loca stores them halved, in 16 bits.
         short = glyf.bytesize <= 0x1FFFE
         widths = @file.advance_widths
-        left_side_bearings = original_glyphs.map { left_side_bearing(_1) }
+        left_side_bearings = original_glyphs.map { @file.left_side_bearing(_1) }
 
         bounds = glyphs.filter_map { |glyph| glyph.unpack("s>5") if glyph.bytesize >= 10 }
         advances = original_glyphs.map { widths[_1] }
@@ -160,13 +160,6 @@ module Gamba
         metrics = []
         original_glyphs.each_with_index { |glyph, index| metrics.push(widths[glyph], left_side_bearings[index]) }
         metrics.pack("n*")
-      end
-
-      def left_side_bearing(glyph)
-        metric_count = @file.table("hhea").unpack1("@34 n")
-        hmtx = @file.table("hmtx")
-        raw = (glyph < metric_count) ? hmtx.unpack1("@#{(glyph * 4) + 2} n") : hmtx.unpack1("@#{(metric_count * 4) + ((glyph - metric_count) * 2)} n")
-        raw.to_i
       end
 
       # The subset's own extremes, as the OpenType specification defines them: readers like Poppler size their
