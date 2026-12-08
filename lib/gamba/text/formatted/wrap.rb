@@ -17,7 +17,7 @@ module Gamba
             loop do
               planned_length, planned_width = planned_line
               @line_wrap.wrap_line(document: @document, kerning: @kerning, width: planned_width || available_width, arranger: @arranger,
-                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, planned_length:)
+                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, planned_length:, counted: @paragraph_justified)
               break unless enough_height_for_this_line?
 
               move_baseline_down

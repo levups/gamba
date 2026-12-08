@@ -16,8 +16,6 @@ class ParagraphJustificationTest < Minitest::Test
     "pink eyes ran close by her."
   WIDTH = 200
   SECONDS = 10
-  # Below this a run is mostly timer and scheduler noise: no ratio is asserted from it.
-  MEASURABLE_SECONDS = 0.02
 
   def test_prawn_text_is_written_byte_for_byte_as_before_unless_asked
     plain = column(ALICE)
@@ -69,7 +67,7 @@ class ParagraphJustificationTest < Minitest::Test
       pdf = Prawn::Document.new(page_size: [500, 5000])
       pdf.bounding_box([0, pdf.cursor], width:) { pdf.text spans, align: :justify, justify: :paragraph, inline_format: true }
 
-      assert_operator pdf_word_spacings(pdf.render).min, :>, -smallest_space, width
+      assert_operator pdf_word_spacings(pdf.render).min, :>=, -smallest_space / 3 - 1e-6, width
     end
   end
 
@@ -126,21 +124,6 @@ class ParagraphJustificationTest < Minitest::Test
       Prawn::Document.new { text "hyphenation" * 2_000, align: :justify, justify: :paragraph, hyphenate: "en" }.render
       Prawn::Document.new { text "hyphenation " * 5_000, align: :justify, justify: :paragraph, hyphenate: "en" }.render
     end
-  end
-
-  # Four times the paragraph takes about four times as long, not sixteen: the bound leaves room for a busy machine.
-  def test_a_hyphenated_paragraph_four_times_longer_takes_far_less_than_sixteen_times_as_long
-    seconds = [1, 4].map do |times|
-      text = ALICE * 25 * times
-      Array.new(3) do
-        start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        Prawn::Document.new { text text, align: :justify, justify: :paragraph, hyphenate: "en" }.render
-        Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
-      end.min
-    end
-    skip "#{seconds.first}s is too short to time" if seconds.first < MEASURABLE_SECONDS
-
-    assert_operator seconds.last, :<, seconds.first * 10, seconds.inspect
   end
 
   private

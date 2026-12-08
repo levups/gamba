@@ -53,7 +53,7 @@ class LayoutTrees
     if chance(0.25)
       string += " #{Array.new(@random.rand(1..12)) { LONG_WORDS.sample(random: @random) }.join(" ")}"
       options << ", lang: \"en\""
-      options << ", align: :justify#{", justify: :paragraph" if chance(0.5)}" if chance(0.5)
+      options << ", align: :justify#{", justify: :paragraph" if chance(0.5)}" if chance(0.5) && !options.include?("align:")
     end
     "#{indent}#{receiver}.text #{string.inspect}#{options}\n"
   end
@@ -90,6 +90,7 @@ class LayoutTrees
     options << ", widows: #{@random.rand(1..3)}, orphans: #{@random.rand(1..3)}" if chance(0.4)
     options << ", role: :h#{@random.rand(1..6)}" if chance(0.1)
     options << ", keep_with_next: true" if chance(0.15)
+    options << ", align: :justify, justify: :paragraph" if chance(0.15)
     options + width_options(parent, inline)
   end
 

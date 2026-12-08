@@ -48,6 +48,7 @@ module Gamba
 
           # How many characters of its paragraph the line took, the white space it dropped at its start included, its
           # soft hyphens not: a box hyphenates again the words of a line it could not hold, which it gave back whole.
+          # Counted only for a paragraph broken as a whole (counted: true), or measured for one.
           attr_reader :consumed_length
 
           def self.visible_length(text)
@@ -129,7 +130,7 @@ module Gamba
             # Words are read one at a time: a line stops long before the end of its paragraph.
             scanner = StringScanner.new(fragment)
             while (segment = scanner.scan(breaks.scan_pattern))
-              if past_planned_break?(segment, breaks)
+              if @planned_length && past_planned_break?(segment, breaks)
                 fits = false
               elsif @hyphenated
                 fits = syllable_fits?(segment, breaks)
@@ -143,7 +144,7 @@ module Gamba
               end
               if fits
                 @fragment_output << segment
-                @consumed_length += LineWrap.visible_length(segment)
+                @consumed_length += visible_segment_length(segment, breaks) if @counted
                 @segments&.push([segment, @consumed_length, @fit_width, @accumulated_width])
               else
                 @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
@@ -188,7 +189,12 @@ module Gamba
           # A line of a paragraph broken as a whole ends where it was planned to: no word starts past that many
           # characters, though the white space after it may still trail.
           def past_planned_break?(segment, breaks)
-            @planned_length && @consumed_length + LineWrap.visible_length(segment) > @planned_length && !segment.match?(breaks.white_space_pattern)
+            @consumed_length + visible_segment_length(segment, breaks) > @planned_length && !segment.match?(breaks.white_space_pattern)
+          end
+
+          # A soft hyphen only ever ends a segment.
+          def visible_segment_length(segment, breaks)
+            (breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)) ? segment.length - 1 : segment.length
           end
 
           def line_empty?
@@ -204,6 +210,7 @@ module Gamba
             @hyphenated = options[:hyphenated]
             @planned_length = options[:planned_length]
             @segments = options[:segments]
+            @counted = options[:counted] || !@segments.nil?
             @word_width_limit = options[:word_width_limit]
             @consumed_length = 0
             @accumulated_width = 0
