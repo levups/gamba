@@ -31,7 +31,7 @@ class SignaturesTest < Minitest::Test
   def test_the_native_api_is_typed
     TYPED.each do |class_name, kind|
       definition = definition(class_name, kind)
-      untyped = definition.methods.select { |_, method| method.implemented_in&.to_s == "::#{class_name}" && method.method_types.any? { _1.type.return_type.is_a?(RBS::Types::Bases::Any) } }
+      untyped = definition.methods.select { |_, method| method.implemented_in&.to_s == "::#{class_name}" && method.method_types.any? { untyped?(_1.type) } }
 
       assert_empty untyped.keys, "type them in test/contract/gamba.rbs"
     end
@@ -67,6 +67,13 @@ class SignaturesTest < Minitest::Test
   end
 
   private
+
+  # A parameter or the result left untyped; inside a type, such as Hash[Symbol, untyped], it is a choice.
+  def untyped?(function)
+    parameters = function.required_positionals + function.optional_positionals + function.trailing_positionals +
+      [function.rest_positionals, function.rest_keywords].compact + function.required_keywords.values + function.optional_keywords.values
+    [function.return_type, *parameters.map(&:type)].any?(RBS::Types::Bases::Any)
+  end
 
   def environment
     @environment ||= begin

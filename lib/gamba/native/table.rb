@@ -136,6 +136,7 @@ module Gamba
       # One colour for every side, or one per side as prawn-table takes them: [vertical, horizontal], [top, horizontal,
       # bottom] or [top, right, bottom, left].
       def check_border_color(color)
+        raise ArgumentError, "border_color is false: give a colour, or borders: [] for cells without borders" if color == false
         return Styles.check_color(:border_color, color) unless color.is_a?(Array) && (2..4).cover?(color.size)
 
         color.each { |side| Styles.check_color(:border_color, side) }

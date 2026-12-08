@@ -399,12 +399,14 @@ class NativeLayoutTest < Minitest::Test
     binary = assert_raises(ArgumentError) { Gamba.document { _1.image "\xFF\xD8\xFF\xE0alice".b } }
     stripes = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], stripes: ["ffffff", "#eeeeee"]) } }
     border = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], cell: {border_color: ["ff0000", "green"]}) } }
+    no_border = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: "alice"}], cell: {border_color: false}) } }
     default = assert_raises(ArgumentError) { Gamba.document { |document| document.style(:default, color: "#333333").table([{name: "alice"}]) } }
     named = assert_raises(ArgumentError) { Gamba.document { |document| document.style(:title, align: :centre).text "Alice", style: :title } }
 
     assert_equal "an image (9 bytes) is not a path: give the image's path, or its bytes in an IO such as StringIO.new(bytes)", binary.message
     assert_equal %(stripes is "#eeeeee" (did you mean "eeeeee"?): #{colour}), stripes.message
     assert_equal %(border_color is "green": #{colour}), border.message
+    assert_equal "border_color is false: give a colour, or borders: [] for cells without borders", no_border.message
     assert_equal %(style :default: color is "#333333" (did you mean "333333"?): #{colour}), default.message
     assert_equal "style :title: align is :centre (did you mean :center?): accepted alignments are :left, :center, :right, :justify", named.message
     Gamba.document { _1.table([{name: "alice"}], stripes: %w[ffffff eeeeee], cell: {border_color: %w[ff0000 00ff00 0000ff]}) }.to_s
