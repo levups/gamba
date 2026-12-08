@@ -187,32 +187,64 @@ module Gamba
         needed = @made&.cells&.min_width
         return unless needed && needed - width > Prawn::FLOAT_PRECISION
 
-        widest = @columns.each_with_index.map { |(name, options), index| [name, options[:width], @made.column(index).min_width, index] }
-          .min_by(NARROWEST_COLUMNS_NAMED) { |*, minimum, index| [-minimum, index] }
-        takes = widest.map { |name, told, minimum| "#{name.inspect} #{column_need(told, minimum)}" }
-        more = @columns.size > widest.size
-        fixes = widest.group_by { |_, told| told.is_a?(Numeric) ? :told : told }.map { |kind, named| column_fix(kind, named.map(&:first), more) }
-        " needs #{needed.to_f.round(1)} pt#{" for its #{@columns.size} columns" if more}, its box has #{width.to_f.round(1)} pt: " \
+        count = @made.column_length
+        widest = (0...count).map { |index| narrowing(index, count) }.min_by(NARROWEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
+        takes = widest.map { |name, kind, minimum| "#{name} #{column_need(kind, minimum)}" }
+        more = count > widest.size
+        fixes = widest.group_by { _2 }.map { |kind, named| column_fix(kind, named.map(&:first), more) }
+        needed_text, width_text = distinct_points(needed, width)
+        " needs #{needed_text} pt#{" for its #{count} columns" if more}, its box has #{width_text} pt: " \
           "#{takes.join(", ")}; #{fixes.join(", or ")}"
       end
 
-      def column_need(told, minimum)
-        case told
-        when :fit then "takes #{minimum.to_f.round(1)} pt with width: :fit"
-        when nil then "takes #{minimum.to_f.round(1)} pt at least"
-        else "is told #{minimum.to_f.round(1)} pt"
+      # A column's name, why it is as wide as it is, and that width: told a width, held at its min_width, given a
+      # width by the table's block, or its cells' own minimum. A span in the rows shifts the columns: those are named
+      # by position.
+      def narrowing(index, count)
+        column = @made.column(index)
+        minimum = column.min_width
+        name, options = (count == @columns.size) ? @columns.to_a[index] : ["column #{index + 1}", nil]
+        fixed = (column.max_width - minimum).abs < Prawn::FLOAT_PRECISION
+        kind = if !fixed then :content
+        elsif options.nil? then :fixed
+        elsif options[:width].is_a?(Numeric) && (options[:width] - minimum).abs < Prawn::FLOAT_PRECISION then :told
+        elsif options[:width] == :fit && options[:min_width] && (options[:min_width] - minimum).abs < Prawn::FLOAT_PRECISION then :min_width
+        elsif options[:width] == :fit then :content
+        else :block
+        end
+        [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
+      end
+
+      def column_need(kind, minimum)
+        points = minimum.to_f.round(1)
+        case kind
+        when :told then "is told #{points} pt"
+        when :min_width then "is held at #{points} pt by its min_width"
+        when :block then "is set to #{points} pt in the table's block"
+        when :fixed then "is #{points} pt wide"
+        else "takes #{points} pt at least"
         end
       end
 
       def column_fix(kind, names, more)
-        listed = names.map(&:inspect).join(" and ")
+        listed = sentence(names)
         case kind
-        when :told then "give #{listed} #{(names.size > 1) ? "narrower widths" : "a narrower width"}"
-        when :fit
-          bounded = names.any? { @columns[_1][:min_width] }
-          "drop width: :fit#{" and min_width" if bounded} from #{listed} so #{(names.size > 1) ? "their" : "its"} cells wrap"
+        when :told, :fixed then "give #{listed} #{(names.size > 1) ? "narrower widths" : "a narrower width"}"
+        when :min_width then "lower the min_width of #{listed}"
+        when :block then "narrow #{listed} in the table's block"
         else "give the cells a smaller size or less padding#{", or the table fewer columns" if more}"
         end
+      end
+
+      # "a, b and c".
+      def sentence(words)
+        (words.size > 1) ? "#{words[0..-2].join(", ")} and #{words.last}" : words.first.to_s
+      end
+
+      # The width needed and the box's, rounded apart: never "needs 540.0 pt, its box has 540.0 pt".
+      def distinct_points(needed, width)
+        digits = (1..4).find { needed.round(_1) > width.round(_1) } || 4
+        [needed.to_f.round(digits), width.to_f.round(digits)]
       end
 
       # Unless filling its width, the table keeps its columns at their natural widths.
