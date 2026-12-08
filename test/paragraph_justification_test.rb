@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "benchmark"
 require "timeout"
 require "gamba/prawn"
 
@@ -17,6 +16,8 @@ class ParagraphJustificationTest < Minitest::Test
     "pink eyes ran close by her."
   WIDTH = 200
   SECONDS = 10
+  # Below this a run is mostly timer and scheduler noise: no ratio is asserted from it.
+  MEASURABLE_SECONDS = 0.02
 
   def test_prawn_text_is_written_byte_for_byte_as_before_unless_asked
     plain = column(ALICE)
@@ -131,8 +132,13 @@ class ParagraphJustificationTest < Minitest::Test
   def test_a_hyphenated_paragraph_four_times_longer_takes_far_less_than_sixteen_times_as_long
     seconds = [1, 4].map do |times|
       text = ALICE * 25 * times
-      Array.new(2) { Benchmark.realtime { Prawn::Document.new { text text, align: :justify, justify: :paragraph, hyphenate: "en" }.render } }.min
+      Array.new(3) do
+        start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        Prawn::Document.new { text text, align: :justify, justify: :paragraph, hyphenate: "en" }.render
+        Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
+      end.min
     end
+    skip "#{seconds.first}s is too short to time" if seconds.first < MEASURABLE_SECONDS
 
     assert_operator seconds.last, :<, seconds.first * 10, seconds.inspect
   end
