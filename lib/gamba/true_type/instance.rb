@@ -31,6 +31,8 @@ module Gamba
       HAS_X_AND_Y_SCALE = 0x0040
       HAS_TWO_BY_TWO = 0x0080
       HAS_INSTRUCTIONS = 0x0100
+      SCALED_COMPONENT_OFFSET = 0x0800
+      UNSCALED_COMPONENT_OFFSET = 0x1000
       # Tuple variation flags (OpenType 'gvar' table).
       SHARED_POINT_NUMBERS = 0x8000
       TUPLE_COUNT_MASK = 0x0FFF
@@ -44,6 +46,11 @@ module Gamba
       DELTAS_ARE_LONGS = 0xC0
       # Components of components: fonts nest two or three deep, a crafted one would recurse until the stack ends.
       MAXIMUM_COMPONENT_DEPTH = 16
+      # Point numbers are 16-bit: a composite whose components add up to more cannot be matched point to point.
+      MAXIMUM_COMPOSITE_POINTS = 65_535
+      # Points moved per glyph, summed over the variations that apply: a large glyph of an honest font moves a few
+      # thousand points under some 100 variations; a crafted one, 65,536 points under 4,095, would take minutes.
+      MAXIMUM_DELTA_WORK = 1_000_000
 
       attr_reader :coordinates, :named
 
@@ -70,6 +77,7 @@ module Gamba
         @gvar = file.table("gvar")
         @hvar = file.table("HVAR")
         @outline_by_glyph = {}
+        @scalar_by_shared_tuple = {}
       end
 
       # The instance's glyph, as glyf stores it: its outline moved to this position, without instructions.
@@ -86,7 +94,8 @@ module Gamba
         if @hvar
           hvar_advance_widths(default_widths)
         else
-          Array.new(@file.glyph_count) { |glyph| outline(glyph).fetch(:advance) }
+          # Each glyph's outline is moved for its advance, so only those asked for are.
+          Hash.new { |_widths, glyph| outline(glyph).fetch(:advance) if glyph.is_a?(Integer) && glyph.between?(0, @file.glyph_count - 1) }
         end
       end
 
@@ -156,6 +165,9 @@ module Gamba
       def apply_avar(normalized)
         avar = @file.table("avar")
         return normalized.map { to_f2dot14(_1) } unless avar
+
+        version = avar.unpack1("n")
+        raise Error, "avar version #{version} is not supported: only version 1's segment maps are" unless version == 1
 
         axis_count = avar.unpack1("@6 n")
         raise Error, "Malformed font: its avar table maps #{axis_count} axes, its fvar declares #{@axes.size}" unless axis_count == @axes.size
@@ -229,7 +241,7 @@ module Gamba
 
       def empty_outline(glyph)
         deltas = glyph_deltas(glyph, [], [])
-        {data: "".b, x_min: 0, advance: phantom_advance(glyph, 0, deltas, 0)}
+        {data: "".b, x_min: 0, advance: phantom_advance(glyph, 0, deltas, 0), points: []}
       end
 
       def simple_outline(glyph, data, contour_count)
@@ -244,7 +256,7 @@ module Gamba
         ys = ys.each_index.map { |index| (ys[index] + deltas[index][1] + 0.5).floor }
         bounds = point_count.zero? ? [0, 0, 0, 0] : [xs.min, ys.min, xs.max, ys.max]
         encoded = encode_simple(contour_count, end_points, flags, xs, ys, bounds)
-        {data: encoded, x_min: bounds[0], advance: phantom_advance(glyph, x_min, deltas, point_count), bounds:}
+        {data: encoded, x_min: bounds[0], advance: phantom_advance(glyph, x_min, deltas, point_count), bounds:, points: xs.zip(ys)}
       end
 
       # Flags, then x coordinates, then y coordinates, each stored as a difference from the point before.
@@ -314,12 +326,13 @@ module Gamba
         end
       end
 
-      # Each component's offset is a point that moves; its bounds are those of its moved components.
+      # Each component's offset is a point that moves. Its bounds are those of its components' points, transformed and
+      # moved, as fontTools computes them.
       def composite_outline(glyph, data, depth)
         components = read_components(data)
         offsets = components.map { |component| component[:flags].anybits?(ARGUMENTS_ARE_XY_VALUES) ? component[:arguments] : [0, 0] }
         deltas = glyph_deltas(glyph, nil, offsets)
-        bounds = nil
+        points = []
         encoded = data.byteslice(0, 10)
         components.each_with_index do |component, index|
           flags = component[:flags] & ~HAS_INSTRUCTIONS
@@ -331,14 +344,20 @@ module Gamba
 
             flags |= ARGUMENTS_ARE_WORDS unless arguments.all? { _1.between?(-128, 127) }
           end
-          encoded << [flags, component[:glyph]].pack("n2")
-          encoded << arguments.pack(argument_directive(flags))
-          encoded << component[:transform]
-          bounds = union(bounds, component_bounds(component, arguments, flags, depth))
+          points.concat(component_points(component, flags, arguments, points, depth))
+          raise Error, "a composite glyph holds more than #{MAXIMUM_COMPOSITE_POINTS} points" if points.size > MAXIMUM_COMPOSITE_POINTS
+
+          encoded << [flags, component[:glyph]].pack("n2") << arguments.pack(argument_directive(flags)) << component[:transform]
         end
-        bounds ||= [0, 0, 0, 0]
+        bounds = [0, 0, 0, 0]
+        unless points.empty?
+          xs, ys = points.transpose
+          bounds = [xs.min, ys.min, xs.max, ys.max].map! { (_1 + 0.5).floor }
+        end
+        raise Error, "a moved composite glyph reaches past 32,767 units" unless bounds.all? { _1.between?(-32_768, 32_767) }
+
         encoded[2, 8] = bounds.pack("s>4")
-        {data: encoded, x_min: bounds[0], advance: phantom_advance(glyph, data.unpack1("@2 s>"), deltas, components.size), bounds:}
+        {data: encoded, x_min: bounds[0], advance: phantom_advance(glyph, data.unpack1("@2 s>"), deltas, components.size), bounds:, points:}
       end
 
       def read_components(data)
@@ -374,18 +393,23 @@ module Gamba
         directives[flags.anybits?(ARGUMENTS_ARE_WORDS) ? 0 : 1]
       end
 
-      # The moved component's bounds, scaled and offset: the corners of its box, transformed.
-      def component_bounds(component, arguments, flags, depth)
-        bounds = instanced_outline(component[:glyph], depth + 1)[:bounds]
-        return unless bounds
-
+      # The component's moved points, transformed, then offset: by its arguments, scaled too when its flags say so, or
+      # so that its point matches the composite's point they name.
+      def component_points(component, flags, arguments, composite_points, depth)
         a, b, c, d = transform_matrix(flags, component[:transform])
-        x_offset, y_offset = flags.anybits?(ARGUMENTS_ARE_XY_VALUES) ? arguments : [0, 0]
-        corners = [[bounds[0], bounds[1]], [bounds[0], bounds[3]], [bounds[2], bounds[1]], [bounds[2], bounds[3]]].map do |x, y|
-          [((a * x) + (c * y) + x_offset + 0.5).floor, ((b * x) + (d * y) + y_offset + 0.5).floor]
+        transformed = instanced_outline(component[:glyph], depth + 1).fetch(:points).map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
+        if flags.anybits?(ARGUMENTS_ARE_XY_VALUES)
+          x_offset, y_offset = arguments
+          x_offset, y_offset = (a * x_offset) + (c * y_offset), (b * x_offset) + (d * y_offset) if flags.anybits?(SCALED_COMPONENT_OFFSET) && flags.nobits?(UNSCALED_COMPONENT_OFFSET)
+        else
+          composite_point = composite_points[arguments[0]]
+          component_point = transformed[arguments[1]]
+          raise Error, "a component matches its point #{arguments[1]} to point #{arguments[0]}, and one does not exist" unless composite_point && component_point
+
+          x_offset = composite_point[0] - component_point[0]
+          y_offset = composite_point[1] - component_point[1]
         end
-        xs, ys = corners.transpose
-        [xs.min, ys.min, xs.max, ys.max]
+        transformed.map { |x, y| [x + x_offset, y + y_offset] }
       end
 
       def transform_matrix(flags, transform)
@@ -395,13 +419,6 @@ module Gamba
         elsif flags.anybits?(HAS_TWO_BY_TWO) then values
         else [1, 0, 0, 1]
         end
-      end
-
-      def union(bounds, other)
-        return bounds unless other
-        return other unless bounds
-
-        [[bounds[0], other[0]].min, [bounds[1], other[1]].min, [bounds[2], other[2]].max, [bounds[3], other[3]].max]
       end
 
       # The phantom points, after the outline's: the first at x_min - lsb, the second an advance to its right.
@@ -419,7 +436,11 @@ module Gamba
       def glyph_deltas(glyph, end_points, points)
         total = points.size + PHANTOM_POINT_COUNT
         deltas = Array.new(total) { [0.0, 0.0] }
+        work = 0
         each_tuple(glyph, total) do |scalar, point_numbers, x_deltas, y_deltas|
+          work += total
+          raise Error, "its variations move more than #{MAXIMUM_DELTA_WORK} points" if work > MAXIMUM_DELTA_WORK
+
           tuple_deltas = Array.new(total)
           point_numbers.each_with_index do |point, index|
             tuple_deltas[point] = [x_deltas[index], y_deltas[index]] if point < total
@@ -457,14 +478,15 @@ module Gamba
             ends = read_tuple(data, position + (@axes.size * 2))
             position += @axes.size * 4
           end
-          [size, peaks, starts, ends, index.anybits?(PRIVATE_POINT_NUMBERS)]
+          shared_index = index & TUPLE_INDEX_MASK if index.nobits?(EMBEDDED_PEAK_TUPLE | INTERMEDIATE_REGION)
+          [size, peaks, starts, ends, index.anybits?(PRIVATE_POINT_NUMBERS), shared_index]
         end
         position = data_offset
         shared_points, position = read_point_numbers(data, position, total) if count_and_flags.anybits?(SHARED_POINT_NUMBERS)
-        tuples.each do |size, peaks, starts, ends, private_points|
+        tuples.each do |size, peaks, starts, ends, private_points, shared_index|
           tuple_data = data.byteslice(position, size) || "".b
           position += size
-          tuple_scalar = scalar(peaks, starts, ends)
+          tuple_scalar = shared_index ? (@scalar_by_shared_tuple[shared_index] ||= scalar(peaks, nil, nil)) : scalar(peaks, starts, ends)
           next if tuple_scalar.zero?
 
           point_numbers, tuple_position = private_points ? read_point_numbers(tuple_data, 0, total) : [shared_points || (0...total).to_a, 0]
@@ -562,20 +584,22 @@ module Gamba
       end
 
       # Points a variation leaves out move with their neighbours on the contour: interpolated between the two
-      # nearest points it moves when between them, shifted like the nearest one otherwise.
+      # nearest points it moves when between them, shifted like the nearest one otherwise. One walk per contour, from
+      # each moved point to the next, around.
       def interpolate_untouched(tuple_deltas, end_points, points)
         start = 0
         end_points.each do |finish|
-          contour = (start..finish).to_a
-          touched = contour.select { tuple_deltas[_1] }
+          touched = (start..finish).select { tuple_deltas[_1] }
           if touched.size == 1
-            contour.each { tuple_deltas[_1] ||= tuple_deltas[touched.first] }
+            (start..finish).each { tuple_deltas[_1] ||= tuple_deltas[touched.first] }
           elsif touched.size > 1
-            untouched = contour.reject { tuple_deltas[_1] }
-            untouched.each do |point|
-              previous = touched.reverse.find { _1 < point } || touched.last
-              following = touched.find { _1 > point } || touched.first
-              tuple_deltas[point] = Array.new(2) { |axis| interpolate(points, tuple_deltas, point, previous, following, axis) }
+            touched.each_with_index do |previous, index|
+              following = touched[(index + 1) % touched.size]
+              point = (previous == finish) ? start : previous + 1
+              until point == following
+                tuple_deltas[point] = Array.new(2) { |axis| interpolate(points, tuple_deltas, point, previous, following, axis) }
+                point = (point == finish) ? start : point + 1
+              end
             end
           end
           start = finish + 1
@@ -655,18 +679,31 @@ module Gamba
       end
 
       def item_delta(offset, inner, region_scalars)
-        item_count, word_count, region_count = @hvar.unpack("@#{offset} n3")
+        item_count, region_indices, row_size, directive = item_variation_data(offset, region_scalars.size)
         return 0.0 if inner >= item_count
 
-        long = word_count.anybits?(0x8000)
-        word_count &= 0x7FFF
-        region_indices = @hvar.unpack("@#{offset + 6} n#{region_count}")
-        row_size = long ? (word_count * 4) + ((region_count - word_count) * 2) : (word_count * 2) + (region_count - word_count)
-        directive = long ? "l>#{word_count} s>#{region_count - word_count}" : "s>#{word_count} c#{region_count - word_count}"
-        deltas = @hvar.unpack("@#{offset + 6 + (region_count * 2) + (inner * row_size)} #{directive}")
-        raise Error, "Malformed font: its HVAR deltas run past the table" if deltas.any?(nil) || region_indices.any?(nil)
+        deltas = @hvar.unpack("@#{offset + 6 + (region_indices.size * 2) + (inner * row_size)} #{directive}")
+        raise Error, "Malformed font: its HVAR deltas run past the table" if deltas.any?(nil)
 
-        deltas.zip(region_indices).sum { |delta, region| delta * region_scalars.fetch(region) { raise Error, "Malformed font: HVAR region #{region} missing" } }
+        deltas.zip(region_indices).sum { |delta, region| delta * region_scalars[region] }
+      end
+
+      # An ItemVariationData's header, read once: its item count, the regions its columns refer to, and how to read a
+      # row of deltas, words (or longs) first.
+      def item_variation_data(offset, region_count_in_list)
+        (@item_variation_data_by_offset ||= {})[offset] ||= begin
+          item_count, word_count, region_count = @hvar.unpack("@#{offset} n3")
+          long = word_count.to_i.anybits?(0x8000)
+          word_count &= 0x7FFF
+          raise Error, "Malformed font: its HVAR deltas have #{word_count} word columns of #{region_count}" if word_count > region_count
+
+          region_indices = @hvar.unpack("@#{offset + 6} n#{region_count}")
+          raise Error, "Malformed font: its HVAR deltas name a region its list lacks" unless region_indices.all? { _1&.< region_count_in_list }
+
+          row_size = long ? (word_count * 4) + ((region_count - word_count) * 2) : (word_count * 2) + (region_count - word_count)
+          directive = long ? "l>#{word_count} s>#{region_count - word_count}" : "s>#{word_count} c#{region_count - word_count}"
+          [item_count, region_indices, row_size, directive]
+        end
       end
     end
   end

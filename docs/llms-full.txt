@@ -885,7 +885,7 @@ document.style :default, font: "Inter"
 document.text "Heading in bold", weight: :bold
 ```
 
-Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`) and the variations of its GPOS kerning stay the default instance’s. Variable fonts with CFF 2 outlines are not read.
+Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`) and the variations of its GPOS kerning stay the default instance’s. Variable fonts with CFF 2 outlines, and those whose `avar` is version 2, raise saying so.
 
 #### Colour emoji
 
