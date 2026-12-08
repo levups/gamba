@@ -135,6 +135,7 @@ module Gamba
         @glyph_count = file.glyph_count
         @lookups_by_feature = @table ? read_features : {}
         read_glyph_classes(file.table("GDEF")) if usable?
+        @ligature_stage_lookups = LIGATURE_STAGES.flat_map { |features| features.flat_map { @lookups_by_feature.fetch(_1, []) }.uniq }
       end
 
       def usable?
@@ -147,17 +148,18 @@ module Gamba
         code_points = sort_harakat(code_points)
         forms = self.class.forms(code_points, before, after)
         buffer = code_points.each_with_index.map { |code_point, index| [glyph_by_code[code_point], code_point, forms[index]] }
-        FORM_FEATURES.each do |feature|
-          @lookups_by_feature.fetch(feature, []).each do |lookup|
-            buffer.each { |item| substitute(item, lookup) if item[2] == feature }
-          end
+        # Single substitutions change one glyph each: a letter can take its form's lookups one after the other.
+        buffer.each do |item|
+          @lookups_by_feature[item[2]]&.each { |lookup| substitute(item, lookup) } if item[2]
         end
-        LIGATURE_STAGES.each do |features|
-          features.flat_map { @lookups_by_feature.fetch(_1, []) }.uniq.each do |lookup|
-            (lookup.type == SINGLE_SUBSTITUTION) ? buffer.each { substitute(_1, lookup) } : ligate(buffer, lookup)
-          end
+        glyphs = buffer.to_h { [_1[0], true] }
+        @ligature_stage_lookups.each do |lookup|
+          next unless lookup.substitutes.each_key.any? { glyphs.key?(_1) }
+
+          (lookup.type == SINGLE_SUBSTITUTION) ? buffer.each { substitute(_1, lookup) } : ligate(buffer, lookup)
+          glyphs = buffer.to_h { [_1[0], true] }
         end
-        buffer.map { |glyph, codes, _form| [glyph, codes] }
+        buffer.each { |item| item.pop }
       end
 
       private
@@ -172,10 +174,8 @@ module Gamba
       end
 
       def substitute(item, lookup)
-        return if ignored?(item[0], lookup)
-
         glyph = lookup.substitutes[item[0]]
-        item[0] = glyph if glyph
+        item[0] = glyph if glyph && !ignored?(item[0], lookup)
       end
 
       # Each ligature replaces its first component; the marks a lookup skips between components stay after it.
@@ -183,8 +183,9 @@ module Gamba
         index = 0
         while index < buffer.size
           item = buffer[index]
-          unless ignored?(item[0], lookup)
-            lookup.substitutes.fetch(item[0], []).each do |components, ligature|
+          ligatures = lookup.substitutes[item[0]]
+          if ligatures && !ignored?(item[0], lookup)
+            ligatures.each do |components, ligature|
               positions = component_positions(buffer, index, components, lookup)
               next unless positions
 
