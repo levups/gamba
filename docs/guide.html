@@ -29,6 +29,7 @@
   <nav class="site-nav" aria-label="Site">
     <a class="brand" href="./">Gamba</a>
     <a href="guide.html" aria-current="page">Guide</a>
+    <a href="reference.html">Reference</a>
     <a href="migration.html">Migration</a>
     <a href="compatibility.html">Compatibility</a>
     <a href="benchmarks.html">Benchmarks</a>
@@ -236,7 +237,7 @@
   <span class="n">gamba</span> <span class="p">{</span> <span class="o">|</span><span class="n">document</span><span class="o">|</span> <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"A first native block"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">18</span><span class="p">,</span> <span class="ss">weight: :bold</span> <span class="p">}</span>
   <span class="n">text</span> <span class="s2">"More existing code"</span>
 <span class="k">end</span></code></pre>
-        <p>The other way round, <code>document.prawn</code> is the <code>Prawn::Document</code> underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: <code>test/contract/gamba.yml</code> lists every public method with its signature.</p>
+        <p>The other way round, <code>document.prawn</code> is the <code>Prawn::Document</code> underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: <code>test/contract/gamba.yml</code> lists every public method with its signature, and the <a href="reference.html">reference</a> shows each one with its options and what an example of it draws.</p>
         <h3 id="from-prawn">From Prawn code</h3>
         <p>The <a href="migration.html">migration page</a> takes one invoice through three stages, each useful alone: switching the gem, native blocks inside the existing document, then the document written natively, with its size and render time at each. Call by call, Prawn’s API maps to the native one like this:</p>
       </div>

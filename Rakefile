@@ -38,6 +38,16 @@ namespace :docs do
     ruby "script/highlight_docs.rb", "--check"
   end
 
+  desc "Write docs/reference.html and its images from script/reference.yml and the code"
+  task :reference do
+    ruby "-Ilib", "script/reference_docs.rb"
+  end
+
+  desc "Fail if docs/reference.html or one of its images is out of date"
+  task "reference:check" do
+    ruby "-Ilib", "script/reference_docs.rb", "--check"
+  end
+
   desc "Write docs/llms.txt and docs/llms-full.txt from docs/*.html and the README"
   task :llms do
     ruby "script/llms_docs.rb"
