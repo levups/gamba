@@ -13,7 +13,7 @@ module Gamba
 
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
-      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts
+      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts to
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
@@ -22,7 +22,11 @@ module Gamba
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
+      destination = options.delete(:to)
+      raise ArgumentError, "to: is given to Gamba.document, not to a document of Prawn's code" if prawn && destination
+
       @prawn = prawn || Prawn::Document.new(options)
+      @prawn.__send__(:stream_to, destination) if destination
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
     end
@@ -124,6 +128,30 @@ module Gamba
 
     def to_s
       prawn.render
+    end
+
+    # Writes what is left of a document given to: (Gamba.document(to:) does it after its block): the last page,
+    # the fonts, the page tree and the outline. A file name gets its file only then.
+    def close
+      closed = false
+      begin
+        place_kept
+        @prawn.__send__(:close_stream)
+        closed = true
+      ensure
+        abandon unless closed || !@prawn.streaming?
+      end
+      self
+    end
+
+    # Stops writing a document given to: and leaves the rest out: a file name keeps the file it had, or gets none,
+    # and an IO keeps the incomplete file written to it so far. Gamba.document(to:) does it when its block raises or
+    # is left early; without a block, call it where close will not be reached. Nothing happens once closed.
+    def abandon
+      raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless @prawn.streaming?
+
+      @prawn.__send__(:abandon_stream)
+      self
     end
 
     # Writes the file to an IO, anything answering write (a File, a socket, a Rack stream), or a file name, in pieces:

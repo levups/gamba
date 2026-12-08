@@ -4,6 +4,7 @@ module Gamba
   module Prawn
     class Document
       include Internals
+      include Streaming
       include Graphics
       include Text
       include TransformationStack
@@ -80,7 +81,13 @@ module Gamba
         (block.arity < 1) ? instance_eval(&block) : yield(self)
       end
 
+      # A document written as it is built writes the page it leaves.
       def start_new_page(options = {})
+        open_new_page(options)
+        write_finished_pages if @stream.is_a?(Streaming::Stream)
+      end
+
+      private def open_new_page(options)
         close_marks_on_page
         last_page = page
         page_options = {size: options[:size] || last_page&.size, layout: options[:layout] || last_page&.layout, margins: last_page&.margins&.dup,
@@ -122,6 +129,8 @@ module Gamba
       def delete_page(index)
         return false if index.abs > pages.count - 1
 
+        refuse_written_page((index % pages.count) + 1, "delete_page deletes")
+
         pages.delete_at(index)
         pages_reference.data[:Kids].delete_at(index)
         pages_reference.data[:Count] -= 1
@@ -134,6 +143,7 @@ module Gamba
       end
 
       def go_to_page(page_number)
+        refuse_written_page(page_number, "go_to_page goes back to")
         close_marks_on_page
         @page_number = page_number
         @page = pages[page_number - 1]
@@ -166,6 +176,7 @@ module Gamba
       end
 
       def render(*arguments)
+        refuse_when_streaming("render", "its pages are written as it is built, and it is complete once closed")
         output = arguments.first
         run_repeaters
         pdf = render_document
@@ -180,6 +191,7 @@ module Gamba
 
       # Writes the file in pieces, never whole in memory: the same bytes as render. Returns the size written.
       def render_file(filename)
+        refuse_when_streaming("render_file", "its pages are written as it is built, and it is complete once closed")
         render_to(filename)
       end
 
@@ -264,6 +276,7 @@ module Gamba
 
       # The file written in pieces to an IO, anything answering write, or a file name: see render_document.
       def render_to(destination)
+        refuse_when_streaming("write", "its pages are written as it is built, and it is complete once closed")
         run_repeaters
         render_document(destination)
       end

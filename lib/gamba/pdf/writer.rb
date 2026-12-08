@@ -19,14 +19,18 @@ module Gamba
 
         # unpacked: objects written outside the object stream, such as a signature whose bytes are patched once the file
         # is written.
-        def initialize(objects:, root:, info:, version:, trailer: {}, encryption: nil, identified: false, unpacked: [])
+        # streaming: the document is written while it is built (see #start), its objects not all known yet.
+        def initialize(objects:, root:, info:, version:, trailer: {}, encryption: nil, identified: false, unpacked: [], streaming: false)
+          raise ArgumentError, "an encrypted document is written once whole: its keys hash the file identifier" if streaming && encryption
+
           @objects = objects
           @unpacked = unpacked
           @root = root
           @info = info
           @version = [version, MINIMUM_VERSION].max
           @trailer = trailer
-          return unless encryption || identified
+          @identified_at_finish = streaming && identified
+          return if streaming || !(encryption || identified)
 
           file_identifier = PDF::Core::ByteString.new(document_digest(encryption&.identifier_secret))
           @trailer = trailer.merge(ID: [file_identifier, file_identifier])
@@ -44,13 +48,49 @@ module Gamba
         # a Rack stream), and returns it: each stream goes out as soon as it is compressed, and the file is never held
         # whole in memory.
         def call(destination = nil)
+          start(destination)
+          finish
+          destination || @output
+        end
+
+        # A document written while it is built: start writes the header, write_finished the objects nothing will change
+        # again, as pages end, and finish the rest, then the cross-reference stream. The file identifier, which a
+        # PDF/A or a PDF/UA file has, is then a digest of the bytes written before it; an encrypted document, whose
+        # keys need it first, is never written this way.
+        def start(destination)
           @destination = destination
           @output = destination ? nil : +"".b
           @offset = 0
+          @location_by_identifier = {}
+          @digest = Digest::MD5.new if @identified_at_finish
           emit("%PDF-#{version}\n".b << BINARY_MARKER)
-          location_by_identifier = {}
+          self
+        end
 
-          stream_objects, packed_objects = objects.partition(&:stream?)
+        # Streams are written one by one and their bytes released; the other objects are packed in the object stream
+        # given, a reference made for it among the document's objects, and released.
+        def write_finished(streams, packed, object_stream)
+          streams.each do |reference|
+            @location_by_identifier[reference.identifier] = [1, @offset]
+            emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
+            reference.stream = nil
+          end
+          return if packed.empty?
+
+          @location_by_identifier[object_stream.identifier] = [1, @offset]
+          emit_object_stream(object_stream.identifier, packed, @location_by_identifier)
+          packed.each { _1.data = nil }
+        end
+
+        # Writes the objects not written yet, then the cross-reference stream. version, when given, is the one the
+        # document came to need after the header was written, which the catalog then states (ISO 32000-1 §7.7.2).
+        def finish(version: nil)
+          if version && version > self.version
+            root.data[:Version] = :"#{version}"
+            @version = version
+          end
+          location_by_identifier = @location_by_identifier
+          stream_objects, packed_objects = objects.reject { location_by_identifier.key?(_1.identifier) }.partition(&:stream?)
           stream_objects.each do |reference|
             location_by_identifier[reference.identifier] = [1, @offset]
             emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
@@ -80,8 +120,12 @@ module Gamba
 
           cross_reference_identifier = object_stream_identifier + 1
           location_by_identifier[cross_reference_identifier] = [1, @offset]
+          if @digest
+            file_identifier = PDF::Core::ByteString.new(@digest.digest)
+            @trailer = trailer.merge(ID: [file_identifier, file_identifier])
+          end
           emit_cross_reference_stream(cross_reference_identifier, location_by_identifier)
-          destination || @output
+          @destination
         end
 
         private
@@ -126,6 +170,7 @@ module Gamba
 
         def emit(bytes)
           @offset += bytes.bytesize
+          @digest&.update(bytes)
           @destination ? @destination.write(bytes) : @output << bytes
         end
 

@@ -92,6 +92,11 @@ module Gamba
 
       private
 
+      # The font set, nil until one is, and the size: what set_font takes back.
+      def font_settings
+        [@font, @font_size]
+      end
+
       def width_of_string(string, options = {})
         font_metric_cache.width_of(string, options)
       end
@@ -256,6 +261,12 @@ module Gamba
 
         character_count = @document.font.character_count(encoded_string)
         character_count.positive? ? width + (character_spacing * (character_count - 1)) : width
+      end
+
+      # Forgets the widths of each table grown past limit strings, in place: a document written as it is built
+      # (Gamba.document(to:)) measures new words on every page, and keeps its memory flat.
+      def trim(limit)
+        @width_by_string_by_settings.each_value { |tables| tables.each_value { _1.clear if _1.size > limit } }
       end
 
       private

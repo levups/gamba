@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
-# Peak memory of a long report, written whole (`to_s`, then the bytes to a file) and in pieces (`write`), each in a
-# fresh process: `bundle exec ruby [--yjit] bench/stream.rb [PAGES...]`, 1,000, 5,000 and 10,000 pages unless told.
+# Peak memory of a long report, written whole (`to_s`, then the bytes to a file), in pieces once built (`write`), and
+# page by page as it is built (`stream`, Gamba.document(to:)), each in a fresh process:
+# `bundle exec ruby [--yjit] bench/stream.rb [PAGES...]`, 1,000, 5,000 and 10,000 pages unless told.
 # Peak memory varies from one process to the next: run it twice before reading a gap of a few megabytes.
 
 require "json"
@@ -20,7 +21,8 @@ CHILD = <<~RUBY
   mode, pages, path = ARGV
   data = File.expand_path("corpus/cache/prawn/data", Dir.pwd)
   started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  document = Gamba.document do |document|
+  options = (mode == "stream") ? {to: path} : {}
+  document = Gamba.document(**options) do |document|
     document.register_font "DejaVuSans", normal: "\#{data}/fonts/DejaVuSans.ttf", bold: "\#{data}/fonts/DejaVuSans-Bold.ttf"
     document.style :default, font: "DejaVuSans", size: 9
     document.footer { |footer, page| footer.text "Page \#{page.number} of \#{page.total}", align: :right, size: 8 }
@@ -30,7 +32,10 @@ CHILD = <<~RUBY
       document.page_break
     end
   end
-  (mode == "write") ? document.write(path) : File.binwrite(path, document.to_s)
+  case mode
+  when "write" then document.write(path)
+  when "to_s" then File.binwrite(path, document.to_s)
+  end
   seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
   peak = File.exist?("/proc/self/status") ? Integer(File.read("/proc/self/status")[/VmHWM:\\s+(\\d+) kB/, 1]) * 1024 : nil
   puts JSON.generate(seconds: seconds.round(2), bytes: File.size(path), peak:)
@@ -45,13 +50,13 @@ Dir.mktmpdir do |directory|
   child = File.join(directory, "child.rb")
   File.write(child, CHILD)
   PAGES.each do |pages|
-    %w[to_s write].each do |mode|
+    %w[to_s write stream].each do |mode|
       path = File.join(directory, "#{mode}.pdf")
       command = [*TIME_COMMAND, RbConfig.ruby, *yjit, "-I", File.expand_path("../lib", __dir__), child, mode, pages.to_s, path]
       output, report, status = Open3.capture3(*command, chdir: File.expand_path("..", __dir__))
       abort report unless status.success?
       result = JSON.parse(output.lines.last)
-      puts format("%6d pages  %-5s  %7.1f MB peak  %6.1f s  %6.1f MB file", pages, mode, peak_megabytes(result, report), result["seconds"], result["bytes"] / 1_048_576.0)
+      puts format("%6d pages  %-6s  %7.1f MB peak  %6.1f s  %6.1f MB file", pages, mode, peak_megabytes(result, report), result["seconds"], result["bytes"] / 1_048_576.0)
     end
   end
 end

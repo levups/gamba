@@ -31,6 +31,8 @@ module Gamba
       MalformedPDF = Class.new(StandardError)
       NameTaken = Class.new(StandardError)
       NotOnPage = Class.new(StandardError)
+      # A document written as it is built (Gamba.document(to:)) cannot go back to a page it has written.
+      PageWritten = Class.new(StandardError)
       RequiredOption = Class.new(StandardError)
       UndefinedObjectName = Class.new(StandardError)
       UnknownFont = Class.new(StandardError)

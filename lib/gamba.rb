@@ -91,6 +91,7 @@ require_relative "gamba/invoice/xml_reader"
 require_relative "gamba/tagging"
 require_relative "gamba/pdf_a/srgb_profile"
 require_relative "gamba/document/internals"
+require_relative "gamba/document/streaming"
 require_relative "gamba/document/bounding_box"
 require_relative "gamba/document/span"
 require_relative "gamba/document/column_box"
@@ -142,9 +143,22 @@ module Gamba
 
   # A document written with Gamba's own API: Gamba.document(page_size: "A4") { |document| document.text "Hello" }.
   # See Gamba::Document::OPTIONS for the options; Prawn's API stays reachable through Gamba::Document#prawn.
+  # With to: (a file name or an IO), each page is written as soon as the next one starts, and the document is closed
+  # after the block: see Gamba::Document#close.
   def self.document(**options)
     document = Document.new(**options)
-    yield document if block_given?
+    return document unless block_given?
+    return document.tap { yield _1 } unless options[:to]
+
+    # Leaving the block any way but its end (an error, break, throw, return) leaves no file behind.
+    closed = false
+    begin
+      yield document
+      document.close
+      closed = true
+    ensure
+      document.abandon unless closed
+    end
     document
   end
 
