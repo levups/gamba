@@ -262,15 +262,23 @@ module Gamba
       # What a container or the document calls: in a tagged document, the box flows or is painted within its
       # structure element (Gamba::Tagging), or as an artifact.
       def flow_tagged(prawn, cursor, left, width)
-        return flow(prawn, cursor, left, width) unless prawn.tagged?
+        overlay = prawn.debug_overlay
+        return overlay.flow(cursor, left, width) { flow_in_structure(prawn, cursor, left, width) } if overlay
 
-        tag(prawn) { flow(prawn, cursor, left, width) }
+        flow_in_structure(prawn, cursor, left, width)
       end
 
       def paint_tagged(prawn, left, top, width, stretched_height = nil)
+        prawn.debug_overlay&.outline(left, top, width, painted_height(prawn, width, stretched_height))
         return paint_stretched(prawn, left, top, width, stretched_height) unless prawn.tagged?
 
         tag(prawn) { paint_stretched(prawn, left, top, width, stretched_height) }
+      end
+
+      # How high the box is drawn at a place its container chose: a container stretched to a line of a grid is as
+      # high as the line.
+      def painted_height(prawn, width, stretched_height)
+        stretched_height || height(prawn, width)
       end
 
       # A box that cannot be split goes to the next page when the rest of this one is too short for it.
@@ -300,6 +308,12 @@ module Gamba
       # given the room it shrinks in.
       def paint_stretched(prawn, left, top, width, stretched_height)
         stretched_height ? paint(prawn, left, top, width, stretched_height) : paint(prawn, left, top, width)
+      end
+
+      def flow_in_structure(prawn, cursor, left, width)
+        return flow(prawn, cursor, left, width) unless prawn.tagged?
+
+        tag(prawn) { flow(prawn, cursor, left, width) }
       end
 
       def check_lang(lang)
@@ -451,6 +465,11 @@ module Gamba
 
         box = laid_out_at(prawn, width)
         box.height - box.descender - trimmed_above(prawn, box, width)
+      end
+
+      # A text given room is drawn shrunk to fit it, or else as high as it is, whatever the line it is on.
+      def painted_height(prawn, width, room)
+        height(prawn, width, room)
       end
 
       # Prawn's text box aligns a text from the top of its first line to the bottom of its last one, but centres
@@ -1225,6 +1244,11 @@ module Gamba
         start = stream.bytesize
         decorate(prawn, left, top, width, height, graphic_state)
         stream.insert(offset, stream.slice!(start..))
+      end
+
+      # Its decoration's height: told, stretched to a line of a grid, its min_height, or else its content's.
+      def painted_height(prawn, width, stretched_height)
+        box_height(prawn, width, stretched_height) || height(prawn, width)
       end
 
       private

@@ -1,0 +1,129 @@
+# frozen_string_literal: true
+
+module Gamba
+  module Layout
+    # What Gamba.document(debug: true) draws over each page when the document is rendered, to see why a layout came
+    # out as it did: the margins, the outline of every box, a box split across pages outlined on each, and the
+    # baseline of every line of text. Boxes report themselves as they are placed; nothing is drawn until render,
+    # so the overlay moves nothing, and without it the document is the same to the byte.
+    class DebugOverlay
+      MARGIN_COLOR = "999999"
+      BOX_COLOR = "e5007d"
+      BASELINE_COLOR = "00a0e6"
+      LINE_WIDTH = 0.5
+      BASELINE_WIDTH = 0.25
+      MARGIN_DASH = 2
+
+      # The part of a flowing box on the page it is on: top is nil until the box goes on, on the next page.
+      Part = Struct.new(:page, :top, :left, :width, :bounds, :within_margins, :cursor, :offset)
+
+      def initialize(prawn)
+        @prawn = prawn
+        @outlines = Hash.new { |outlines, page| outlines[page] = [] }
+        @baselines = Hash.new { |baselines, page| baselines[page] = [] }
+        @parts = []
+      end
+
+      # A box flowing from the cursor: outlined on each page it is on, from where it starts, or the top of its room,
+      # down to the bottom of its room, or where it ends. A box that moves to the next page before drawing anything
+      # is outlined there only.
+      def flow(cursor, left, width)
+        bounds = @prawn.bounds
+        part = Part.new(@prawn.page_number, cursor.y, left, width, bounds, bounds.equal?(@prawn.margin_box), cursor, content_size)
+        @parts.push(part)
+        result = yield
+        resume(part)
+        outline(part.left, part.top, part.width, part.top - cursor.y)
+        result
+      ensure
+        @parts.delete(part)
+      end
+
+      # A box placed whole, at a place its container chose.
+      def outline(left, top, width, height)
+        @outlines[@prawn.page_number] << [left, top, width, height]
+      end
+
+      # A fragment of text drawn from x to the right, its baseline at y, relative to the bounds it is drawn in.
+      def baseline(x, width, y)
+        bounds = @prawn.bounds
+        @baselines[@prawn.page_number] << [bounds.absolute_left + x, bounds.absolute_bottom + y, width]
+      end
+
+      # Called by the document before it leaves the current page: each box flowing on it ends there, at the bottom
+      # of its room.
+      def leaving_page
+        @parts.each do |part|
+          resume(part)
+          next unless part.page == @prawn.page_number
+
+          bottom = bottom_of(part)
+          outline(part.left, part.top, part.width, part.top - bottom) unless empty?(part)
+          part.top = nil
+          part.page = nil
+        end
+      end
+
+      # Drawn once, over what each page holds, as artifacts in a tagged document.
+      def draw
+        return if @drawn
+
+        @drawn = true
+        (1..@prawn.page_count).each do |page_number|
+          @prawn.go_to_page(page_number)
+          @prawn.tag_artifact { @prawn.canvas { draw_page(page_number) } }
+        end
+      end
+
+      private
+
+      # A part goes on, on the page the box is now on, at the top of its room there.
+      def resume(part)
+        return if part.top
+
+        part.page = @prawn.page_number
+        part.top = room(part).absolute_top
+        part.cursor = nil
+      end
+
+      # Nothing drawn yet and the cursor where the part started: the box went to the next page whole.
+      def empty?(part)
+        part.cursor && part.cursor.y == part.top && content_size == part.offset
+      end
+
+      # The margin box is made anew on each page: a box flowing in it flows in the current one.
+      def room(part)
+        part.within_margins ? @prawn.margin_box : part.bounds
+      end
+
+      def bottom_of(part)
+        bounds = room(part)
+        bounds.stretchy? ? @prawn.margin_box.absolute_bottom : bounds.absolute_bottom
+      end
+
+      def content_size
+        @prawn.page.content_stream.bytesize
+      end
+
+      def draw_page(page_number)
+        @prawn.save_graphics_state do
+          @prawn.line_width = LINE_WIDTH
+          draw_margins
+          @prawn.stroke_color = BOX_COLOR
+          @outlines[page_number].each { |left, top, width, height| @prawn.stroke_rectangle([left, top], width, height) }
+          @prawn.line_width = BASELINE_WIDTH
+          @prawn.stroke_color = BASELINE_COLOR
+          @baselines[page_number].each { |x, y, width| @prawn.stroke_horizontal_line(x, x + width, at: y) }
+        end
+      end
+
+      def draw_margins
+        body = @prawn.margin_box
+        @prawn.stroke_color = MARGIN_COLOR
+        @prawn.dash(MARGIN_DASH)
+        @prawn.stroke_rectangle([body.absolute_left, body.absolute_top], body.width, body.height)
+        @prawn.undash
+      end
+    end
+  end
+end

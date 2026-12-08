@@ -33,6 +33,8 @@ module Gamba
       # their default style's.
       attr_accessor :default_font_family
       attr_reader :margins, :y
+      # What Gamba.document(debug: true) draws over the pages at render: Gamba::Layout::DebugOverlay, nil without.
+      attr_accessor :debug_overlay
 
       # Modules every new document extends itself with: a subclass starts with its parent's.
       def self.extensions
@@ -81,6 +83,7 @@ module Gamba
       end
 
       def start_new_page(options = {})
+        @debug_overlay&.leaving_page
         close_marks_on_page
         last_page = page
         page_options = {size: options[:size] || last_page&.size, layout: options[:layout] || last_page&.layout, margins: last_page&.margins&.dup,
@@ -134,6 +137,7 @@ module Gamba
       end
 
       def go_to_page(page_number)
+        @debug_overlay&.leaving_page
         close_marks_on_page
         @page_number = page_number
         @page = pages[page_number - 1]
@@ -172,6 +176,7 @@ module Gamba
           go_to_page(page_number)
           repeaters.each { _1.run(page_number) }
         end
+        @debug_overlay&.draw
         pdf = render_document
         output << pdf if output.respond_to?(:<<)
         pdf

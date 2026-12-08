@@ -96,6 +96,9 @@ document.row(gap: 24, padding: 12, background: "f5f5f5") do |row|
 end
 ```
 
+`Gamba.document(debug: true)` draws the margins, the outline of every box and the baseline of every line over each
+page, to see why a layout came out as it did; it moves nothing.
+
 Code written for Prawn adopts it one block at a time, `gamba { |document| document.text "Total", style: :title }`,
 and `document.prawn` gives a native document all of Prawn's API. A header and a footer are declared once, and know
 their page:
