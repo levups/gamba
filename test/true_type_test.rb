@@ -96,6 +96,21 @@ class TrueTypeTest < Minitest::Test
     end
   end
 
+  # A case of the input fuzzer: one byte of the table directory moves the cmap 108 bytes back, where no Unicode
+  # subtable is found. Prawn's own error stays, and is a TrueType::Error like every other malformed font's.
+  def test_a_cmap_read_from_the_wrong_offset_raises_a_true_type_error
+    bytes = File.binread(File.join(Oracle::ROOT, "test/fixtures/fonts/Twemoji-Subset.ttf"))
+    bytes.setbyte(103, 44)
+    Tempfile.create(["cmap", ".ttf"]) do |file|
+      file.binmode
+      file.write(bytes)
+      file.close
+
+      error = assert_raises(Gamba::TrueType::Error) { Gamba::Prawn::Document.new.font(file.path) }
+      assert_kind_of Gamba::Prawn::Fonts::TTF::NoUnicodeCMap, error
+    end
+  end
+
   def test_a_units_per_em_of_zero_raises
     head = Gamba::TrueType::File.new(File.binread(FONT)).table("head").dup
     head[18, 2] = [0].pack("n")

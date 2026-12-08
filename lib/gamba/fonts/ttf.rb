@@ -8,7 +8,8 @@ module Gamba
       # A TrueType font, measured like Prawn measures it, embedded as one composite font per document: a Type0 font
       # with Identity-H encoding over a subset of the glyphs used.
       class TTF < Font
-        class Error < StandardError
+        # A Gamba::TrueType::Error too, which every other malformed font raises: rescuing either catches it.
+        class Error < Gamba::TrueType::Error
           DEFAULT_MESSAGE = "TTF font error"
 
           def initialize(message = DEFAULT_MESSAGE, font: nil)
