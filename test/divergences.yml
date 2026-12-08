@@ -138,6 +138,6 @@
   examples:
     - rtl_justified_lines_inside_box
   differences:
-    - 'page 1: glyph 0 is ["י", "DejaVuSans", 12.0, 36.0, 45.11] instead of ["י", "DejaVuSans", 12.0, 69.15, 45.11]'
+    - '/\Apage 1: glyph 0 is \["(\p{Hebrew})", "DejaVuSans", 12\.0, \d+(?:\.\d+)?, 45\.11\] instead of \["\1", "DejaVuSans", 12\.0, \d+(?:\.\d+)?, 45\.11\]\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'

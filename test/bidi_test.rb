@@ -234,6 +234,26 @@ class BidiTest < Minitest::Test
     end
   end
 
+  # Character spacing can leave a wrapped line slightly too wide, which justification squeezes with negative word
+  # spacing: the line still spans the box.
+  def test_justified_right_to_left_lines_squeezed_by_character_spacing_fill_the_box
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    %i[rtl auto].each do |direction|
+      lines = recorded_lines do
+        pdf = Prawn::Document.new(page_size: [300, 400], margin: [20, 50, 20, 50])
+        pdf.font FONT
+        pdf.character_spacing(1.5) { pdf.text "שלום עולם זהו טקסט ארוך למדי שנכתב כדי לבדוק יישור " * 3, align: :justify, direction: }
+      end
+
+      assert_operator lines.size, :>, 2
+      lines.each do |_page, text, left, right, box_right, box_left|
+        assert_in_delta box_right, right, 0.01, "#{direction}: #{text}"
+        assert_in_delta box_left, left, 0.01, "#{direction}: #{text}" unless text == lines.last[1]
+      end
+    end
+  end
+
   # Records each line a text box draws: its page, its text, its left and right edges, and those of its box.
   module LineRecorder
     class << self
