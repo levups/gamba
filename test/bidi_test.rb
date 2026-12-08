@@ -145,6 +145,22 @@ class BidiTest < Minitest::Test
     assert_in_delta 0, fragments.first.first, 0.01
   end
 
+  def test_directional_formatting_characters_steer_the_order_but_are_not_drawn
+    controlled = "Say \u202Dשלום\u202C to \u2067עולם\u2069 now\u200F."
+    plain = "Say שלום to עולם now."
+    plain_pieces = drawn(plain)
+    width = @document.width_of(plain) + 0.01
+    pieces = drawn(controlled, width:)
+    font = @document.font
+
+    assert_equal [], pieces.flat_map { _1[1].chars }.reject { font.glyph_present?(_1) }, "no .notdef glyph drawn"
+    assert_equal "Say שלום to םלוע now.", visual(controlled)
+    assert_equal [pieces.first[2]], pieces.map { _1[2] }.uniq, "fits the line the same text fits without them"
+    extent = ->(drawn_pieces) { drawn_pieces.map { _1[0] + @document.width_of(_1[1]) }.max - drawn_pieces.first[0] }
+
+    assert_in_delta extent.call(plain_pieces), extent.call(pieces), 0.01
+  end
+
   def test_a_mirror_image_the_font_lacks_is_not_drawn
     assert_equal "∕אב", visual("בא∕")
     assert_equal ")", Gamba::Bidi.mirror("(")

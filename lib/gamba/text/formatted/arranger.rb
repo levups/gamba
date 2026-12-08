@@ -32,6 +32,7 @@ module Gamba
             @fragments = []
             @unconsumed = []
             @kerning = options[:kerning]
+            @direction = options[:direction]
           end
 
           def space_count
@@ -63,6 +64,8 @@ module Gamba
             @consumed.each do |hash|
               fragment = Fragment.new(hash[:text], hash.except(:text), @document)
               fragment.shaping = @shaping
+              # Measured as drawn: with direction: :auto, without its directional formatting characters.
+              fragment.default_direction = :auto if @direction == :auto
               @fragments << fragment
               measure(fragment)
               @max_line_height = [@max_line_height, fragment.line_height].compact.max
