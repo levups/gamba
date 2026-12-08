@@ -10,8 +10,9 @@ module Gamba
 
           VALID_OPTIONS = (Text::VALID_OPTIONS + %i[
             at height width align valign rotate rotate_around overflow min_font_size disable_wrap_by_char leading
-            character_spacing mode single_line document direction fallback_fonts draw_text_callback hyphenate
+            character_spacing mode single_line document direction fallback_fonts draw_text_callback hyphenate justify
           ]).freeze
+          JUSTIFICATIONS = %i[line paragraph].freeze
           DEFAULT_MINIMUM_FONT_SIZE = 5
           SHRINK_STEP = 0.5
 
@@ -44,6 +45,7 @@ module Gamba
             @width = options[:width] || (@document.bounds.right - @at[0])
             @height = options[:height] || default_height
             @align = options[:align] || ((@direction == :rtl) ? :right : :left)
+            @paragraph_justified = justify_paragraph?(options[:justify])
             @vertical_align = options[:valign] || :top
             @leading = options[:leading] || @document.default_leading
             @character_spacing = options[:character_spacing] || @document.character_spacing
@@ -218,6 +220,15 @@ module Gamba
               end
             end
             formatted_text
+          end
+
+          # justify: :paragraph chooses where the lines of a text aligned :justify break over each whole paragraph;
+          # :line, as Prawn, fills each line in turn.
+          def justify_paragraph?(justify)
+            return @align == :justify if justify == :paragraph
+            return false if justify.nil? || justify == :line
+
+            raise ArgumentError, "justify is #{justify.inspect}#{Gamba::Suggestion.for(justify, JUSTIFICATIONS)}: accepted justifications are #{JUSTIFICATIONS.map(&:inspect).join(", ")}"
           end
 
           # hyphenate: names a language, or true for the document's lang:.

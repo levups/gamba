@@ -140,6 +140,14 @@ table's):
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
 ```
 
+Justified paragraphs broken as TeX breaks them, in both APIs when asked: `justify: :paragraph` chooses the line
+breaks of a text aligned `:justify` over its whole paragraph, so that its spaces stretch, or shrink, about as much on
+every line:
+
+```ruby
+text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, justify: :paragraph, hyphenate: "en"
+```
+
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
 data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
 which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your
@@ -484,9 +492,10 @@ What would move pixels away from Prawn’s stays off unless asked for:
 
 - OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
 - hyphenation, per call: `text "…", hyphenate: "en"`, or per table: `table data, cell_style: {hyphenate: "en"}`;
+- line breaks chosen over the whole paragraph of a justified text: `text "…", align: :justify, justify: :paragraph`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
-[OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
+[OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [Paragraph justification](https://levups.github.io/gamba/guide.html#justification) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
 
 ### Loading and versions
 
@@ -869,6 +878,22 @@ end
 Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it, and a table’s cells through `cell_style: {hyphenate: "en"}` or the cell’s own `hyphenate`. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
 
 Gamba’s own API hyphenates every text in its language when patterns ship for it: its `lang:` (a named style’s included), or else that of the nearest stack, row or grid around it that has one, the `:default` style’s, or the document’s: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text’s own `lang:` has no patterns, or when it has no language at all; a language it takes from around it without patterns leaves it whole. A table hyphenates its cells the same way, in its `lang:` or else its containers’, the `:default` style’s or the document’s, and so does `cells.hyphenate = true` in its block; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
+
+#### Paragraph justification
+
+A justified text fills each line in turn, as Prawn does, and stretches the spaces of a line that holds one word too few. `justify: :paragraph` chooses where its lines break over the whole paragraph instead, as TeX does: a line may end a word earlier, or shrink its spaces by up to a third to hold one more, so that the spaces stretch about as much on every line. It goes well with [hyphenation](https://levups.github.io/gamba/guide.html#hyphenation), which gives it more places to break. It moves words from line to line, so both APIs leave it off unless asked for, per call or in a named style:
+
+```ruby
+Prawn::Document.generate("report.pdf") do
+  text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, justify: :paragraph, hyphenate: "en"
+end
+Gamba.document(lang: "en") do |document|
+  document.style :body, align: :justify, justify: :paragraph
+  document.text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", style: :body
+end
+```
+
+`text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it, and Gamba’s own texts; it does nothing to a text that is not aligned `:justify`, and `justify: :line` is Prawn’s way. A paragraph broken across pages breaks as it would on one page. One holding a word wider than its line fills its lines in turn, which breaks that word. The last line keeps its spaces as they are, since it is not justified.
 
 ### Images
 

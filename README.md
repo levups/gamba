@@ -140,6 +140,14 @@ table's):
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
 ```
 
+Justified paragraphs broken as TeX breaks them, in both APIs when asked: `justify: :paragraph` chooses the line
+breaks of a text aligned `:justify` over its whole paragraph, so that its spaces stretch, or shrink, about as much on
+every line:
+
+```ruby
+text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, justify: :paragraph, hyphenate: "en"
+```
+
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
 data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
 which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your

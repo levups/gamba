@@ -1881,7 +1881,7 @@ module Gamba
 
     # Named text attributes, and what they come to for Prawn once a call's own are added.
     class Styles
-      TEXT_ATTRIBUTES = %i[font size weight italic color align leading line_height inline_format wrap widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
+      TEXT_ATTRIBUTES = %i[font size weight italic color align justify leading line_height inline_format wrap widows orphans keep_with_next role lang overflow min_size hyphenate trim].freeze
       # The span attribute each style of Prawn's inline format comes to.
       INLINE_STYLES = {bold: {weight: :bold}, italic: {italic: true}, underline: {underline: true}}.freeze
       # What Prawn's inline format gives that no span holds: <strikethrough>, <sub>, <sup>, an anchor, a local link.
@@ -1920,9 +1920,17 @@ module Gamba
         raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}"
       end
 
+      def self.check_justify(justify)
+        justifications = Prawn::Text::Formatted::Box::JUSTIFICATIONS
+        return if justify.nil? || justifications.include?(justify)
+
+        raise ArgumentError, "justify is #{justify.inspect}#{Gamba::Suggestion.for(justify, justifications)}: accepted justifications are #{justifications.map(&:inspect).join(", ")}"
+      end
+
       # What a table's columns, header and cells take that a text does too.
       def self.check_cell(options)
         check_align(options[:align])
+        check_justify(options[:justify])
         check_color(:color, options[:color])
         check_color(:background, options[:background])
       end

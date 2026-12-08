@@ -46,13 +46,14 @@ class LayoutTrees
     end
   end
 
-  # One text in four is in English, its words hyphenated.
+  # One text in four is in English, its words hyphenated; half of those are justified, line by line or over the paragraph.
   def text(receiver, indent, parent, inline)
     string = words("t", @random.rand(1..(inline ? 12 : 80)))
     options = text_options(parent, inline)
     if chance(0.25)
       string += " #{Array.new(@random.rand(1..12)) { LONG_WORDS.sample(random: @random) }.join(" ")}"
-      options << ", lang: \"en\"#{", align: :justify" if chance(0.5)}"
+      options << ", lang: \"en\""
+      options << ", align: :justify#{", justify: :paragraph" if chance(0.5)}" if chance(0.5)
     end
     "#{indent}#{receiver}.text #{string.inspect}#{options}\n"
   end

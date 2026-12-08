@@ -11,7 +11,7 @@ module Gamba
         class LineWrap
           # Characters and patterns of one encoding, computed once: Prawn rebuilt them for every line.
           Breaks = Data.define(:soft_hyphen, :zero_width_space, :scan_pattern, :word_division_pattern, :ends_with_break_pattern,
-            :last_word_pattern, :begins_with_break_pattern)
+            :last_word_pattern, :begins_with_break_pattern, :white_space_pattern)
 
           BREAKS_BY_ENCODING = Hash.new do |cache, encoding|
             cache[encoding] = breaks_for(encoding)
@@ -37,13 +37,17 @@ module Gamba
               word_division_pattern: Regexp.union([*["\t", "\n", "\v", "\r", " "].map { _1.encode(encoding) }, zero_width_space, soft_hyphen, "-"].compact),
               ends_with_break_pattern: Regexp.new("[#{break_characters}]$"),
               last_word_pattern: Regexp.new("[^#{break_characters}]*$"),
-              begins_with_break_pattern: Regexp.new("^[#{break_characters}]")
+              begins_with_break_pattern: Regexp.new("^[#{break_characters}]"),
+              white_space_pattern: Regexp.new("\\A[#{whitespace}]+\\z")
             )
           end
 
           # The width the line was wrapped at: its words' widths summed one by one, which floating point rounding
           # and kerning between words set apart from the width of the whole line.
           attr_reader :space_count, :wrapped_width
+
+          # How many characters of its paragraph the line took, the white space it dropped at its start included.
+          attr_reader :consumed_length
 
           def width
             @accumulated_width || 0
@@ -62,12 +66,16 @@ module Gamba
             while (fragment = @arranger.next_string)
               @fragment_output = +""
               if first_fragment_on_this_line?(fragment)
+                length = fragment.length
                 fragment.lstrip!
                 drop_leading_soft_hyphens(fragment) if @hyphenated
+                @consumed_length += length - fragment.length
               end
               next if empty_line?(fragment)
               break unless apply_font_settings_and_add_fragment_to_line(fragment)
             end
+            return if @segments
+
             @arranger.finalize_line
             @wrapped_width = @accumulated_width
             @accumulated_width = @arranger.line_width
@@ -106,6 +114,8 @@ module Gamba
             end
 
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
+            # A paragraph measured whole meets the same words and spaces again and again, in this fragment's font.
+            @width_by_string = {} if @segments
             if @hyphenated
               @word_start_width = @accumulated_width
               @word_prefix = +""
@@ -113,17 +123,22 @@ module Gamba
             # Words are read one at a time: a line stops long before the end of its paragraph.
             scanner = StringScanner.new(fragment)
             while (segment = scanner.scan(breaks.scan_pattern))
-              if @hyphenated
+              if past_planned_break?(segment, breaks)
+                fits = false
+              elsif @hyphenated
                 fits = syllable_fits?(segment, breaks)
               else
-                segment_width = (segment == breaks.zero_width_space) ? 0 : @document.width_of(segment, @width_options)
-                if (fits = @accumulated_width + segment_width <= @width)
+                segment_width = (segment == breaks.zero_width_space) ? 0 : width_of(segment)
+                @fit_width = @accumulated_width + segment_width
+                if (fits = @fit_width <= @width && !(@word_width_limit && segment_width > @word_width_limit))
                   @accumulated_width += segment_width
                   @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
                 end
               end
               if fits
                 @fragment_output << segment
+                @consumed_length += segment.length
+                @segments&.push([segment, @consumed_length, @fit_width, @accumulated_width])
               else
                 @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
                 end_of_the_line_reached(segment)
@@ -138,11 +153,13 @@ module Gamba
           # Text a box hyphenates: kerning joins the syllables a soft hyphen ends, so each is measured with those of
           # its word before it, and with its hyphen for the line to end there. Measured alone, they let lines overflow.
           def syllable_fits?(segment, breaks)
+            @fit_width = @accumulated_width
             return @accumulated_width <= @width if segment == breaks.zero_width_space
 
             word = @word_prefix + segment
-            word_width = @document.width_of(word, @width_options)
-            return false unless @word_start_width + word_width <= @width
+            word_width = width_of(word)
+            @fit_width = @word_start_width + word_width
+            return false unless @fit_width <= @width && !(@word_width_limit && word_width > @word_width_limit)
 
             soft_hyphen = breaks.soft_hyphen
             if soft_hyphen && segment.end_with?(soft_hyphen)
@@ -156,6 +173,18 @@ module Gamba
             true
           end
 
+          def width_of(string)
+            return @document.width_of(string, @width_options) unless @width_by_string
+
+            @width_by_string[string] ||= @document.width_of(string, @width_options)
+          end
+
+          # A line of a paragraph broken as a whole ends where it was planned to: no word starts past that many
+          # characters, though the white space after it may still trail.
+          def past_planned_break?(segment, breaks)
+            @planned_length && @consumed_length + segment.length > @planned_length && !segment.match?(breaks.white_space_pattern)
+          end
+
           def line_empty?
             @line_empty && @accumulated_width.zero?
           end
@@ -167,6 +196,10 @@ module Gamba
             @width = options[:width]
             @disable_wrap_by_char = options[:disable_wrap_by_char]
             @hyphenated = options[:hyphenated]
+            @planned_length = options[:planned_length]
+            @segments = options[:segments]
+            @word_width_limit = options[:word_width_limit]
+            @consumed_length = 0
             @accumulated_width = 0
             @line_empty = true
             @line_contains_more_than_one_word = false

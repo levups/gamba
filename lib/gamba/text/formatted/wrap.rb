@@ -15,14 +15,17 @@ module Gamba
           def wrap(array)
             initialize_wrap(array)
             loop do
-              @line_wrap.wrap_line(document: @document, kerning: @kerning, width: available_width, arranger: @arranger,
-                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?)
+              planned_length, planned_width = planned_line
+              @line_wrap.wrap_line(document: @document, kerning: @kerning, width: planned_width || available_width, arranger: @arranger,
+                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, planned_length:)
               break unless enough_height_for_this_line?
 
               move_baseline_down
               print_line
+              follow_paragraph_plan if @paragraph_justified
               break if @single_line || @arranger.finished?
             end
+            keep_paragraph_plan if @paragraph_justified
             @text = @printed_lines.join("\n")
             @everything_printed = @arranger.finished?
             @arranger.unconsumed
@@ -62,6 +65,52 @@ module Gamba
             end
             @laid_out_lines << [@baseline_y, drawn_fragments, @descender, @line_wrap.wrapped_width] if @laid_out_lines
             @printed_lines << printed_fragments.map { _1.dup.force_encoding(::Encoding::UTF_8) }.join
+          end
+
+          # How many characters the next line of a paragraph justified as a whole takes, and the width to wrap it at,
+          # wider than the box when its spaces shrink; nil for as many as fit. A paragraph is planned where its first
+          # line starts, or where a line ended other than as planned.
+          def planned_line
+            return unless @paragraph_justified
+
+            unless @planned_lines
+              paragraph = unconsumed_paragraph
+              kept_key, kept_lines = @document.send(:kept_paragraph_plan)
+              @planned_lines = (kept_lines.dup if kept_key == paragraph_plan_key(paragraph)) ||
+                Paragraph.lines(document: @document, fragments: paragraph, width: available_width, kerning: @kerning, hyphenated: !@hyphenation.nil?) || []
+              @paragraph_consumed = 0
+              @paragraph_length = paragraph.sum { _1[:text].length }
+            end
+            line_end, width = @planned_lines.first
+            [line_end - @paragraph_consumed, width] if line_end
+          end
+
+          def follow_paragraph_plan
+            @paragraph_consumed += @line_wrap.consumed_length
+            planned_end, _width = @planned_lines.shift
+            # A line ends past its planned end by the white space it keeps at its end, or before it when it did not fit.
+            @planned_lines = @paragraph_consumed = nil if @line_wrap.paragraph_finished? || (planned_end && @paragraph_consumed < planned_end)
+          end
+
+          # A paragraph the box ran out of room for goes on in the next box, on the next page: that box takes the rest of
+          # the plan when it is given the rest of the paragraph, rather than measure it all again on every page. The
+          # rest starts past the printed lines by the white space the line that did not fit dropped at its start.
+          def keep_paragraph_plan
+            return if @planned_lines.nil? || @planned_lines.empty? || @arranger.finished?
+
+            paragraph = unconsumed_paragraph
+            rest_start = @paragraph_length - paragraph.sum { _1[:text].length }
+            lines = @planned_lines.map { |line_end, width| [line_end - rest_start, width] }
+            @document.send(:kept_paragraph_plan=, [paragraph_plan_key(paragraph), lines])
+          end
+
+          def unconsumed_paragraph
+            @arranger.unconsumed.take_while { _1[:text] != "\n" }
+          end
+
+          # What the widths of a paragraph's words depend on, its text and the formats of its fragments aside.
+          def paragraph_plan_key(paragraph)
+            [available_width, @kerning, @hyphenation, @document.font, @document.font_size, @document.character_spacing, paragraph]
           end
 
           NEXT_LINE_AFTER_A_WORD_BREAK = /\A[ \t\n]/
@@ -105,6 +154,7 @@ module Gamba
             @laid_out_lines&.clear
             @nothing_printed = true
             @everything_printed = false
+            @planned_lines = @paragraph_consumed = @paragraph_length = nil
           end
 
           def format_and_draw_fragment(fragment, accumulated_width, line_width, word_spacing)

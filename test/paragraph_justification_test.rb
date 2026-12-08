@@ -1,0 +1,136 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "timeout"
+require "gamba/prawn"
+
+# justify: :paragraph breaks the lines of a justified text over each whole paragraph, as TeX does, so that its spaces
+# stretch or shrink about as much on every line. Off unless asked, in Prawn's API and Gamba's own.
+class ParagraphJustificationTest < Minitest::Test
+  FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
+  ALICE = "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do: once " \
+    "or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it, and " \
+    "what is the use of a book, thought Alice, without pictures or conversations? So she was considering in her own " \
+    "mind (as well as she could, for the hot day made her feel very sleepy and stupid), whether the pleasure of making " \
+    "a daisy-chain would be worth the trouble of getting up and picking the daisies, when suddenly a White Rabbit with " \
+    "pink eyes ran close by her."
+  WIDTH = 200
+  SECONDS = 10
+
+  def test_prawn_text_is_written_byte_for_byte_as_before_unless_asked
+    plain = column(ALICE)
+
+    assert_equal plain, column(ALICE, justify: :line)
+    assert_equal column(ALICE, align: :left), column(ALICE, align: :left, justify: :paragraph)
+  end
+
+  def test_a_paragraph_spreads_its_spacing_evenly_and_keeps_its_words
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    by_line = column(ALICE, font: FONT, hyphenate: "en")
+    by_paragraph = column(ALICE, font: FONT, hyphenate: "en", justify: :paragraph)
+
+    refute_equal by_line, by_paragraph
+    assert_operator loosest_space(by_paragraph), :<, loosest_space(by_line) * 0.7
+    assert_equal ALICE, Gamba::PdfCheck.text_lines(by_paragraph).first.join("\n").gsub("­\n", "").split.join(" ")
+  end
+
+  def test_justified_lines_reach_both_edges_even_with_their_spaces_shrunk
+    pdf = column(ALICE, justify: :paragraph)
+    lines = Gamba::PdfCheck.text_layout(pdf).first.glyphs.group_by(&:last).sort.map(&:last)
+    word_spacings = pdf_word_spacings(pdf)
+
+    assert_operator word_spacings.min, :<, 0, "no line shrinks its spaces"
+    lines[0..-2].each do |line|
+      last = line.max_by { _1[3] }
+      right = last[3] + Prawn::Document.new.width_of(last[0])
+      assert_in_delta 36 + WIDTH, right, 0.5, line.map(&:first).join
+    end
+  end
+
+  def test_a_paragraph_breaks_as_well_across_pages_as_on_one
+    paragraphs = Array.new(3) { ALICE }.join("\n")
+    tall = lines_of(Prawn::Document.new(page_size: [300, 5000], margin: 50) { text paragraphs, align: :justify, justify: :paragraph }.render)
+    paged = lines_of(Prawn::Document.new(page_size: [300, 300], margin: 50) { text paragraphs, align: :justify, justify: :paragraph }.render)
+
+    assert_operator paged.size, :>, 2
+    assert_equal tall.flatten, paged.flatten
+  end
+
+  def test_a_word_wider_than_the_line_leaves_its_paragraph_wrapped_line_by_line
+    text = "Alice opened #{"x" * 80} and the next paragraph.\nThen Alice went on with a longer paragraph that is broken over its whole length."
+    by_line = lines_of(Prawn::Document.new { bounding_box([0, cursor], width: WIDTH) { text text, align: :justify } }.render)
+    by_paragraph = lines_of(Prawn::Document.new { bounding_box([0, cursor], width: WIDTH) { text text, align: :justify, justify: :paragraph } }.render)
+
+    first_paragraph = by_line.first.index { _1.end_with?("paragraph.") }
+    assert_equal by_line.first[0..first_paragraph], by_paragraph.first[0..first_paragraph]
+  end
+
+  def test_text_box_and_height_of_take_it
+    by_line = Prawn::Document.new.height_of(ALICE, width: 150, align: :justify)
+    by_paragraph = Prawn::Document.new.height_of(ALICE, width: 150, align: :justify, justify: :paragraph)
+    pdf = Prawn::Document.new
+    pdf.text_box ALICE, at: [0, 700], width: 150, align: :justify, justify: :paragraph
+
+    assert_operator (by_paragraph - by_line).abs, :<=, Prawn::Document.new.font.height * 2
+    assert_equal ALICE, Gamba::PdfCheck.text_lines(pdf.render).first.join(" ").gsub("- ", "-")
+  end
+
+  def test_native_text_takes_it_and_draws_what_prawn_text_draws
+    native = ->(**options) { Gamba.document { |document| document.stack { |stack| 20.times { stack.text ALICE, align: :justify, widows: 1, orphans: 1, **options } } } }
+    prawn = Prawn::Document.new { 20.times { text ALICE, align: :justify, justify: :paragraph } }
+    by_paragraph = lines_of(native.call(justify: :paragraph).to_s)
+
+    assert_operator by_paragraph.size, :>, 1
+    assert_equal lines_of(prawn.render), by_paragraph
+    refute_equal lines_of(native.call.to_s), by_paragraph
+  end
+
+  def test_a_named_style_carries_it
+    styled = Gamba.document do |document|
+      document.style :body, align: :justify, justify: :paragraph
+      document.text ALICE, style: :body
+    end
+    told = Gamba.document { |document| document.text ALICE, align: :justify, justify: :paragraph }
+
+    assert_equal lines_of(told.to_s), lines_of(styled.to_s)
+  end
+
+  def test_an_unknown_justification_raises
+    prawn = assert_raises(ArgumentError) { Prawn::Document.new.text ALICE, align: :justify, justify: :paragraphs }
+    native = assert_raises(ArgumentError) { Gamba.document { _1.text ALICE, justify: :paragraphs } }
+
+    assert_equal "justify is :paragraphs (did you mean :paragraph?): accepted justifications are :line, :paragraph", prawn.message
+    assert_equal prawn.message, native.message
+  end
+
+  def test_long_paragraphs_and_words_break_in_linear_time
+    Timeout.timeout(SECONDS) do
+      Prawn::Document.new { text "a " * 40_000, align: :justify, justify: :paragraph }.render
+      Prawn::Document.new { text "hyphenation" * 2_000, align: :justify, justify: :paragraph, hyphenate: "en" }.render
+    end
+  end
+
+  private
+
+  def column(text, font: nil, align: :justify, **options)
+    pdf = Prawn::Document.new
+    pdf.font(font) if font
+    pdf.bounding_box([0, pdf.cursor], width: WIDTH) { pdf.text(text, align:, **options) }
+    pdf.render
+  end
+
+  def lines_of(pdf)
+    Gamba::PdfCheck.text_lines(pdf)
+  end
+
+  # The widest a space of a justified line is drawn beyond its own width, in points.
+  def loosest_space(pdf)
+    pdf_word_spacings(pdf).max
+  end
+
+  def pdf_word_spacings(pdf)
+    streams = pdf.b.scan(/stream\r?\n(.*?)endstream/m).map { Zlib::Inflate.inflate(_1.first) rescue "" } # rubocop:disable Style/RescueModifier
+    streams.join.scan(/(-?\d+(?:\.\d+)?) Tw/).map { _1.first.to_f }
+  end
+end

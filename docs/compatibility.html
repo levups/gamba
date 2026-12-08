@@ -113,9 +113,10 @@
         <ul>
           <li>OpenType ligatures and GPOS pair kerning, per font: <code>font "Inter.ttf", features: %i[liga kern]</code>;</li>
           <li>hyphenation, per call: <code>text "…", hyphenate: "en"</code>, or per table: <code>table data, cell_style: {hyphenate: "en"}</code>;</li>
+          <li>line breaks chosen over the whole paragraph of a justified text: <code>text "…", align: :justify, justify: :paragraph</code>;</li>
           <li>PDF/A-3b and Factur-X: <code>Prawn::Document.new(pdf_a: true)</code>, then <code>factur_x</code>.</li>
         </ul>
-        <p><a href="guide.html#features">OpenType features</a> · <a href="guide.html#hyphenation">Hyphenation</a> · <a href="guide.html#pdf-a">PDF/A and Factur-X</a></p>
+        <p><a href="guide.html#features">OpenType features</a> · <a href="guide.html#hyphenation">Hyphenation</a> · <a href="guide.html#justification">Paragraph justification</a> · <a href="guide.html#pdf-a">PDF/A and Factur-X</a></p>
       </div>
     </section>
 
