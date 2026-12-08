@@ -126,12 +126,10 @@ module Gamba
       prawn.render
     end
 
+    # Writes the file to an IO, anything answering write (a File, a socket, a Rack stream), or a file name, in pieces:
+    # each stream goes out once compressed, and the file is never held whole in memory.
     def write(destination)
-      if destination.respond_to?(:write)
-        destination.write(to_s)
-      else
-        File.binwrite(destination, to_s)
-      end
+      prawn.__send__(:render_to, destination)
       self
     end
 

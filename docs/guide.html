@@ -498,6 +498,7 @@
       <h2 id="output-title">Output</h2>
       <div class="prose">
         <p>Whatever does not move a pixel is on by default. Every document is written as PDF 1.5: streams compressed, every other object but an encrypted document's catalog packed into one compressed object stream, and a compressed cross-reference stream instead of the xref table (ISO 32000-1 §7.5.7, §7.5.8).</p>
+        <p><code>document.write</code> takes a file name or anything answering <code>write</code>: a <code>File</code>, a socket, a Rack stream. It writes the file in pieces, each stream as soon as it is compressed, so the whole file is never held in memory next to the document; a file name is opened only once the document is final, so a document that raises leaves no file behind. <code>render_file</code> does the same through Prawn's API. Both give the bytes <code>to_s</code> and <code>render</code> give, but a signed document, whose signature covers the whole file, is written at once. The pages themselves stay in memory until the end: a document of 10,000 pages still holds them all.</p>
       </div>
     </section>
 

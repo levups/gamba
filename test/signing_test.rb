@@ -25,6 +25,17 @@ class SigningTest < Minitest::Test
     assert_match(/Signature Validation: Signature is Valid/, report)
   end
 
+  def test_a_document_written_to_an_io_is_signed_whole
+    key, certificate = self_signed("Alice Martin")
+    io = StringIO.new(+"".b)
+    Gamba.document { |document| document.text "Contract" }.sign(certificate:, key:).write(io)
+
+    report = pdfsig(io.string)
+
+    assert_match(/Total document signed/, report)
+    assert_match(/Signature Validation: Signature is Valid/, report)
+  end
+
   def test_a_changed_byte_breaks_the_signature
     key, certificate = self_signed("Alice Martin")
     pdf = Gamba.document { |document| document.text "Pay 100 EUR" }.sign(certificate:, key:).to_s

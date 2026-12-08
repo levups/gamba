@@ -254,7 +254,10 @@ module Gamba
           pages_reference.data[:Count] += 1
         end
 
-        def render_document
+        # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
+        # compressed: an IO, anything answering write, or a file name, opened once the document is final. A signed
+        # document is patched once whole, then written.
+        def render_document(destination = nil)
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
             until page.stack.empty?
@@ -268,9 +271,16 @@ module Gamba
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
           signature = prepare_signature if @signing
-          pdf = PDF::Core::Writer.call(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
+          writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          signature ? sign_written(pdf) : pdf
+          write = ->(io) { signature ? io.tap { _1.write(sign_written(writer.call)) } : writer.call(io) }
+          if destination.nil?
+            signature ? sign_written(writer.call) : writer.call
+          elsif destination.respond_to?(:write)
+            write.call(destination)
+          else
+            File.open(destination, "wb") { write.call(_1) }
+          end
         end
       end
     end

@@ -167,11 +167,7 @@ module Gamba
 
       def render(*arguments)
         output = arguments.first
-        @gamba_watermark&.fill_stamps(self)
-        (1..page_count).each do |page_number|
-          go_to_page(page_number)
-          repeaters.each { _1.run(page_number) }
-        end
+        run_repeaters
         pdf = render_document
         output << pdf if output.respond_to?(:<<)
         pdf
@@ -182,8 +178,9 @@ module Gamba
         Prawn::SVG::Extension.instance_method(:svg).bind_call(self, data, options, &)
       end
 
+      # Writes the file in pieces, never whole in memory: the same bytes as render.
       def render_file(filename)
-        File.binwrite(filename, render)
+        render_to(filename)
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
@@ -264,6 +261,21 @@ module Gamba
       end
 
       private
+
+      # The file written in pieces to an IO, anything answering write, or a file name: see render_document.
+      def render_to(destination)
+        run_repeaters
+        render_document(destination)
+      end
+
+      # What render does before writing: the watermark's stamps, and the repeaters on every page.
+      def run_repeaters
+        @gamba_watermark&.fill_stamps(self)
+        (1..page_count).each do |page_number|
+          go_to_page(page_number)
+          repeaters.each { _1.run(page_number) }
+        end
+      end
 
       # A page of another PDF under each page, at its own size from the top left corner: the document's, unless
       # start_new_page names another (background_pdf:, background_pdf_page:) or none (background_pdf: false).
