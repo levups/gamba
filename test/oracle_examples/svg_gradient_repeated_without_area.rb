@@ -9,7 +9,7 @@ svg <<~SVG, width: bounds.width
       <linearGradient id="stripes" spreadMethod="repeat" x2="0.2">
         <stop offset="0" stop-color="#4a7"/><stop offset="1" stop-color="#246"/>
       </linearGradient>
-      <linearGradient id="flat" spreadMethod="reflect" gradientUnits="userSpaceOnUse" gradientTransform="scale(0)" x2="20">
+      <linearGradient id="flat" spreadMethod="reflect" gradientUnits="userSpaceOnUse" gradientTransform="scale(0)" x1="0" y1="0" x2="20" y2="0">
         <stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#a47"/>
       </linearGradient>
     </defs>

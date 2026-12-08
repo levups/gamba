@@ -53,10 +53,6 @@ module Gamba
       [[a, b, c], [d, e, f], [g, h, i]]
     end
 
-    def ==(other)
-      other.is_a?(Prawn::SVG::Matrix3) && to_a == other.to_a
-    end
-
     # The inverse, or nil when there is none, where Matrix raised ExceptionForMatrix::ErrNotRegular.
     def inverse
       source = to_a

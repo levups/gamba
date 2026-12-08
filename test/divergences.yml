@@ -129,7 +129,7 @@
   examples:
     - svg_css_selector_xpath_cannot_write
 - bug: An SVG gradient repeated or reflected through a transform that flattens it, such as a horizontal line's gradient sized on its bounding box, raises ExceptionForMatrix::ErrNotRegular
-  proof: 'SVG 1.1 §13.2.2: "When the geometry of the applicable element has no width or no height and objectBoundingBox is specified, then the given effect (e.g., a gradient or a filter) will be ignored"; prawn-svg draws the same gradients padded without raising, and inverts the matrix only to count the repetitions. Gamba paints them as padded ones, which leave nothing on the page, and draws the rest of the SVG'
+  proof: 'SVG 1.1 §13.2.2: "When the geometry of the applicable element has no width or no height and objectBoundingBox is specified, then the given effect (e.g., a gradient or a filter) will be ignored", and a gradientTransform such as scale(0) or matrix(1 0 0 0 0 0) maps the gradient onto a line or a point, which covers no area; Chrome 158 paints nothing for any of them, a horizontal line with an objectBoundingBox gradient repeated or padded, scale(0) reflected or padded, matrix(1 0 0 0 0 0) repeated. prawn-svg draws the same gradients padded without raising, and inverts the matrix only to count the repetitions. Gamba paints them as padded ones, which leave nothing on the page, and draws the rest of the SVG'
   prawn_issue:
   prawn_raises: ExceptionForMatrix::ErrNotRegular
   examples:
