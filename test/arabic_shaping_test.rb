@@ -121,6 +121,14 @@ class ArabicShapingTest < Minitest::Test
     end
   end
 
+  def test_marks_sort_by_combining_class_with_modifier_marks_first
+    cmap = @file.glyph_by_code
+    clusters = @shaping.shape("ب\u0650\u0655".codepoints)
+
+    assert_equal [cmap[0x0655], cmap[0x0650]], clusters.drop(1).map(&:first)
+    assert_equal [0x0650, 0x0655], clusters.drop(1).map(&:last)
+  end
+
   def test_without_gdef_a_haraka_between_lam_and_alef_still_ligates
     file = Gamba::TrueType::File.new(rename_table(File.binread(FONT), "GDEF", "XDEF"))
     clusters = Gamba::TrueType::ArabicShaping.for(file).shape("لَا".codepoints)

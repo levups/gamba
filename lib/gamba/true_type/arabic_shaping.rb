@@ -28,11 +28,18 @@ module Gamba
       BASE_GLYPH = 1
       LIGATURE_GLYPH = 2
       MARK_GLYPH = 3
-      # The harakat and the superscript alef by HarfBuzz's modified combining class: Unicode's, but the shadda's 33
-      # moved before the fathatan's 27, for fonts whose ligatures start with it.
-      COMBINING_CLASS_BY_HARAKA = {
-        0x064B => 28, 0x064C => 29, 0x064D => 30, 0x064E => 31, 0x064F => 32, 0x0650 => 33, 0x0651 => 27, 0x0652 => 34, 0x0670 => 35
-      }.freeze
+      # HarfBuzz's modified combining classes for the harakat: the shadda's 33 sorts before the fathatan's 27, for
+      # fonts whose ligatures start with it.
+      SHADDA_CLASS = 33
+      HARAKAT_CLASSES = 27..32
+      # Unicode's longest run of marks HarfBuzz sorts (HB_OT_SHAPE_MAX_COMBINING_MARKS).
+      MAX_SORTED_MARKS = 32
+      # UAX #53's modifier combining marks, which HarfBuzz moves before the other marks below (220) and above (230).
+      MODIFIER_COMBINING_MARKS = [
+        0x0654, 0x0655, 0x0658, 0x06DC, 0x06E3, 0x06E7, 0x06E8, 0x08CA, 0x08CB, 0x08CD, 0x08CE, 0x08CF, 0x08D3, 0x08F3
+      ].freeze
+      BELOW = 220
+      ABOVE = 230
 
       # A GSUB or GDEF table whose offsets point outside it: the font draws isolated letters.
       class MalformedTable < StandardError; end
@@ -51,6 +58,12 @@ module Gamba
           shaping if shaping.usable?
         rescue MalformedTable
           nil
+        end
+
+        # The marks of the Arabic blocks, by the combining class HarfBuzz sorts them with.
+        def combining_class_by_code_point
+          load_data
+          @combining_class_by_code_point
         end
 
         # R, D, C, L or T, nil for a character that does not join (U).
@@ -118,14 +131,29 @@ module Gamba
             next if @type_by_code_point
 
             type_by_code_point = {}
+            combining_class_by_code_point = {}
+            section = nil
             ::File.foreach(DATA_FILE) do |line|
               next if line.start_with?("#")
 
-              first, last, type = line.split
-              (first.hex..last.hex).each { type_by_code_point[_1] = type.freeze }
+              fields = line.split
+              next section = fields.first if fields.size == 1
+
+              if section == "joining"
+                (fields[0].hex..fields[1].hex).each { type_by_code_point[_1] = fields[2].freeze }
+              else
+                combining_class_by_code_point[fields[0].hex] = modified_combining_class(Integer(fields[1]))
+              end
             end
+            @combining_class_by_code_point = combining_class_by_code_point
             @type_by_code_point = type_by_code_point
           end
+        end
+
+        def modified_combining_class(combining_class)
+          return HARAKAT_CLASSES.first if combining_class == SHADDA_CLASS
+
+          HARAKAT_CLASSES.cover?(combining_class) ? combining_class + 1 : combining_class
         end
       end
 
@@ -196,10 +224,35 @@ module Gamba
       # The harakat of a letter in the order HarfBuzz draws them. Marks of different combining classes commute: the
       # text stays canonically equivalent.
       def sort_harakat(code_points)
-        return code_points unless code_points.each_cons(2).any? { COMBINING_CLASS_BY_HARAKA.key?(_1) && COMBINING_CLASS_BY_HARAKA.key?(_2) }
+        classes = self.class.combining_class_by_code_point
+        return code_points unless code_points.each_cons(2).any? { classes.key?(_1) && classes.key?(_2) }
 
-        code_points.slice_when { !(COMBINING_CLASS_BY_HARAKA.key?(_1) && COMBINING_CLASS_BY_HARAKA.key?(_2)) }
-          .flat_map { |run| run.sort_by.with_index { |code_point, index| [COMBINING_CLASS_BY_HARAKA.fetch(code_point, 0), index] } }
+        code_points.slice_when { !(classes.key?(_1) && classes.key?(_2)) }.flat_map do |run|
+          next run if run.size == 1 || run.size > MAX_SORTED_MARKS
+
+          move_modifier_marks_first(run.sort_by.with_index { |code_point, index| [classes[code_point], index] }, classes)
+        end
+      end
+
+      # UAX #53 as HarfBuzz applies it: the modifier marks leading the marks below, then those leading the marks
+      # above, move to the front of the sorted marks.
+      def move_modifier_marks_first(marks, classes)
+        start = 0
+        index = 0
+        [BELOW, ABOVE].each do |combining_class|
+          index += 1 while index < marks.size && classes[marks[index]] < combining_class
+          break if index == marks.size
+          next if classes[marks[index]] > combining_class
+
+          last = index
+          last += 1 while last < marks.size && classes[marks[last]] == combining_class && MODIFIER_COMBINING_MARKS.include?(marks[last])
+          next if last == index
+
+          marks[start, last - start] = marks[index...last] + marks[start...index]
+          start += last - index
+          index = last
+        end
+        marks
       end
 
       def substitute(item, lookup)

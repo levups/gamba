@@ -28,3 +28,4 @@ unicode:
     BidiMirroring.txt: b4b9e1d87d8ea273613880de9d2b2f0b0b696244b42152bfa0a3106e7d983a20
     extracted/DerivedBidiClass.txt: 4841f2090c2dbc592d3ce43bb74c2191b3da50fb9a0d00274f1448c202851b02
     extracted/DerivedJoiningType.txt: c4870b11e2b8b7d0eb70b99ce85608e5c28a399efa316cca97238a58ae160e5e
+    extracted/DerivedCombiningClass.txt: ca54f6360cd288ad92113415bf1f77749015abe11cbd6798d21f7fa81f04205d
