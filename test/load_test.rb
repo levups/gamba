@@ -29,6 +29,8 @@ class LoadTest < Minitest::Test
     ["gamba", "gamba/prawn"].each do |feature|
       assert_equal "ok", ruby(<<~RUBY)
         require #{feature.inspect}
+        Gamba::Prawn::Document.new
+        Gamba::Layout::Stack # still autoloaded once a Prawn document is made
         Gamba::Prawn::Document.new { gamba { _1.text "Alice" } }.render
         Gamba::Prawn::Document.new { gamba(debug: true) { _1.text "Bob" } }.render
         print "ok"

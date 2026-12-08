@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-# Prawn::Document#gamba checks its debug: option before Gamba::Document, which also requires it, may be loaded.
-require_relative "native/debug_overlay"
-
 module Gamba
   module Prawn
     class Document
@@ -197,8 +194,9 @@ module Gamba
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
       # debug: true outlines the native boxes from there on, as Gamba.document(debug: true) does.
       def gamba(debug: false)
-        Gamba::Layout::DebugOverlay.check(debug)
+        # Gamba::Document, autoloaded, brings the overlay with it.
         @gamba ||= Gamba::Document.new(self)
+        Gamba::Layout::DebugOverlay.check(debug)
         @debug_overlay ||= Gamba::Layout::DebugOverlay.new(self) if debug
         if block_given?
           yield @gamba
