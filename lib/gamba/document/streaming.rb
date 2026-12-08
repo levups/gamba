@@ -14,9 +14,9 @@ module Gamba
       module Streaming
         # Page dictionaries are packed this many at a time in an object stream of their own.
         PACKED_PAGES = 64
-        # Words measured are remembered up to this many per font and size, then forgotten: a page's words are most
-        # often new ones (names, amounts, dates).
-        MEASURED_WORDS = 4096
+        # Words measured are remembered up to this many per font and size, then forgotten: a page's words are often
+        # new ones (names, amounts, dates). A tenth of this forgot so often that measuring again cost 15% with YJIT.
+        MEASURED_WORDS = 32_768
 
         def streaming?
           !@stream.nil?
@@ -49,7 +49,7 @@ module Gamba
             file&.discard
             raise
           end
-          @stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: [], total_known: false)
+          @stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false)
         end
 
         # Every page but the current one is final: each is finished as render finishes it, written, and released.
@@ -98,17 +98,17 @@ module Gamba
           page_count if @stream.is_a?(Stream) && @stream.total_known
         end
 
-        # What the block draws on this page needs the page total: the page shows a form XObject, which the block
+        # What a block draws on this page needs the page total: the page shows a form XObject, which the block
         # draws into once the document closes, from state, the graphic state the page is in here, which the form
-        # inherits.
-        def draw_when_total_known(state, &block)
-          _left, _bottom, width, height = page.dimensions
-          form = ref!({Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height]}, +"")
-          form.empty_stream = true
-          name = "Total#{@stream.until_total.size + 1}"
+        # inherits. A drawer, a header or a footer, gives the same block and state on every page: only the number of
+        # each page and of its form are kept for it, and the form is made at the end.
+        def draw_when_total_known(drawer, state, &block)
+          name = "Total#{(@stream.until_total.keys.index(drawer) || @stream.until_total.size) + 1}"
+          pages_and_forms = (@stream.until_total[drawer] ||= [state, block, []]).last
+          form = ref!(nil)
           page.xobjects[name] = form
           add_content("/#{name} Do")
-          @stream.until_total << [page_number, form, state, block]
+          pages_and_forms.push(page_number, form.identifier)
         end
 
         # Each form a written page shows, drawn on that page's geometry now that the total is known, and written.
@@ -116,12 +116,19 @@ module Gamba
           @stream.total_known = true
           return if @stream.until_total.empty?
 
-          @stream.until_total.each do |number, form, state, block|
-            @page_number = number
-            @page = pages[number - 1]
-            generate_margin_box
-            page.stamp_stream(form, frozen: false) { save_graphics_state(state, &block) }
-            @stream.writer.write_finished([form], [], nil)
+          @stream.until_total.each_value do |state, block, pages_and_forms|
+            pages_and_forms.each_slice(2) do |number, identifier|
+              @page_number = number
+              @page = pages[number - 1]
+              generate_margin_box
+              _left, _bottom, width, height = page.dimensions
+              form = @objects[identifier - 1]
+              form.data = {Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height]}
+              form.empty_stream = true
+              page.stamp_stream(form, frozen: false) { save_graphics_state(state, &block) }
+              @stream.writer.write_finished([form], [], nil)
+              form.data = nil
+            end
           end
           @stream.until_total.clear
           go_to_page(page_count)

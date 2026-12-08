@@ -50,7 +50,7 @@ module Gamba
         total = @prawn.streaming? ? @prawn.__send__(:known_page_total) : @prawn.page_count
         stack = catch(WrittenPage) { stack(total ? Page.new(number:, total:) : WrittenPage.new(number:)) }
         # The repeater draws each page from the same graphic state.
-        return @prawn.__send__(:draw_when_total_known, @total_state ||= @prawn.graphic_state.dup) { paint } if stack.equal?(WrittenPage)
+        return @prawn.__send__(:draw_when_total_known, self, @total_state ||= @prawn.graphic_state.dup) { paint } if stack.equal?(WrittenPage)
 
         draw(stack, number)
       end

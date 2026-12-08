@@ -30,6 +30,7 @@ end
 class Gamba::Document
   def barcode: (untyped data, **untyped options) -> untyped
   def canvas: () -> untyped
+  def close: () -> untyped
   def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped

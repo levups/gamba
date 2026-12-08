@@ -1113,7 +1113,7 @@ To keep them out of memory, give `Gamba.document` where to write with `to:`, a f
 ```ruby
 Gamba.document(to: "statement.pdf") do |document|
   document.footer { |footer, page| footer.text "Page #{page.number} of #{page.total}", align: :right }
-  orders.each { |order| document.text "#{order.number}  #{order.total}" }
+  2_000.times { |line| document.text "Order #{line + 1} for alice@example.com" }
 end
 ```
 
