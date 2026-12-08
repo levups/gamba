@@ -75,15 +75,28 @@ class ColorFontTest < Minitest::Test
     end.render
 
     assert_equal [[TEXT]], Gamba::PdfCheck.text_lines(pdf)
+    # The space after the emoji is a glyph of DejaVu, drawn where the rocket's advance of one em ends.
+    glyphs = Gamba::PdfCheck.text_layout(pdf).first.glyphs
+    rocket = glyphs.index { _1.first == "\u{1F680}" }
+    space, done = glyphs[rocket + 1], glyphs[rocket + 2]
+    assert_equal [" ", "DejaVuSans"], space.first(2)
+    assert_in_delta glyphs[rocket][3] + 12, space[3], 0.01
+    assert_operator done[3], :>, space[3] + 3
+    # Poppler reads the same characters, in order. Its word breaks are guesses from gaps, and the size it guesses
+    # for a Type 3 font's glyphs from their widths: Poppler 26 joins the space after the emoji to the next word,
+    # Poppler 24 does not, so spaces are left out of this comparison.
     poppler_text, = Open3.capture2("pdftotext", "-raw", "-", "-", stdin_data: pdf)
-    assert_equal TEXT, poppler_text.strip
+    assert_equal TEXT.delete(" "), poppler_text.strip.delete(" ")
   end
 
   def test_only_the_emoji_drawn_are_embedded
     pdf = uncompressed(Prawn::Document.new { font(EMOJI, palette: 0) { text "#{HEART}#{HEART} \u{1F600}" } }.render)
     procedures = pdf[%r{/CharProcs\s*<<(.*?)>>}m, 1].scan(%r{/g\d+}).uniq
+    widths = pdf[%r{/Widths\s*\[(.*?)\]}m, 1].split.map(&:to_i)
 
     assert_equal 2, procedures.size
+    # Each glyph procedure's d0 advance is the width the font declares for its code.
+    assert_equal widths.sort, pdf.scan(/^(\d+) 0 d0$/).flatten.map(&:to_i).sort
   end
 
   def test_the_native_api_draws_in_colour_unless_told_not_to
