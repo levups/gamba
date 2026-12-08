@@ -102,6 +102,7 @@ module Gamba
               piece = Fragment.new(level.odd? ? mirrored(fragment, line[start, length].reverse) : line[start, length],
                 fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
               piece.word_break_after = word_break && index == pieces.size - 1
+              piece.word_spacing = fragment.word_spacing
               @arranger.measure(piece)
               piece
             end
