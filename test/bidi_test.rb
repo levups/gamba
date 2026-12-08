@@ -124,7 +124,47 @@ class BidiTest < Minitest::Test
     assert_equal ")א(", drawn("(א)", direction: :rtl).map { _1[1] }.join
   end
 
+  def test_a_paragraph_keeps_its_direction_in_the_box_that_goes_on_with_it
+    hebrew = "שלום עולם " * 3
+    text = "#{hebrew}Hello world עוד טקסט"
+    [0, 20].each do |indent|
+      right_edges = lines_of(text, height: nil, indent_paragraphs: indent).map { _1.last.round(1) }
+
+      assert_operator right_edges.size, :>, 1
+      assert_equal [(right_edges.max - indent).round(1), *[right_edges.max] * (right_edges.size - 1)], right_edges, "indent_paragraphs: #{indent}"
+    end
+    pages = lines_of(text, height: 15)
+
+    assert_operator pages.map(&:first).uniq.size, :>, 1
+    assert_equal [pages.first.last.round(1)], pages.map { _1.last.round(1) }.uniq
+  end
+
+  def test_an_isolate_across_fragments_does_not_set_the_paragraph_direction
+    fragments = drawn([{text: "\u2068"}, {text: "שלום", color: "FF0000"}, {text: "\u2069 says hello"}], width: 400)
+
+    assert_in_delta 0, fragments.first.first, 0.01
+  end
+
+  def test_a_mirror_image_the_font_lacks_is_not_drawn
+    assert_equal "∕אב", visual("בא∕")
+    assert_equal ")", Gamba::Bidi.mirror("(")
+    assert_equal "(", Gamba::Bidi.mirror("(") { false }
+  end
+
   private
+
+  # Each line drawn in a narrow box of the given height, moved on to new pages: its page and its right edge.
+  def lines_of(text, height:, **options)
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    pdf = Prawn::Document.new(margin: 0)
+    pdf.font FONT
+    width = pdf.width_of("שלום עולם " * 3) + 25
+    lines = Hash.new { |hash, key| hash[key] = [] }
+    callback = ->(string, at:, **) { lines[[pdf.page_number, (pdf.y + at[1]).round(2)]] << (at[0] + pdf.width_of(string)) }
+    pdf.bounding_box([0, 700], width:, height:) { pdf.text text, direction: :auto, draw_text_callback: callback, **options }
+    lines.map { |(page, _y), rights| [page, rights.max] }
+  end
 
   def each_data_line(name, &)
     path = File.join(UNICODE, name)

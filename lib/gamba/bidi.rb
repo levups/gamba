@@ -84,10 +84,14 @@ module Gamba
         order
       end
 
-      # Rule L4: a run drawn from right to left draws each character that has a mirror image as that image.
+      # Rule L4: a run drawn from right to left draws each character that has a mirror image as that image, when
+      # the block, given that image, accepts it.
       def mirror(string)
         load_data
-        string.gsub(@mirrored) { @mirror_by_character[_1] }
+        string.gsub(@mirrored) do |character|
+          image = @mirror_by_character[character]
+          (!block_given? || yield(image)) ? image : character
+        end
       end
 
       # The paired bracket and :o or :c of a bracket's code point, nil for any other.

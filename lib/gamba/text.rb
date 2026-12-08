@@ -35,6 +35,7 @@ module Gamba
         color = options.delete(:color)
         array = array.map { |fragment| fragment[:color] ? fragment : fragment.merge(color:) } if color
 
+        @bidi_paragraph_level = nil
         if @indent_paragraphs
           text_formatter.array_paragraphs(array).each do |paragraph|
             remaining_text = draw_indented_formatted_line(paragraph, options)
@@ -228,7 +229,10 @@ module Gamba
 
       def draw_indented_formatted_line(string, options)
         direction = options.fetch(:direction, text_direction)
-        direction = (Bidi.paragraph_level(string.map { _1[:text] }.join) == 1) ? :rtl : :ltr if direction == :auto
+        if direction == :auto
+          @bidi_paragraph_level = Bidi.paragraph_level(string.map { _1[:text] }.join) || 0
+          direction = @bidi_paragraph_level.odd? ? :rtl : :ltr
+        end
         gap = (direction == :ltr) ? [@indent_paragraphs, 0] : [0, @indent_paragraphs]
         indent(*gap) { fill_formatted_text_box(string, options.merge(single_line: true)) }
       end
@@ -236,7 +240,9 @@ module Gamba
       def fill_formatted_text_box(text, options)
         merge_text_box_positioning_options(options)
         box = Formatted::Box.new(text, options)
+        box.continued_paragraph_level = @bidi_paragraph_level
         remaining_text = box.render
+        @bidi_paragraph_level = box.unfinished_paragraph_level
         @no_text_printed = box.nothing_printed?
         @all_text_printed = box.everything_printed?
         self.y -= box.height

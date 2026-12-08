@@ -110,11 +110,13 @@ class LayoutFuzzTest < Minitest::Test
   private
 
   # PDF/UA embeds its fonts: DejaVu Sans stands in for Helvetica, in texts and SVGs. Its headings skip no level:
-  # all are h1. One stack in three is an artifact, decorations and all.
+  # all are h1. One stack in three is an artifact, decorations and all. Texts are drawn with direction: :auto, and
+  # two of their long words become Hebrew with a number and brackets, so lines and paragraphs run either way.
   def tagged(source)
     stacks = 0
-    source.gsub(/role: :h\d/, "role: :h1").gsub("sans-serif", "DejaVu").gsub(".stack(") { ((stacks += 1) % 3).zero? ? ".stack(role: :artifact, " : _1 }.sub("Gamba.document(", %{Gamba.document(pdf: :ua, lang: "en", info: {Title: "Tree"}, })
-      .sub("do |document|\n", %(do |document|\n  document.register_font "DejaVu", normal: "#{TAGGED_FONT_DIRECTORY}/DejaVuSans.ttf", bold: "#{TAGGED_FONT_DIRECTORY}/DejaVuSans-Bold.ttf"\n  document.style :default, font: "DejaVu"\n))
+    source.gsub("typography", "טיפוגרפיה (2026)").gsub("responsibilities", "אחריות [א]")
+      .gsub(/role: :h\d/, "role: :h1").gsub("sans-serif", "DejaVu").gsub(".stack(") { ((stacks += 1) % 3).zero? ? ".stack(role: :artifact, " : _1 }.sub("Gamba.document(", %{Gamba.document(pdf: :ua, lang: "en", info: {Title: "Tree"}, })
+      .sub("do |document|\n", %(do |document|\n  document.register_font "DejaVu", normal: "#{TAGGED_FONT_DIRECTORY}/DejaVuSans.ttf", bold: "#{TAGGED_FONT_DIRECTORY}/DejaVuSans-Bold.ttf"\n  document.style :default, font: "DejaVu"\n  document.prawn.text_direction :auto\n))
   end
 
   def problem(source)

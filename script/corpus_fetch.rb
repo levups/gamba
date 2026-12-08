@@ -21,13 +21,16 @@ def fetch_files(name, source, directory)
   digests = source.fetch("files").to_a.join("\n")
   return puts("#{name}: up to date") if File.exist?(stamp) && File.read(stamp) == digests
 
-  FileUtils.rm_rf(directory)
-  FileUtils.mkdir_p(directory)
-  source.fetch("files").each do |path, sha256|
-    destination = File.join(directory, File.basename(path))
-    download(URI.join(source.fetch("url"), path).to_s, destination)
-    actual = Digest::SHA256.file(destination).hexdigest
-    abort "#{name}: #{path} has SHA-256 #{actual}, the manifest says #{sha256}" unless actual == sha256
+  Dir.mktmpdir do |download_directory|
+    source.fetch("files").each do |path, sha256|
+      destination = File.join(download_directory, File.basename(path))
+      download(URI.join(source.fetch("url"), path).to_s, destination)
+      actual = Digest::SHA256.file(destination).hexdigest
+      abort "#{name}: #{path} has SHA-256 #{actual}, the manifest says #{sha256}" unless actual == sha256
+    end
+    FileUtils.rm_rf(directory)
+    FileUtils.mkdir_p(directory)
+    FileUtils.mv(Dir[File.join(download_directory, "*")], directory)
   end
   File.write(stamp, digests)
   puts "#{name}: #{source.fetch("url")}"
