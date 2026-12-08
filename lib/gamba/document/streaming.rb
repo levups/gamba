@@ -26,7 +26,7 @@ module Gamba
 
         Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known)
 
-        # Opens destination, a file name (a String, or anything answering to_path) or an IO, anything answering
+        # Opens destination, a file name (see Internals.file_name) or an IO, anything answering
         # write, and writes the header. A file name gets a new file next to it, renamed over it when the document
         # closes (see Internals::ReplacingFile): an error leaves the previous file as it was.
         def stream_to(destination)
@@ -36,10 +36,10 @@ module Gamba
           raise ArgumentError, "the document is already being written" if streaming?
           raise ArgumentError, "a document is written as it is built from its first page" if page_count > 1
 
-          named = destination.is_a?(String) || destination.respond_to?(:to_path)
-          raise ArgumentError, "to: takes a file name or an IO, anything answering write, such as a File, a socket or a Rack stream" unless named || destination.respond_to?(:write)
+          path = Internals.file_name(destination)
+          raise ArgumentError, "to: takes a file name or an IO, anything answering write, such as a File, a socket or a Rack stream" unless path || destination.respond_to?(:write)
 
-          file = Internals::ReplacingFile.new(destination.is_a?(String) ? destination : destination.to_path) if named
+          file = Internals::ReplacingFile.new(path) if path
           begin
             io = file ? file.file : destination
             version = pdf_a? ? 1.7 : @version

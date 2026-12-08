@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "pathname"
 require "tmpdir"
 
 module Gamba
@@ -22,6 +23,16 @@ module Gamba
         RESUMED_STATE = %i[fill_color fill_pattern stroke_color stroke_pattern line_width cap_style join_style dash blend_mode].freeze
 
         attr_reader :page, :pages, :pages_reference
+
+        # The path a destination names, or nil for an IO: a String, a Pathname, or anything else answering to_path but
+        # not write. Every IO answers to_path from Ruby 3.2 ($stdout's is "<STDOUT>", a pipe's nil), and a Tempfile
+        # does too: those are written to, as anything answering write.
+        def self.file_name(destination)
+          return destination if destination.is_a?(String)
+          return destination.to_path if destination.is_a?(Pathname) || (destination.respond_to?(:to_path) && !destination.respond_to?(:write))
+
+          nil
+        end
 
         def ref(data)
           ref!(data).identifier
@@ -276,9 +287,9 @@ module Gamba
         end
 
         # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
-        # compressed. A file name (a String, or anything answering to_path) gets the file once it is complete and
-        # returns its size: see write_file. Anything else answering write, an IO, gets the pieces and is returned. A
-        # signed document is patched once whole, before anything is written.
+        # compressed. A file name (see Internals.file_name) gets the file once it is complete and returns its size:
+        # see write_file. Anything else answering write, an IO, gets the pieces and is returned. A signed document is
+        # patched once whole, before anything is written.
         def render_document(destination = nil)
           finalize_document
           signature = prepare_signature if @signing
@@ -287,8 +298,8 @@ module Gamba
           signed = sign_written(writer.call) if signature
           if destination.nil?
             signed || writer.call
-          elsif destination.is_a?(String) || destination.respond_to?(:to_path)
-            write_file(destination.is_a?(String) ? destination : destination.to_path) { |file| signed ? file.write(signed) : writer.call(file) }
+          elsif (path = Internals.file_name(destination))
+            write_file(path) { |file| signed ? file.write(signed) : writer.call(file) }
           else
             signed ? destination.tap { _1.write(signed) } : writer.call(destination)
           end
