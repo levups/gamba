@@ -132,3 +132,12 @@
   proof: 'ISO 32000-1 §7.9.4: a date string ends with the offset from UT as O HH '' mm, "mm shall be the absolute value of the offset from UT in minutes"; Prawn chops the minutes of %z and writes ''00'''
   prawn_issue:
   examples: []
+- bug: Justified right-to-left lines run past the right edge of their box
+  proof: 'Prawn documents Prawn::Text::Box as drawing the requested text into a box, and :justify as an alignment of the text within it, which left to right fills each line but the last from edge to edge. Right to left, Prawn::Text::Formatted::Box#draw_fragment starts each line where it would sit aligned right, unjustified, then spreads its words with the line''s word spacing, so the line ends past the right edge by the space it gained. Gamba starts a justified right-to-left line at the left edge, as left to right, and keeps a paragraph''s last line, which gets no word spacing, on the right'
+  prawn_issue:
+  examples:
+    - rtl_justified_lines_inside_box
+  differences:
+    - 'page 1: glyph 0 is ["י", "DejaVuSans", 12.0, 36.0, 45.11] instead of ["י", "DejaVuSans", 12.0, 69.15, 45.11]'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'

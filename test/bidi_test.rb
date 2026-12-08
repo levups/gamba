@@ -218,6 +218,22 @@ class BidiTest < Minitest::Test
     end
   end
 
+  def test_justified_rtl_lines_fill_the_box_from_edge_to_edge
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    lines = recorded_lines do
+      pdf = Prawn::Document.new(page_size: [240, 400], margin: 20)
+      pdf.font FONT
+      pdf.text "שלום עולם זהו טקסט ארוך למדי שנכתב כדי לבדוק יישור " * 3, align: :justify, direction: :rtl
+    end
+
+    assert_operator lines.size, :>, 2
+    lines.each do |_page, text, left, right, box_right, box_left|
+      assert_in_delta box_right, right, 0.01, text
+      assert_in_delta box_left, left, 0.01, text unless text == lines.last[1]
+    end
+  end
+
   # Records each line a text box draws: its page, its text, its left and right edges, and those of its box.
   module LineRecorder
     class << self

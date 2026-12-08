@@ -173,11 +173,11 @@ module Gamba
             VALID_OPTIONS
           end
 
-          # A justified line fills the box from edge to edge, and its last line sits on its paragraph's side. Prawn's
-          # :rtl starts every line where it would sit unjustified, its word spacing then pushing it past the right
-          # edge: kept for :rtl, which draws as Prawn does.
+          # A justified line fills the box from edge to edge, and its last line sits on its paragraph's side. Prawn
+          # starts every right-to-left line where it would sit unjustified, its word spacing then pushing it past the
+          # right edge.
           def justified_line_left(line_width, word_spacing)
-            return @at[0] if @line_direction == :ltr || (@direction == :auto && word_spacing.positive?)
+            return @at[0] if @line_direction == :ltr || word_spacing.positive?
 
             @at[0] + @width - line_width
           end
