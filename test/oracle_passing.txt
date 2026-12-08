@@ -265,3 +265,4 @@ graphic_settings_onto_existing_page
 space_in_the_subset_before_it
 subset_tag_bytes_in_a_font_program
 table_without_cells
+character_spacing_wrapped_lines

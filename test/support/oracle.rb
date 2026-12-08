@@ -35,6 +35,14 @@ module Oracle
     manual_chapters + table_manual_examples + sample_svgs + Dir[File.join(EXAMPLES_DIRECTORY, "*.rb")].sort
   end
 
+  # The file holding an example: one of ours, or the chapter of Prawn's manual numbering it.
+  def self.example_file(name)
+    ours = File.join(EXAMPLES_DIRECTORY, "#{name}.rb")
+    return ours if File.exist?(ours)
+
+    manual_chapters.find { name.start_with?("#{_1.delete_prefix("#{MANUAL_DIRECTORY}/").delete_suffix(".rb").tr("/", "-")}-") }
+  end
+
   def self.sample_svgs
     Dir[File.join(ROOT, "corpus/cache/prawn-svg/spec/sample_svg/*.svg")].sort
   end

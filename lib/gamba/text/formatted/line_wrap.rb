@@ -106,20 +106,25 @@ module Gamba
             end
 
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
+            character_spacing = @document.character_spacing
             if @hyphenated
-              @word_start_width = @accumulated_width
+              @word_start_width = @accumulated_width + @spacing_after_line
               @word_prefix = +""
             end
             # Words are read one at a time: a line stops long before the end of its paragraph.
             scanner = StringScanner.new(fragment)
             while (segment = scanner.scan(breaks.scan_pattern))
               if @hyphenated
-                fits = syllable_fits?(segment, breaks)
+                fits = syllable_fits?(segment, breaks, character_spacing)
+              elsif segment == breaks.zero_width_space
+                fits = @accumulated_width <= @width
               else
-                segment_width = (segment == breaks.zero_width_space) ? 0 : @document.width_of(segment, @width_options)
+                segment_width = @document.width_of(segment, @width_options) + @spacing_after_line
                 if (fits = @accumulated_width + segment_width <= @width)
                   @accumulated_width += segment_width
-                  @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
+                  # A soft hyphen is dropped within a line, and the spacing after it.
+                  @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) + character_spacing if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
+                  @spacing_after_line = character_spacing
                 end
               end
               if fits
@@ -137,7 +142,7 @@ module Gamba
 
           # Text a box hyphenates: kerning joins the syllables a soft hyphen ends, so each is measured with those of
           # its word before it, and with its hyphen for the line to end there. Measured alone, they let lines overflow.
-          def syllable_fits?(segment, breaks)
+          def syllable_fits?(segment, breaks, character_spacing)
             return @accumulated_width <= @width if segment == breaks.zero_width_space
 
             word = @word_prefix + segment
@@ -150,9 +155,10 @@ module Gamba
               @accumulated_width = @word_start_width + @document.width_of(@word_prefix, @width_options)
             else
               @accumulated_width = @word_start_width + word_width
-              @word_start_width = @accumulated_width
+              @word_start_width = @accumulated_width + character_spacing
               @word_prefix = +""
             end
+            @spacing_after_line = character_spacing
             true
           end
 
@@ -168,6 +174,9 @@ module Gamba
             @disable_wrap_by_char = options[:disable_wrap_by_char]
             @hyphenated = options[:hyphenated]
             @accumulated_width = 0
+            # Character spacing follows every glyph, the last one of a word too, but a word measured alone counts it
+            # only between its own glyphs: the spacing after the last glyph on the line goes before the next word.
+            @spacing_after_line = 0
             @line_empty = true
             @line_contains_more_than_one_word = false
             @arranger = options[:arranger]
@@ -232,12 +241,14 @@ module Gamba
           def wrap_by_char(segment)
             return wrap_hyphenated_by_char(segment) if @hyphenated
 
+            character_spacing = @document.character_spacing
             segment.each_char do |character|
-              character_width = @document.width_of(character)
+              character_width = @document.width_of(character) + @spacing_after_line
               break unless @accumulated_width + character_width <= @width
 
               @accumulated_width += character_width
               @fragment_output << character
+              @spacing_after_line = character_spacing
             end
           end
 
@@ -247,12 +258,14 @@ module Gamba
           def wrap_hyphenated_by_char(segment)
             soft_hyphen = BREAKS_BY_ENCODING[segment.encoding].soft_hyphen
             letters = (soft_hyphen && segment.end_with?(soft_hyphen)) ? segment.chomp(soft_hyphen) : segment
+            character_spacing = @document.character_spacing
             added_widths = []
             letters.each_grapheme_cluster do |grapheme|
-              grapheme_width = grapheme.each_char.sum { @document.width_of(_1) }
+              grapheme_width = grapheme.each_char.sum { @document.width_of(_1) + character_spacing } - character_spacing + @spacing_after_line
               break unless @accumulated_width + grapheme_width <= @width
 
               @accumulated_width += grapheme_width
+              @spacing_after_line = character_spacing
               @fragment_output << grapheme
               added_widths << [grapheme.length, grapheme_width]
             end

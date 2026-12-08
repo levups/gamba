@@ -343,6 +343,59 @@ if ENV["ORACLE_SKIP_UNKNOWN_TEXT_RENDERING_MODE"]
   end)
 end
 
+# ORACLE_CHARACTER_SPACING_BETWEEN_WORDS: like Gamba, a line being wrapped counts the character spacing after the
+# last glyph of each word it measures before the next one, and none after a soft hyphen dropped within the line.
+if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
+  Prawn::Text::Formatted::LineWrap.prepend(Module.new do
+    private
+
+    def initialize_line(options)
+      super
+      @spacing_after_line = 0
+    end
+
+    def add_fragment_to_line(fragment)
+      return super if fragment == "" || fragment == "\n"
+
+      character_spacing = @document.character_spacing
+      PrawnSwitch.taken = true unless character_spacing.zero?
+      tokenize(fragment).each do |segment|
+        shy = soft_hyphen(segment.encoding)
+        if segment == zero_width_space(segment.encoding)
+          fits = @accumulated_width <= @width
+        else
+          segment_width = @document.width_of(segment, kerning: @kerning) + @spacing_after_line
+          if (fits = @accumulated_width + segment_width <= @width)
+            @accumulated_width += segment_width
+            @accumulated_width -= @document.width_of(shy, kerning: @kerning) + character_spacing if segment[-1] == shy
+            @spacing_after_line = character_spacing
+          end
+        end
+        if fits
+          @fragment_output += segment
+        else
+          @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
+          end_of_the_line_reached(segment)
+          fragment_finished(fragment)
+          return false
+        end
+      end
+      fragment_finished(fragment)
+      true
+    end
+
+    def append_char(char)
+      char_width = @document.width_of(char) + @spacing_after_line
+      return false unless @accumulated_width + char_width <= @width
+
+      @accumulated_width += char_width
+      @fragment_output << char
+      @spacing_after_line = @document.character_spacing
+      true
+    end
+  end)
+end
+
 CACHE_DIRECTORY = File.expand_path("../../corpus/cache", __dir__)
 MANUAL_DIRECTORY = File.join(CACHE_DIRECTORY, "prawn/manual/")
 

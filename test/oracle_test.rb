@@ -19,16 +19,19 @@ class OracleTest < Minitest::Test
     raise "Prawn cannot render the manual: #{reference.failure}" if reference.failure
 
     candidate = Oracle.render(CANDIDATE, Oracle.example_files, File.join(OUTPUT_DIRECTORY, CANDIDATE))
-    # Prawn fixing a bug as Gamba does, through a switch of test/support/oracle_render.rb (prawn_switch), for the
-    # examples of the bugs it fixes only.
-    names_by_switch = DIVERGENCES.select { _1.key?("prawn_switch") }.group_by { _1["prawn_switch"] }
-      .transform_values { |divergences| divergences.flat_map { _1["examples"] } }
-    switched_by_example = names_by_switch.flat_map do |switch, names|
-      paths = names.map { File.join(Oracle::EXAMPLES_DIRECTORY, "#{_1}.rb") }
-      switched = Oracle.render("prawn", paths, File.join(OUTPUT_DIRECTORY, switch.downcase), switch => "1")
-      raise "Prawn cannot render with #{switch}: #{switched.failure}" if switched.failure
-      names.map { [_1, switched] }
-    end.to_h
+    # Prawn fixing the bugs as Gamba does, through the switches of test/support/oracle_render.rb (prawn_switch), for
+    # the examples of those bugs only: all of them at once, as an example can show two.
+    switched_divergences = DIVERGENCES.select { _1.key?("prawn_switch") }
+    switched_names = switched_divergences.flat_map { _1["examples"] }
+    switched_by_example = if switched_names.empty?
+      {}
+    else
+      paths = switched_names.filter_map { Oracle.example_file(_1) }
+      switches = switched_divergences.to_h { [_1["prawn_switch"], "1"] }
+      switched = Oracle.render("prawn", paths.uniq, File.join(OUTPUT_DIRECTORY, "switched"), switches)
+      raise "Prawn cannot render with #{switches.keys.join(", ")}: #{switched.failure}" if switched.failure
+      switched_names.to_h { [_1, switched] }
+    end
     passing_names = File.foreach(PASSING_LIST, chomp: true).reject { |line| line.empty? || line.start_with?("#") }
     passing_names = Oracle.example_names(reference) if CANDIDATE == "prawn"
 
