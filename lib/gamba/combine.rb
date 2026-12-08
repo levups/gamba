@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "rexml/document"
+
 module Gamba
   # Each page keeps its resources and content streams as they were encoded; only the page dictionaries and the
   # document structure are written anew. Outlines, form fields and tagged structure are carried over, and links land
@@ -15,8 +17,18 @@ module Gamba
     GO_TO = PDF::Core::Name.new(value: "GoTo")
     # A quarter turn counterclockwise, the way combine_pdf turns a page to the requested orientation.
     QUARTER_TURN = ROTATIONS.fetch(270)
-    # The PDF/UA identification in a source's XMP metadata, as an element or as an attribute.
-    PDF_UA_PART = %r{<pdfuaid:part>\s*1\s*</pdfuaid:part>|pdfuaid:part\s*=\s*["']1["']}
+    DUBLIN_CORE_NAMESPACE = "http://purl.org/dc/elements/1.1/"
+    RDF_NAMESPACE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    # XMP metadata read, at most: a real packet holds a few kilobytes.
+    MAX_XMP_BYTES = 1 << 20
+    # PDFDocEncoding (ISO 32000-1 Annex D) as UTF-8, byte by byte: Latin-1 but for the accents at 0x18-0x1F and the
+    # punctuation at 0x80-0xA0; the bytes it leaves undefined read as U+FFFD.
+    PDF_DOC_ENCODING = Array.new(256) { _1.chr(Encoding::UTF_8) }.tap do |table|
+      table[0x18, 8] = %w[˘ ˇ ˆ ˙ ˝ ˛ ˚ ˜]
+      table[0x7F] = "\uFFFD"
+      table[0x80, 33] = %W[• † ‡ … — – ƒ ⁄ ‹ › − ‰ „ “ ” ‘ ’ ‚ ™ ﬁ ﬂ Ł Œ Š Ÿ Ž ı ł œ š ž \uFFFD €]
+      table[0xAD] = "\uFFFD"
+    end.freeze
 
     # page_size: a name from PDF::Core::PageGeometry::SIZES or [width, height] in points; each page is scaled to fit
     # it, keeping its proportions, from the lower left corner. orientation: :portrait or :landscape; a page the other
@@ -253,17 +265,48 @@ module Gamba
       @pdf_ua_title = title ? (@pdf_ua_title || title) : false
     end
 
-    # The title of a source whose metadata declares PDF/UA-1, nil for any other.
+    # The title of a source whose metadata declares PDF/UA-1, from its information dictionary or else from its XMP
+    # dc:title; nil for any other source.
     def pdf_ua_title(reader)
-      metadata = reader.resolve(reader.catalog[:Metadata])
-      return unless metadata.is_a?(PDF::Core::Reader::Stream) && reader.decoded(metadata).match?(PDF_UA_PART)
+      xmp = pdf_ua_xmp(reader)
+      return unless xmp
 
       info = reader.resolve(reader.trailer[:Info])
       title = info.is_a?(Hash) && reader.resolve(info[:Title])
-      title = decode(title) if title.is_a?(String)
-      title if title.is_a?(String) && !title.strip.empty? && !title.match?(PdfA::XML_FORBIDDEN_CHARACTERS)
+      [(decode(title) if title.is_a?(String)), xmp_title(xmp)].find { _1 && !_1.strip.empty? && !_1.match?(PdfA::XML_FORBIDDEN_CHARACTERS) }
     rescue Prawn::Errors::MalformedPDF, EncodingError
       nil
+    end
+
+    # The source's XMP metadata parsed, when it declares PDF/UA-1: pdfuaid:part, in its namespace, as an element or
+    # as an attribute.
+    def pdf_ua_xmp(reader)
+      metadata = reader.resolve(reader.catalog[:Metadata])
+      return unless metadata.is_a?(PDF::Core::Reader::Stream)
+
+      xml = reader.decoded(metadata)
+      return if xml.bytesize > MAX_XMP_BYTES
+
+      root = REXML::Document.new(xml.dup.force_encoding(Encoding::UTF_8)).root
+      return unless root
+
+      part = ->(name, namespace, value) { name == "part" && namespace == PdfA::PDFUA_NAMESPACE && value.to_s.strip == "1" }
+      declared = REXML::XPath.match(root, "descendant-or-self::*").any? do |element|
+        part.call(element.name, element.namespace, element.text) ||
+          element.attributes.each_attribute.any? { part.call(_1.name, _1.namespace, _1.value) }
+      end
+      root if declared
+    rescue REXML::ParseException, RuntimeError
+      nil
+    end
+
+    # The XMP dc:title, its x-default alternative first.
+    def xmp_title(root)
+      title = REXML::XPath.match(root, "descendant::*").find { _1.name == "title" && _1.namespace == DUBLIN_CORE_NAMESPACE }
+      return unless title
+
+      items = REXML::XPath.match(title, "descendant::*").select { _1.name == "li" && _1.namespace == RDF_NAMESPACE }
+      (items.find { _1.attributes["xml:lang"] == "x-default" } || items.first)&.text
     end
 
     # What PDF/UA-1 asks of the catalog beyond the structure: the title shown, and XMP metadata naming the part.
@@ -289,12 +332,12 @@ module Gamba
       root.data[:Metadata] = metadata
     end
 
-    # A PDF text string as UTF-8: UTF-16 with its byte order mark, PDFDocEncoding read as Latin-1 otherwise.
+    # A PDF text string as UTF-8: UTF-16 with its byte order mark, PDFDocEncoding otherwise.
     def decode(text)
       bytes = text.b
       return bytes.byteslice(2..).force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if bytes.start_with?("\xFE\xFF".b)
 
-      bytes.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
+      bytes.each_byte.map { PDF_DOC_ENCODING[_1] }.join
     end
 
     # The source's fields whose widgets sit on the pages copied, after those of the sources before it; a top-level

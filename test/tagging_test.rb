@@ -569,6 +569,36 @@ class TaggingTest < Minitest::Test
     end
   end
 
+  def test_a_source_claims_pdf_ua_by_its_xmp_part_in_the_pdf_ua_namespace_and_is_titled_from_its_xmp_without_one
+    titled = ->(xmp, **info) { PdfObjects.new(Gamba.combine([custom_role_pdf(:P, "alice", info:, xmp:)])).info["/Title"] }
+    dc_title = '<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li xml:lang="de">Bericht</rdf:li><rdf:li xml:lang="x-default">alice &amp; bob</rdf:li></rdf:Alt></dc:title>'
+    claims = {
+      "an element" => %(<rdf:Description rdf:about="" xmlns:ua="http://www.aiim.org/pdfua/ns/id/"><ua:part> 1 </ua:part>#{dc_title}</rdf:Description>),
+      "an attribute" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1">#{dc_title}</rdf:Description>)
+    }
+    none = {
+      "a comment" => %(<!-- <pdfuaid:part>1</pdfuaid:part> --><rdf:Description rdf:about="">#{dc_title}</rdf:Description>),
+      "another namespace" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://example.com/ns/"><pdfuaid:part>1</pdfuaid:part>#{dc_title}</rdf:Description>),
+      "another part" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><pdfuaid:part>2</pdfuaid:part>#{dc_title}</rdf:Description>),
+      "no XML" => "<rdf:Description <pdfuaid:part>1</pdfuaid:part>"
+    }
+    packet = ->(description) { %(<?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">#{description}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>) }
+
+    claims.each { |form, description| assert_equal "u:alice & bob", titled.call(packet.call(description)), form }
+    claims.each { |form, description| assert_equal "u:Report", titled.call(packet.call(description), Title: "Report"), form }
+    none.each { |form, description| assert_nil titled.call(packet.call(description)), form }
+  end
+
+  def test_a_title_in_pdf_doc_encoding_is_read_as_it_means
+    xmp = %(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/></rdf:RDF></x:xmpmeta>)
+    title = PDF::Core::LiteralString.new("\x8Dalice\x8E \x85 \x18 caf\xE9 \xA0".b)
+    combined = Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: title}, xmp:)])
+    reader = PdfObjects.new(combined)
+
+    assert_equal "u:\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC", reader.info["/Title"]
+    assert_includes reader.stream(reader.catalog["/Metadata"]).force_encoding(Encoding::UTF_8), "\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC"
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
     document = dejavu(Gamba.document(**TAGGED))
@@ -604,9 +634,11 @@ class TaggingTest < Minitest::Test
 
   private
 
-  # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given.
-  def custom_role_pdf(role, text)
-    Prawn::Document.new do |pdf|
+  # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given, with the XMP
+  # packet given as its metadata.
+  def custom_role_pdf(role, text, info: {}, xmp: nil)
+    Prawn::Document.new(info:) do |pdf|
+      pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML}, xmp.b) if xmp
       pdf.add_content "/Note <</MCID 0>> BDC"
       pdf.text text
       pdf.add_content "EMC"
