@@ -15,7 +15,7 @@ module Gamba
     DEVICE_CLASSES = %w[scnr mntr prtr spac].freeze
     CONNECTION_SPACES = ["XYZ ", "Lab "].freeze
     # The PDF version that reads each version of ICC (ISO 32000-1 Table 67): 2.0 and 2.1 from PDF 1.3, 2.2 and
-    # later from 1.4, 4.0 from 1.5, 4.1 from 1.6, any later 4 from 1.7.
+    # later from 1.4, 4.0 to 4.2 as OutputIntent says. ICC 4.3 and later need PDF 2.0, which Gamba does not write.
     PDF_VERSION_BY_ICC_2_MINOR = {0 => 1.3, 1 => 1.3}.freeze
 
     attr_reader :bytes, :components, :pdf_version
@@ -42,7 +42,7 @@ module Gamba
     def pdf_version_for(major, minor)
       case major
       when 2 then PDF_VERSION_BY_ICC_2_MINOR.fetch(minor, 1.4)
-      when 4 then OutputIntent::PDF_VERSION_BY_ICC_4_MINOR.fetch(minor, 1.7)
+      when 4 then OutputIntent::PDF_VERSION_BY_ICC_4_MINOR.fetch(minor) { raise Invalid, "is ICC 4.#{minor}" }
       else raise Invalid, "is ICC version #{major}"
       end
     end

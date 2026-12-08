@@ -59,7 +59,7 @@ class ImageProfileTest < Minitest::Test
 
   def test_an_icc_4_profile_raises_the_pdf_version_it_needs
     assert_equal "%PDF-1.5", render(jpeg("cmyk.jpg", CmykProfile.bytes))[0, 8]
-    assert_equal "%PDF-1.7", render(jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x04300000)))[0, 8]
+    assert_equal "%PDF-1.7", render(jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x04200000)))[0, 8]
   end
 
   # Ignored, as browsers ignore a profile they cannot read: the image is drawn as Prawn draws it.
@@ -77,6 +77,7 @@ class ImageProfileTest < Minitest::Test
       "a cut profile" => jpeg("cmyk.jpg", profile.byteslice(0, 600)),
       "a tag beyond the end" => jpeg("cmyk.jpg", beyond),
       "too many tags" => jpeg("cmyk.jpg", profile.dup.tap { _1[128, 4] = [0xFFFFFFFF].pack("N") }),
+      "ICC 4.3, which needs PDF 2.0" => jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x04300000)),
       "ICC 5" => jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x05000000)),
       "an abstract profile" => jpeg("cmyk.jpg", CmykProfile.bytes(device_class: "abst")),
       "a Lab profile" => jpeg("cmyk.jpg", CmykProfile.bytes(color_space: "Lab ")),
