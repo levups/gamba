@@ -234,6 +234,21 @@ class BidiTest < Minitest::Test
     end
   end
 
+  def test_rtl_fragments_read_as_written_on_the_page_they_go_on_to
+    text = "abcd efgh ijkl mnop qrst uvwx yzab cdef ghij klmn opqr stuv"
+
+    [:justify, :left].each do |align|
+      lines = recorded_lines do
+        Prawn::Document.new(page_size: [200, 75], margin: 30) do
+          formatted_text [{text:, direction: :rtl}], align:
+        end
+      end
+
+      assert_equal [1, 2, 3], lines.map(&:first), align
+      assert_equal text, lines.map { _1[1].reverse }.join(" "), align
+    end
+  end
+
   # Records each line a text box draws: its page, its text, its left and right edges, and those of its box.
   module LineRecorder
     class << self

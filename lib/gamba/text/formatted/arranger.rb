@@ -166,7 +166,10 @@ module Gamba
             new_unconsumed = []
             while (fragment = retrieve_fragment)
               fragment.include_trailing_white_space!
-              new_unconsumed << fragment.format_state.merge(text: fragment.text)
+              # A right-to-left fragment holds its text reversed for drawing: give the next box the text as written,
+              # which it reverses again.
+              text = (fragment.direction == :rtl) ? fragment.text.reverse : fragment.text
+              new_unconsumed << fragment.format_state.merge(text: text)
             end
             @unconsumed = new_unconsumed.concat(@unconsumed)
           end
