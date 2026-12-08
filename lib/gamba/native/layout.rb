@@ -263,7 +263,7 @@ module Gamba
       # structure element (Gamba::Tagging), or as an artifact.
       def flow_tagged(prawn, cursor, left, width)
         overlay = prawn.debug_overlay
-        return overlay.flow(cursor, left, width) { flow_in_structure(prawn, cursor, left, width) } if overlay
+        return overlay.flow(cursor, left, width) { flow_in_structure(prawn, cursor, left, width) } if overlay && outlined?
 
         flow_in_structure(prawn, cursor, left, width)
       end
@@ -273,6 +273,11 @@ module Gamba
         return paint_stretched(prawn, left, top, width, stretched_height) unless prawn.tagged?
 
         tag(prawn) { paint_stretched(prawn, left, top, width, stretched_height) }
+      end
+
+      # Whether debug: true outlines the box: every box the document's code describes.
+      def outlined?
+        true
       end
 
       # How high the box is drawn at a place its container chose: a container stretched to a line of a grid is as
@@ -1583,6 +1588,11 @@ module Gamba
     class Group < Stack
       def push(node)
         add(node)
+      end
+
+      # Gamba's own grouping of boxes kept with the next: debug: true outlines the boxes, not it.
+      def outlined?
+        false
       end
     end
 

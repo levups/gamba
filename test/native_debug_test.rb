@@ -59,6 +59,57 @@ class NativeDebugTest < Minitest::Test
     assert_includes second_page, [36.0, 456.0, 540.0, 300.0]
   end
 
+  # Its first child starts where it does: the two are told apart when either is done.
+  def test_a_plain_stack_split_after_a_text_is_outlined_from_where_it_starts
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.text "Bob"
+      yielded.stack { |stack| 70.times { stack.text "Alice" } }
+    end
+    first_page, second_page = rounded(drawn_rectangles(document))
+    stack_top = 756.0 - LINE_ADVANCE
+
+    assert_includes first_page, [36.0, 36.0, 540.0, (stack_top - 36).round(3)]
+    assert(second_page.drop(1).all? { _1[3].positive? && _1[1] + _1[3] <= 756.001 })
+    assert(second_page.any? { (_1[1] + _1[3] - 756).abs < 0.001 && _1[3] > LINE_ADVANCE })
+  end
+
+  # A bordered stack draws its part on the page before the next box moves on, which is not the next box drawing.
+  def test_a_gap_that_ends_a_page_leaves_no_outline_below_it
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.stack(gap: 30, border_width: 1) do |stack|
+        stack.text Array.new(51, "Alice").join("\n")
+        stack.text "Bob"
+      end
+    end
+
+    drawn_rectangles(document).each do |rectangles|
+      rectangles.each { |_left, bottom, _width, height| assert(height >= 0 && bottom >= 36 - 0.001, rectangles.inspect) }
+    end
+  end
+
+  def test_boxes_kept_with_the_next_are_outlined_and_not_the_group_gamba_makes_of_them
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.text "Carol", keep_with_next: true
+      yielded.text "Dan"
+    end
+
+    assert_equal [MARGIN, [36.0, 756.0 - LINE_ADVANCE, 540.0, LINE_ADVANCE], [36.0, 756.0 - (2 * LINE_ADVANCE), 540.0, LINE_ADVANCE]].map { |rectangle| rectangle.map { _1.round(3) } },
+      rounded(drawn_rectangles(document)).first
+  end
+
+  def test_prawn_code_turns_it_on_through_gamba_and_a_later_gamba_block_keeps_it
+    prawn = Prawn::Document.new do |pdf|
+      pdf.gamba(debug: true) { _1.text "Alice" }
+      pdf.text "Prawn's own"
+      pdf.gamba { _1.text "Bob" }
+      pdf.gamba(debug: true) { _1.text "Carol" }
+    end
+    outlines = rounded(drawn_rectangles(prawn)).first.drop(1)
+
+    assert_equal [756.0, 756.0 - (2 * LINE_ADVANCE), 756.0 - (3 * LINE_ADVANCE)].map { _1.round(3) }, outlines.map { (_1[1] + _1[3]).round(3) }
+    assert_raises(ArgumentError) { Prawn::Document.new.gamba(debug: 1) }
+  end
+
   def test_headers_and_footers_are_outlined_on_every_page
     document = Gamba.document(debug: true) do |yielded|
       yielded.footer { |footer, page| footer.text page.number.to_s }
@@ -111,7 +162,7 @@ class NativeDebugTest < Minitest::Test
 
   # What each page draws from the margins' grey on, which the overlay starts with.
   def overlay(document)
-    pages = uncompressed(document.to_s).split(/^%% Contents for page \d+$/).drop(1)
+    pages = uncompressed(document.is_a?(Prawn::Document) ? document.render : document.to_s).split(/^%% Contents for page \d+$/).drop(1)
     pages.map { |page| yield(page[/stream\n(.*?)endstream/m, 1].split("0.6 0.6 0.6 SCN\n").last) }
   end
 

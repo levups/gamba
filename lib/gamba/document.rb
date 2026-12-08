@@ -192,8 +192,11 @@ module Gamba
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
-      def gamba
+      # debug: true outlines the native boxes from there on, as Gamba.document(debug: true) does.
+      def gamba(debug: false)
+        Gamba::Layout::DebugOverlay.check(debug)
         @gamba ||= Gamba::Document.new(self)
+        @debug_overlay ||= Gamba::Layout::DebugOverlay.new(self) if debug
         if block_given?
           yield @gamba
           # Boxes kept with a next one the block never added are placed before Prawn's code goes on.

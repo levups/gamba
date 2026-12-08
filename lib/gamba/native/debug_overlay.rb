@@ -17,6 +17,13 @@ module Gamba
       # The part of a flowing box on the page it is on: top is nil until the box goes on, on the next page.
       Part = Struct.new(:page, :top, :left, :width, :bounds, :within_margins, :cursor, :offset)
 
+      # debug: as Gamba.document and Prawn::Document#gamba take it.
+      def self.check(debug)
+        return if [nil, true, false].include?(debug)
+
+        raise ArgumentError, "debug is #{debug.inspect}: give true to draw the margins, the boxes and the baselines over each page"
+      end
+
       def initialize(prawn)
         @prawn = prawn
         @outlines = Hash.new { |outlines, page| outlines[page] = [] }
@@ -36,11 +43,15 @@ module Gamba
         outline(part.left, part.top, part.width, part.top - cursor.y)
         result
       ensure
-        @parts.delete(part)
+        # By identity: a part starting where its container's does equals it.
+        @parts.delete_if { _1.equal?(part) }
       end
 
-      # A box placed whole, at a place its container chose.
+      # A box placed whole, at a place its container chose. A gap can leave the cursor below the room before the next
+      # box moves to the next page: nothing of the box is on this one.
       def outline(left, top, width, height)
+        return if height.negative?
+
         @outlines[@prawn.page_number] << [left, top, width, height]
       end
 
@@ -58,7 +69,7 @@ module Gamba
           next unless part.page == @prawn.page_number
 
           bottom = bottom_of(part)
-          outline(part.left, part.top, part.width, part.top - bottom) unless empty?(part)
+          outline(part.left, part.top, part.width, part.top - bottom) unless empty?(part) || part.top <= bottom
           part.top = nil
           part.page = nil
         end

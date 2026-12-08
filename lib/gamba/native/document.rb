@@ -24,7 +24,7 @@ module Gamba
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
       debug = options.delete(:debug)
-      raise ArgumentError, "debug is #{debug.inspect}: give true to draw the margins, the boxes and the baselines over each page" unless [nil, true, false].include?(debug)
+      Layout::DebugOverlay.check(debug)
 
       @prawn = prawn || Prawn::Document.new(options)
       @prawn.debug_overlay = Layout::DebugOverlay.new(@prawn) if debug
