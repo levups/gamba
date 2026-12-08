@@ -87,6 +87,30 @@ class NativeDebugTest < Minitest::Test
     end
   end
 
+  # The space below a last line that just fits runs past the bottom margin: the outline stops at the margin. The
+  # second document is the shape the layout fuzzer found it in, a stack kept together, with a header, higher
+  # than a page.
+  def test_a_text_ending_at_the_bottom_of_a_page_is_outlined_down_to_the_margin_only
+    documents = [
+      Gamba.document(debug: true) { |yielded| yielded.text Array.new(52, "Alice").join("\n") },
+      Gamba.document(debug: true) do |yielded|
+        yielded.text "Bob", size: 100
+        yielded.stack(gap: 12, padding: 9, keep_together: true, header: true) do |stack|
+          stack.text "Carol"
+          stack.text Array.new(60, "Alice").join(" "), size: 14, width: 94
+          stack.text Array.new(40, "Dan").join("\n")
+        end
+      end
+    ]
+
+    documents.each do |document|
+      drawn_rectangles(document).each do |rectangles|
+        rectangles.each { |_left, bottom, _width, height| assert(height >= 0 && bottom >= 36 - 0.001, rectangles.inspect) }
+      end
+    end
+    assert_equal [36.0, 36.0, 540.0, 720.0], rounded(drawn_rectangles(documents.first)).first[1]
+  end
+
   def test_boxes_kept_with_the_next_are_outlined_and_not_the_group_gamba_makes_of_them
     document = Gamba.document(debug: true) do |yielded|
       yielded.text "Carol", keep_with_next: true

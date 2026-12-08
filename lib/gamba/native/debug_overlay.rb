@@ -40,7 +40,8 @@ module Gamba
         @parts.push(part)
         result = yield
         resume(part)
-        outline(part.left, part.top, part.width, part.top - cursor.y)
+        # The space Prawn leaves below a last line may run past the room's bottom, which is where the box ends.
+        outline(part.left, part.top, part.width, part.top - [cursor.y, bottom_of(part)].max)
         result
       ensure
         # By identity: a part starting where its container's does equals it.
