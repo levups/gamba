@@ -116,10 +116,16 @@ module Gamba
       end
 
       group.data[:Ff] |= RADIOS_IN_UNISON unless same_value.empty?
-      group.data[:V] = state if selected
       widget = radio_widget(group, state, corner, size, group.data[:V] == state)
+      select_radio(group, state) if selected
       add_to_form(name, group) unless form_fields.key?(name)
       widget
+    end
+
+    # The group's value, and each of its buttons on or off by it: those of the value already written included.
+    def select_radio(group, state)
+      group.data[:V] = state
+      group.data[:Kids].each { _1.data[:AS] = _1.data[:AP][:N].key?(state) ? state : :Off }
     end
 
     def radio_group?(field)

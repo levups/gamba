@@ -206,6 +206,29 @@ class FormsTest < Minitest::Test
     assert(objects.select { _2["/Subtype"] == "/Widget" && _2.key?("/Parent") }.all? { _1.first < acro_form })
   end
 
+  def test_a_repeated_field_keeps_its_size_and_its_buttons_agree_with_its_value
+    document = Gamba.document do |yielded|
+      yielded.footer do |stack, page|
+        stack.row(gap: 4) do |row|
+          row.text_field "initials", width: 80, size: 16
+          row.radio_button "read", value: "yes", selected: page.number == 2
+        end
+      end
+      yielded.text "Terms"
+      yielded.page_break
+      yielded.prawn.radio_buttons "size", buttons: {"m" => [0, 600]}
+      yielded.prawn.start_new_page
+      yielded.radio_button "size", value: "m", selected: true
+    end
+    pdf = document.to_s
+    widgets = qpdf_objects(pdf).values.filter_map { _1["value"] }.select { _1["/Subtype"] == "/Widget" && _1.key?("/AS") }
+
+    assert_equal ["/m"] * 2 + ["/yes"] * 3, widgets.map { _1["/AS"] }.sort
+    filled = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(Gamba.fill(pdf, "initials" => "AM")), "-").first.b
+    assert_equal 6, filled.scan("/Helv 16.0 Tf").size # each widget's default appearance and its appearance stream
+    refute_includes filled, "/Helv 10.0 Tf"
+  end
+
   def test_native_fields_join_a_field_of_their_name_and_kind
     document = Gamba.document
     document.prawn.radio_buttons "size", buttons: {"s" => [0, 700]}

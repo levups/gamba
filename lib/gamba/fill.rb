@@ -116,7 +116,7 @@ module Gamba
       shown = flags.anybits?(Forms::PASSWORD) ? "*" * text.length : text
       cells = field[:MaxLen] if flags.anybits?(Forms::COMB)
       each_widget(field) do |widget, width, height|
-        widget[:AP] = {N: @appearances.text(shown, width, height, font_size(field), multiline: flags.anybits?(Forms::MULTILINE), cells:)}
+        widget[:AP] = {N: @appearances.text(shown, width, height, font_size(field, widget), multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end
     end
 
@@ -142,7 +142,7 @@ module Gamba
       field[:dictionary][:V] = @appearances.string(value.to_s)
       combo = field[:Ff].to_i.anybits?(Forms::COMBO)
       each_widget(field) do |widget, width, height|
-        size = font_size(field)
+        size = font_size(field, widget)
         widget[:AP] = {N: combo ? @appearances.text(value.to_s, width, height, size, multiline: false, cells: nil) : @appearances.list(options, value.to_s, width, height, size)}
       end
     end
@@ -159,9 +159,10 @@ module Gamba
       (normal.is_a?(Hash) && !normal.is_a?(PDF::Core::Reference)) ? normal.keys.map(&:to_sym) - [OFF] : []
     end
 
-    # The size of the field's default appearance, or 10 where it lets viewers choose.
-    def font_size(field)
-      size = field[:DA].to_s[/(\d+(?:\.\d+)?)\s+Tf/, 1].to_f
+    # The size of the widget's default appearance, or its field's, which it inherits (ISO 32000-1 §12.7.3.3); 10
+    # where it lets viewers choose.
+    def font_size(field, widget)
+      size = (value_of(widget[:DA]) || field[:DA]).to_s[/(\d+(?:\.\d+)?)\s+Tf/, 1].to_f
       size.positive? ? size : DEFAULT_SIZE
     end
 
