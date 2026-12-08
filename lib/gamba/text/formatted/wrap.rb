@@ -105,18 +105,23 @@ module Gamba
                 fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
               piece.word_break_after = word_break && index == pieces.size - 1
               piece.shaping = level.odd? ? right_to_left_shaping(line, start, length) : fragment.shaping
+              piece.word_spacing = fragment.word_spacing
               @arranger.measure(piece)
               if Gamba::TrueType::ArabicShaping.joins?(fragment.text.codepoints)
-                joined_width_by_fragment[fragment] = joined_width_by_fragment.fetch(fragment, 0) + piece.width
+                joined_width_by_fragment[fragment] = joined_width_by_fragment.fetch(fragment, 0) + natural_width(piece)
               end
               piece
             end
             # Wrapping measured each fragment's letters apart from those of its neighbours: the line aligns on the
             # width its joined letters take.
             joined_width_by_fragment.each do |fragment, width|
-              @line_width += width - (fragment.width - (fragment.word_spacing * fragment.space_count))
+              @line_width += width - natural_width(fragment)
             end
             ordered
+          end
+
+          def natural_width(fragment)
+            fragment.width - (fragment.word_spacing * fragment.space_count)
           end
 
           # A right-to-left piece comes reversed, and its first and last letters join the letters around it, in other

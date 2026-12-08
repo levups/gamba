@@ -154,7 +154,7 @@ module Gamba
               when :left then @at[0]
               when :center then @at[0] + (@width * 0.5) - (line_width * 0.5)
               when :right then @at[0] + @width - line_width
-              when :justify then (@line_direction == :ltr) ? @at[0] : @at[0] + @width - line_width
+              when :justify then justified_line_left(line_width, word_spacing)
               else raise ArgumentError, "align must be one of :left, :right, :center or :justify symbols"
               end
             x += accumulated_width
@@ -171,6 +171,15 @@ module Gamba
 
           def valid_options
             VALID_OPTIONS
+          end
+
+          # A justified line fills the box from edge to edge, and its last line sits on its paragraph's side. Prawn's
+          # :rtl starts every line where it would sit unjustified, its word spacing then pushing it past the right
+          # edge: kept for :rtl, which draws as Prawn does.
+          def justified_line_left(line_width, word_spacing)
+            return @at[0] if @line_direction == :ltr || (@direction == :auto && word_spacing.positive?)
+
+            @at[0] + @width - line_width
           end
 
           private
