@@ -791,7 +791,7 @@ The [migration page](https://levups.github.io/gamba/migration.html) takes one in
 | `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
 | `image`, `pdf_page`, `svg`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document; `align` for `position`, and `svg` takes a path as well as the markup |
 
-Lines and rectangles at fixed places, out of the flow, go on `document.canvas`: points are `[x, y]` from the page’s bottom left corner, as in the PDF, and each stroke takes a `line_width` (1 unless told), a `color`, a `dash` (the length of a dash, or `[dash, space]`) and an `opacity`. What it draws decorates the page: an artifact in a [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf), which readers skip. Text at a fixed position (`text_box`, `draw_text`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+Lines and rectangles at fixed places, out of the flow, go on `document.canvas`: points are `[x, y]` from the page’s bottom left corner, as in the PDF, and each stroke takes a `line_width` (1 unless told), a `color`, a `dash` (the length of a dash, or `[dash, space]`) and an `opacity`. What it draws decorates the page: an artifact in a [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf), which readers skip. Text at a fixed position (`text_box`, `draw_text`) and encryption have no native call yet. They go through `document.prawn` in a native document:
 
 ```ruby
 Gamba.document(page_size: "A4") do |document|
@@ -1000,6 +1000,22 @@ choice_field "country", at: [0, 610], width: 120, height: 20, options: %w[France
 ```
 
 Each field draws its value with an appearance of its own, in Helvetica, its check marks and dots as paths, so every viewer shows it the same way without regenerating it. A value Helvetica cannot draw raises `Prawn::Errors::IncompatibleStringEncoding` rather than leave the box empty. PDF/A and tagged documents refuse fields for now, with a named violation.
+
+A native document places fields as boxes, where the layout puts them: `text_field` and `choice_field` take the width of their box unless told, one line high, three for a multiline text field, as many as its options for a list box; `check_box` and `radio_button` are as wide as their `size`, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them, so each can sit beside its label. A field that does not fit goes to the next page, like an image.
+
+```ruby
+document.row(gap: 6) do |row|
+  row.text "Name", width: 80
+  row.text_field "name", value: "Alice Martin"
+end
+document.row(gap: 4) do |row|
+  row.radio_button "size", value: "s"
+  row.text "Small", width: 40
+  row.radio_button "size", value: "m", selected: true
+  row.text "Medium"
+end
+document.choice_field "country", options: %w[France Belgique], width: 150
+```
 
 `Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
 
@@ -1408,7 +1424,7 @@ end.write("totals.pdf")
 
 ### What still goes through Prawn
 
-Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions, form fields and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
+Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
 
 The [guide](https://levups.github.io/gamba/guide.html#native) describes every native call, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
 

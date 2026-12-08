@@ -24,12 +24,25 @@ module Gamba
     CHECK = "4"
     BULLET = "l"
 
+    # Checks shared with the native layout's fields (Gamba::Layout::Field), which run them when a box is described.
+    def self.check_name(name)
+      raise ArgumentError, "name is #{name.inspect}: give a non-empty String" unless name.is_a?(String) && !name.empty?
+    end
+
+    def self.check_text(value, comb:, max_length:)
+      raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
+      raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
+    end
+
+    def self.check_choice(options, value)
+      raise ArgumentError, "options is #{options.inspect}: give an Array of Strings" unless options.is_a?(Array) && !options.empty? && options.all?(String)
+      raise ArgumentError, "value is #{value.inspect}: one of the options" unless value.nil? || options.include?(value)
+    end
+
     # A text field: one line, or multiline: true; password: true shows asterisks; comb: true spreads max_length
     # characters over as many cells. value is the text shown and sent.
     def text_field(name, at:, width:, height:, value: nil, size: 10, multiline: false, password: false, comb: false, max_length: nil)
-      raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
-      raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
-
+      Forms.check_text(value, comb:, max_length:)
       flags = (multiline ? MULTILINE : 0) | (password ? PASSWORD : 0) | (comb ? COMB : 0)
       field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
@@ -53,23 +66,15 @@ module Gamba
       raise ArgumentError, "buttons is #{buttons.inspect}: give each value its top left corner, {\"yes\" => [x, y]}" unless buttons.is_a?(Hash) && !buttons.empty?
       raise ArgumentError, "selected is #{selected.inspect}: one of #{buttons.keys.inspect}" unless selected.nil? || buttons.key?(selected)
 
-      check_forms_allowed
-      parent = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: selected ? selected.to_s.to_sym : :Off, Kids: [])
-      buttons.each do |value, corner|
-        state = value.to_s.to_sym
-        widget = form_widget(corner, size, size, Parent: parent, AS: (value == selected) ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)})
-        widget.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
-        parent.data[:Kids] << widget
-      end
-      acro_form[:Fields] << parent
+      parent = radio_group(name)
+      parent.data[:V] = selected.to_s.to_sym if selected
+      buttons.each { |value, corner| radio_widget(parent, value.to_s.to_sym, corner, size, value == selected) }
       parent
     end
 
     # A list of options to choose one from: a dropdown, or a list box with list: true. value is the option chosen.
     def choice_field(name, at:, width:, height:, options:, value: nil, size: 10, list: false)
-      raise ArgumentError, "options is #{options.inspect}: give an Array of Strings" unless options.is_a?(Array) && !options.empty? && options.all?(String)
-      raise ArgumentError, "value is #{value.inspect}: one of the options" unless value.nil? || options.include?(value)
-
+      Forms.check_choice(options, value)
       field = {FT: :Ch, Ff: list ? 0 : COMBO, Opt: options.map { field_text(_1) }, DA: text_appearance_setting(size)}
       field[:V] = field_text(value) if value
       add_field(name, at, width, height, field) do |form_width, form_height|
@@ -79,6 +84,31 @@ module Gamba
 
     private
 
+    # One radio button of the group name, which its first button starts: the native layout places them one by one.
+    def add_radio_button(name, value, corner, size, selected)
+      group = (@radio_groups ||= {})[name] ||= radio_group(name)
+      state = value.to_sym
+      raise ArgumentError, "the radio buttons #{name.inspect} already have a button #{value.inspect}: give each its own value" if group.data[:Kids].any? { _1.data[:AP][:N].key?(state) }
+      raise ArgumentError, "the radio buttons #{name.inspect} already have a button selected, #{group.data[:V].to_s.inspect}: select one" if selected && group.data[:V] != :Off
+
+      group.data[:V] = state if selected
+      radio_widget(group, state, corner, size, selected)
+    end
+
+    def radio_group(name)
+      check_forms_allowed
+      parent = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
+      acro_form[:Fields] << parent
+      parent
+    end
+
+    def radio_widget(parent, state, corner, size, on)
+      widget = form_widget(corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)})
+      widget.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
+      parent.data[:Kids] << widget
+      widget
+    end
+
     def check_forms_allowed
       raise Prawn::Errors::PdfAViolation, "Gamba writes no form fields under PDF/A yet: leave them out, or fill them in as text" if pdf_a?
       raise tagging_violation, "#{tagging_standard} tags form fields as Form elements, which Gamba does not do yet: leave them out" if tagged?
@@ -86,8 +116,7 @@ module Gamba
 
     # The field and its widget in one dictionary, its appearance the block's: a form, or forms by state.
     def add_field(name, corner, width, height, field)
-      raise ArgumentError, "name is #{name.inspect}: give a non-empty String" unless name.is_a?(String) && !name.empty?
-
+      Forms.check_name(name)
       check_forms_allowed
       widget = form_widget(corner, width, height, T: field_text(name), **field.compact)
       appearance = yield(width, height)

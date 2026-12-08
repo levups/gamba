@@ -289,7 +289,7 @@
     <section id="prawn" aria-labelledby="prawn-title">
       <h2 id="prawn-title">What still goes through Prawn</h2>
       <div class="prose">
-        <p>Links are spans, or <code>inline_format: true</code>, and lines and rectangles go on <code>document.canvas</code>. Text boxes at fixed positions, form fields and encryption have no native call yet: <code>document.prawn</code> gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at <code>document.prawn.table</code>, and a native table’s block receives the <code>Prawn::Table</code> for spans and single cells.</p>
+        <p>Links are spans, or <code>inline_format: true</code>, and lines and rectangles go on <code>document.canvas</code>. Text boxes at fixed positions and encryption have no native call yet: <code>document.prawn</code> gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at <code>document.prawn.table</code>, and a native table’s block receives the <code>Prawn::Table</code> for spans and single cells.</p>
         <p>The <a href="guide.html#native">guide</a> describes every native call, and <code>test/contract/gamba.yml</code> lists each public method with its signature: a change there is a decision, never an accident.</p>
       </div>
     </section>

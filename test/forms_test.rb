@@ -106,7 +106,92 @@ class FormsTest < Minitest::Test
     assert_equal ["name"], acro_form_fields(Gamba.combine([{pdf: bob, pages: [1]}])).map { _1["fullname"] }
   end
 
+  def test_native_fields_are_boxes_placed_by_the_layout
+    pdf = native_order_form.to_s
+    fields = acro_form_fields(pdf).to_h { [_1["fullname"], _1] }
+    rectangles = qpdf_objects(pdf).values.filter_map { _1["value"] }.select { _1["/Subtype"] == "/Widget" }.map { [_1["/T"] || "u:size", _1["/Rect"]] }
+
+    assert_equal %w[name notes agree size country colour], fields.keys
+    assert_equal ["u:Alice Martin", "u:Two lines\nof notes", "/Yes", "/m", "u:Belgique", nil], fields.values.map { _1["value"] }
+    assert_equal Gamba::Forms::MULTILINE, fields["notes"]["fieldflags"]
+    # Beside an 80 pt label and a 6 pt gap, up to the right margin; a check box and radio buttons as wide as their size.
+    assert_equal [[454, 20], [540, 38.5], [12, 12], [12, 12], [12, 12], [150, 20], [150, 38.5]], rectangles.map { |_, (left, bottom, right, top)| [(right - left).round(1), (top - bottom).round(1)] }
+    assert_equal 36 + 80 + 6, rectangles.first.last.first
+    assert_equal({"name" => "u:Bob", "size" => "/s"}, acro_form_fields(Gamba.fill(pdf, "name" => "Bob", "size" => "s")).to_h { [_1["fullname"], _1["value"]] }.slice("name", "size"))
+  end
+
+  def test_native_fields_draw_what_prawns_draw_at_the_same_place
+    native = Gamba.document(margin: 36) do |document|
+      document.text_field "name", value: "Alice Martin", width: 200
+      document.check_box "agree", checked: true
+      document.radio_button "size", value: "m", selected: true
+    end
+    prawn = Prawn::Document.new(margin: 36) do
+      text_field "name", at: [0, 720], width: 200, height: 20, value: "Alice Martin"
+      check_box "agree", at: [0, 700], checked: true
+      radio_buttons "size", buttons: {"m" => [0, 688]}, selected: "m"
+    end
+
+    assert_equal rasterized(prawn.render), rasterized(native.to_s)
+  end
+
+  def test_a_native_field_that_does_not_fit_goes_to_the_next_page
+    document = Gamba.document(margin: 36) do |yielded|
+      yielded.stack(height: 710) { _1.text "Terms" }
+      yielded.text_field "name"
+      yielded.grid(columns: 2) do |grid|
+        grid.check_box "agree"
+        grid.check_box "news"
+      end
+    end
+    fields = acro_form_fields(document.to_s).to_h { [_1["fullname"], _1["pageposfrom1"]] }
+
+    assert_equal({"name" => 2, "agree" => 2, "news" => 2}, fields)
+  end
+
+  def test_native_fields_refuse_what_they_cannot_hold
+    document = Gamba.document
+    assert_raises(ArgumentError) { document.text_field "name", at: [0, 700] }
+    assert_raises(ArgumentError) { document.text_field "code", comb: true }
+    assert_raises(ArgumentError) { document.text_field "name", value: 42 }
+    assert_raises(ArgumentError) { document.text_field "name", height: 0 }
+    assert_raises(ArgumentError) { document.check_box "", checked: true }
+    assert_raises(ArgumentError) { document.check_box "agree", size: -1 }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "" }
+    assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], value: "Spain" }
+    assert_raises(ArgumentError) { document.text_field "name", role: :figure }
+
+    document.radio_button "size", value: "s", selected: true
+    assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "m", selected: true }
+    assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name" }
+  end
+
   private
+
+  def native_order_form
+    Gamba.document(margin: 36) do |document|
+      document.row(gap: 6) do |row|
+        row.text "Name", width: 80
+        row.text_field "name", value: "Alice Martin"
+      end
+      document.text_field "notes", value: "Two lines\nof notes", multiline: true
+      document.row(gap: 4) do |row|
+        row.check_box "agree", checked: true
+        row.text "I agree to the terms"
+      end
+      document.row(gap: 4) do |row|
+        %w[s m].each do |size|
+          row.radio_button "size", value: size, selected: size == "m"
+          row.text size.upcase, width: 20
+        end
+      end
+      document.stack(gap: 4) do |stack|
+        stack.choice_field "country", options: %w[France Belgique], value: "Belgique", width: 150
+        stack.choice_field "colour", options: %w[Red Green Blue], list: true, width: 150
+      end
+    end
+  end
 
   def order_form
     Prawn::Document.new do

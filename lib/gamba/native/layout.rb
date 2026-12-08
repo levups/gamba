@@ -290,6 +290,11 @@ module Gamba
       # The container the box was added to, whose language its text takes when it has none of its own.
       attr_writer :parent
 
+      # The width the box was given, where width may answer one of its own: a grid's cells take none.
+      def given_width
+        @width
+      end
+
       def enclosing_lang
         lang || @parent&.enclosing_lang
       end
@@ -1093,6 +1098,150 @@ module Gamba
       end
     end
 
+    # A form field (Gamba::Forms) as a box: placed by the layout like any other, the field written where it lands.
+    # Fields have no role: a tagged document refuses them, as Prawn's do.
+    class Field < Node
+      OPTIONS = %i[width grow keep_with_next].freeze
+      ROLES = [].freeze
+      KIND = "a form field"
+      DEFAULT_SIZE = 10
+      # A line of Helvetica as the field's appearance spaces it.
+      LEADING = 1.15
+
+      def initialize(name, **)
+        Gamba::Forms.check_name(name)
+        super(**)
+        @name = name
+      end
+
+      def paint(prawn, left, top, width)
+        write(prawn, relative(prawn, left, top), width)
+      end
+
+      private
+
+      def measure(_prawn, _width)
+        @height
+      end
+
+      def check_size(size)
+        raise ArgumentError, "size is #{size.inspect}: give a font size in points, above 0" unless size.is_a?(Numeric) && size.finite? && size.positive?
+      end
+
+      # The height given, or that of lines of text at size within the field's padding; one line gets room above
+      # and below, as Prawn's examples draw it.
+      def field_height(height, size, lines)
+        if height
+          raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" unless height.is_a?(Numeric) && height.finite? && height.positive?
+
+          return height
+        end
+        return size * 2 if lines == 1
+
+        (2 * Gamba::Forms::PADDING) + (lines * size * LEADING)
+      end
+
+      def description
+        "the field #{@name.inspect}"
+      end
+    end
+
+    # A text field as wide as its box: one line, or three lines with multiline: true, unless given a height.
+    class TextField < Field
+      OPTIONS = (Field::OPTIONS + %i[height value size multiline password comb max_length]).freeze
+      MULTILINE_LINES = 3
+
+      def initialize(name, height: nil, value: nil, size: DEFAULT_SIZE, multiline: false, password: false, comb: false, max_length: nil, **)
+        super(name, **)
+        raise ArgumentError, "value is #{value.inspect}: give a String" unless value.nil? || value.is_a?(String)
+
+        Gamba::Forms.check_text(value, comb:, max_length:)
+        check_size(size)
+        @height = field_height(height, size, multiline ? MULTILINE_LINES : 1)
+        @options = {value:, size:, multiline:, password:, comb:, max_length:}
+      end
+
+      private
+
+      def write(prawn, corner, width)
+        prawn.text_field(@name, at: corner, width:, height: @height, **@options)
+      end
+    end
+
+    # A dropdown as wide as its box, one line high; a list box, list: true, as high as its options unless given a
+    # height.
+    class ChoiceField < Field
+      OPTIONS = (Field::OPTIONS + %i[height value size list]).freeze
+
+      def initialize(name, options:, height: nil, value: nil, size: DEFAULT_SIZE, list: false, **)
+        super(name, **)
+        Gamba::Forms.check_choice(options, value)
+        check_size(size)
+        @height = field_height(height, size, list ? options.size : 1)
+        @options = {options:, value:, size:, list:}
+      end
+
+      private
+
+      def write(prawn, corner, width)
+        prawn.choice_field(@name, at: corner, width:, height: @height, **@options)
+      end
+    end
+
+    # A square field as wide and high as its size, drawn at the left of its box.
+    class SquareField < Field
+      DEFAULT_SIZE = 12
+
+      def initialize(name, size: DEFAULT_SIZE, **)
+        super(name, **)
+        check_size(size)
+        @height = size
+      end
+
+      # Its size, unless told: in a row it takes no more.
+      def width
+        super || @height
+      end
+    end
+
+    class CheckBox < SquareField
+      OPTIONS = (Field::OPTIONS + %i[size checked]).freeze
+
+      def initialize(name, checked: false, **)
+        super(name, **)
+        @checked = checked
+      end
+
+      private
+
+      def write(prawn, corner, _width)
+        prawn.check_box(@name, at: corner, size: @height, checked: @checked)
+      end
+    end
+
+    # One button of the radio buttons named name: those of a name form one field, whatever boxes hold them.
+    class RadioButton < SquareField
+      OPTIONS = (Field::OPTIONS + %i[size selected]).freeze
+
+      def initialize(name, value:, selected: false, **)
+        raise ArgumentError, "value is #{value.inspect}: give the non-empty String the button sends" unless value.is_a?(String) && !value.empty?
+
+        super(name, **)
+        @value = value
+        @selected = selected
+      end
+
+      private
+
+      def write(prawn, corner, _width)
+        prawn.send(:add_radio_button, @name, @value, corner, @height, @selected)
+      end
+
+      def description
+        "the radio button #{@value.inspect} of #{@name.inspect}"
+      end
+    end
+
     # What a document and its containers share: the calls that add a box.
     module Builder
       # Rows are hashes, or objects answering the columns' names. The block receives the Prawn::Table before it
@@ -1131,6 +1280,31 @@ module Gamba
       def svg(source, **options)
         Styles.check_options(options, Svg::OPTIONS)
         add(Svg.new(source, **options))
+      end
+
+      # Form fields a reader fills in (Gamba::Forms), placed like any box: see Prawn::Document#text_field and the
+      # others for what each takes. A text field and a choice are as wide as their box, a check box and a radio
+      # button as their size.
+      def text_field(name, **options)
+        Styles.check_options(options, TextField::OPTIONS)
+        add(TextField.new(name, **options))
+      end
+
+      def check_box(name, **options)
+        Styles.check_options(options, CheckBox::OPTIONS)
+        add(CheckBox.new(name, **options))
+      end
+
+      # One button of the radio buttons name, sending value: buttons of one name form one field, in any boxes.
+      def radio_button(name, value:, **options)
+        Styles.check_options(options, RadioButton::OPTIONS)
+        add(RadioButton.new(name, value:, **options))
+      end
+
+      # A dropdown of options, or a list box with list: true.
+      def choice_field(name, options:, **settings)
+        Styles.check_options(settings, ChoiceField::OPTIONS)
+        add(ChoiceField.new(name, options:, **settings))
       end
 
       def stack(**options)
@@ -1655,7 +1829,7 @@ module Gamba
       private
 
       def add(node)
-        if node.width || node.grow
+        if node.given_width || node.grow
           raise ArgumentError, "width and grow mean nothing in a grid: its columns share its width equally"
         end
         raise ArgumentError, "#{Text::SHRINKING_NEEDS_A_HEIGHT}, as a cell of the grid" if node.shrinks?
@@ -1757,7 +1931,7 @@ module Gamba
       private
 
       def add(node)
-        raise ArgumentError, "width and grow mean nothing in columns: they share its width equally" if node.width || node.grow
+        raise ArgumentError, "width and grow mean nothing in columns: they share its width equally" if node.given_width || node.grow
         raise ArgumentError, "#{Text::SHRINKING_NEEDS_A_HEIGHT}, not in columns" if node.shrinks?
 
         super
