@@ -25,6 +25,7 @@ module Gamba
     # appearance: {page:, at: [x, y], width:, height:, size:} shows the signature in a box, at: its top left corner in
     # points from the page's lower left one: the signer, the time, the reason and the location, in Helvetica.
     def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
+      refuse_when_streaming("sign", "a signature covers the whole file, written before it")
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
       raise tagging_violation, "#{tagging_standard} tags signature fields as Form elements, which Gamba does not do yet" if tagged?
 

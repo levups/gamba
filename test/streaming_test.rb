@@ -1,0 +1,203 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "gamba/prawn"
+require "open3"
+require "pathname"
+require "stringio"
+
+# Gamba.document(to:) writes each page once the next one starts: the file gives the pages the document gives when
+# built, then written, and what needs a written page again is refused, saying why.
+class StreamingTest < Minitest::Test
+  DATA = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
+  IMAGE = File.join(DATA, "images/dice.png")
+  FONT = File.join(DATA, "fonts/DejaVuSans.ttf")
+  BOLD_FONT = File.join(DATA, "fonts/DejaVuSans-Bold.ttf")
+
+  # An IO that keeps what it is given, and when.
+  class Recorder
+    attr_reader :pieces
+
+    def initialize
+      @pieces = []
+    end
+
+    def write(bytes)
+      @pieces << bytes.b
+      bytes.bytesize
+    end
+
+    def bytes
+      @pieces.join
+    end
+  end
+
+  def setup
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(IMAGE)
+  end
+
+  def test_the_pages_are_those_of_the_document_written_once_built
+    {plain: {}, pdf_a: {pdf_a: true, lang: "en", info: {Title: "Statement"}}, print: {watermark: "DRAFT", crop_marks: true, bleed: 9},
+     background: {background: IMAGE}}.each do |kind, options|
+      streamed = streamed(**options) { statement(_1) }
+
+      assert_nil Gamba::PdfCheck.invalidity(streamed), kind
+      assert_empty Gamba::PdfCheck.page_differences(Gamba.document(**options) { statement(_1) }.to_s, streamed), kind
+    end
+  end
+
+  def test_a_streamed_pdf_a_document_is_valid_pdf_a
+    skip "veraPDF is not installed" unless system("verapdf", "--version", out: File::NULL, err: File::NULL)
+
+    assert_nil Gamba::PdfCheck.pdf_a_failure(streamed(pdf_a: true, lang: "en", info: {Title: "Statement"}) { statement(_1) })
+  end
+
+  def test_each_page_is_written_once_the_next_one_starts
+    recorder = Recorder.new
+    written_before = []
+    Gamba.document(to: recorder) do |document|
+      document.register_font "DejaVuSans", normal: FONT
+      document.style :default, font: "DejaVuSans"
+      3.times do |page|
+        document.text "Alice writes page #{page + 1} to example.com"
+        written_before << recorder.bytes.scan("/FlateDecode").size
+        document.page_break
+      end
+    end
+
+    assert_equal [0, 1, 2], written_before
+    assert recorder.bytes.start_with?("%PDF-1.5\n")
+    assert_equal 4, Gamba.page_count(recorder.bytes)
+  end
+
+  def test_the_same_document_gives_the_same_bytes
+    assert_equal streamed { statement(_1) }, streamed { statement(_1) }
+    assert_equal streamed(pdf_a: true, lang: "en") { statement(_1) }, streamed(pdf_a: true, lang: "en") { statement(_1) }
+  end
+
+  def test_repeaters_declared_before_a_page_is_written_draw_on_it
+    build = lambda do |document|
+      document.prawn.repeat(:odd) { document.prawn.draw_text "Odd page", at: [0, -12] }
+      document.prawn.repeat(:all, dynamic: true) { document.prawn.draw_text "Page #{document.prawn.page_number}", at: [200, -12] }
+      4.times { document.text "Alice, chapter #{_1 + 1}" and document.page_break }
+    end
+
+    assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) })
+  end
+
+  def test_a_file_appears_once_the_document_is_closed
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      document = Gamba.document(to: Pathname(path))
+      document.text "Alice"
+      document.page_break
+      document.text "Bob"
+
+      refute File.exist?(path)
+      document.close
+      assert_equal 2, Gamba.page_count(File.binread(path))
+      assert_equal [File.basename(path)], Dir.children(directory)
+    end
+  end
+
+  def test_a_document_that_raises_leaves_the_file_already_there
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      File.write(path, "the previous statement")
+
+      assert_raises(KeyError) do
+        Gamba.document(to: path) do |document|
+          document.text "Alice"
+          document.page_break
+          {}.fetch(:total)
+        end
+      end
+      assert_equal "the previous statement", File.read(path)
+      assert_equal [File.basename(path)], Dir.children(directory)
+    end
+  end
+
+  def test_a_page_total_is_drawn_once_known_in_a_form_the_page_shows
+    pdf = streamed { statement(_1) }
+
+    assert_equal ["Odd page 1 of 3", "Page 1 of 3"], Gamba::PdfCheck.text_lines(pdf).first.values_at(0, -1)
+    assert_equal ["Even page", "Page 2 of 3"], Gamba::PdfCheck.text_lines(pdf)[1].values_at(0, -1)
+  end
+
+  def test_what_needs_the_whole_document_is_refused
+    assert_includes refusal { Gamba.document(to: StringIO.new, pdf: :ua, lang: "en", info: {Title: "T"}) }, "a tagged PDF"
+    assert_includes refusal(to: StringIO.new) { _1.prawn.encrypt_document(user_password: "alice") }, "encrypt_document cannot be used"
+    assert_includes refusal(to: StringIO.new) { _1.sign(certificate: nil) }, "sign cannot be used"
+    assert_includes refusal(to: StringIO.new) { _1.prawn.number_pages("<page>", at: [0, 0]) }, "number_pages cannot be used"
+    assert_includes refusal(to: StringIO.new) { _1.to_s }, "render cannot be used"
+    assert_includes refusal(to: StringIO.new) { _1.write(StringIO.new) }, "write cannot be used"
+  end
+
+  def test_a_written_page_cannot_be_drawn_on_again
+    {"go_to_page goes back to page 1" => ->(prawn) { prawn.go_to_page(1) },
+     "delete_page deletes page 1" => ->(prawn) { prawn.delete_page(0) },
+     "a repeater declared now reaches page 1" => ->(prawn) { prawn.repeat(:all) { prawn.text "Header" } },
+     "go_to_page goes back to page 2" => ->(prawn) { prawn.float { prawn.start_new_page } }}.each do |message, action|
+      error = assert_raises(Prawn::Errors::PageWritten) do
+        Gamba.document(to: StringIO.new) do |document|
+          document.text "Alice" and document.page_break and document.text "Bob"
+          action.call(document.prawn)
+        end
+      end
+      assert_includes error.message, "#{message}, which is written already", message
+    end
+  end
+
+  def test_a_document_not_given_to_cannot_be_closed
+    assert_includes refusal { Gamba.document.close }, "the document is not being written"
+    assert_includes refusal { Gamba.document(to: StringIO.new) { _1.text "Alice" }.close }, "the document is closed already"
+    assert_includes refusal { Gamba.document(to: 42) }, "to: takes a file name or an IO"
+  end
+
+  def test_the_catalog_states_a_version_the_header_could_not
+    objects = []
+    root = Gamba::PDF::Core::Reference.new(1, {Type: :Catalog}).tap { objects << _1 }
+    info = Gamba::PDF::Core::Reference.new(2, {Producer: "Gamba"}).tap { objects << _1 }
+    writer = Gamba::PDF::Core::Writer.new(objects:, root:, info:, version: 1.5, streaming: true)
+    io = StringIO.new(+"".b)
+    writer.start(io)
+    writer.finish(version: 1.7)
+
+    assert io.string.start_with?("%PDF-1.5\n")
+    Tempfile.create(["version", ".pdf"]) do |file|
+      file.binmode
+      file.write(io.string)
+      file.flush
+      assert_match(%r{/Version /1\.7}, Open3.capture2("mutool", "show", file.path, "trailer/Root").first)
+    end
+  end
+
+  private
+
+  def streamed(**options, &)
+    recorder = Recorder.new
+    Gamba.document(to: recorder, **options, &)
+    recorder.bytes
+  end
+
+  def refusal(**options, &block)
+    assert_raises(ArgumentError) { block.arity.zero? ? yield : Gamba.document(**options, &block) }.message
+  end
+
+  # Pages written as they end: a header reading the total on odd pages, a footer reading it on every page, images, a
+  # decorated stack across pages, coloured text, a heading.
+  def statement(document)
+    document.register_font "DejaVuSans", normal: FONT, bold: BOLD_FONT
+    document.style :default, font: "DejaVuSans", size: 9
+    document.header { |header, page| header.text page.number.odd? ? "Odd page #{page.number} of #{page.total}" : "Even page", color: "336699" }
+    document.footer { |footer, page| footer.text "Page #{page.number} of #{page.total}", align: :right, size: 8 }
+    document.image IMAGE, width: 100
+    3.times do |chapter|
+      document.text "Statement for alice@example.com, part #{chapter + 1}", weight: :bold, size: 12, role: :h1
+      document.stack(background: "EEEEFF", padding: 6) do |stack|
+        50.times { |line| stack.text "Order #{(chapter * 50) + line} for Post #{line}", color: line.even? ? "AA0000" : "000000" }
+      end
+      document.image IMAGE, width: 50 if chapter.odd?
+    end
+  end
+end

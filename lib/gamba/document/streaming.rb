@@ -1,0 +1,201 @@
+# frozen_string_literal: true
+
+module Gamba
+  module Prawn
+    class Document
+      # A document written while it is built: each page goes out, its content compressed, once the next one starts,
+      # and its content is released. What only the end knows (fonts, which are subset, the page tree, the outline,
+      # PDF/A's metadata, the cross-reference stream) comes last, with the headers and footers that show the page
+      # total, each drawn in a form XObject its page shows. Gamba.document(to:) writes this way.
+      #
+      # A written page cannot be drawn on again, so what needs one is refused, and says why: going back to it
+      # (go_to_page, float across a page break, delete_page), a repeater or number_pages reaching it, signing,
+      # encryption and tagged PDF.
+      module Streaming
+        # Page dictionaries are packed this many at a time in an object stream of their own.
+        PACKED_PAGES = 64
+        # Words measured are remembered up to this many per font and size, then forgotten: a page's words are most
+        # often new ones (names, amounts, dates).
+        MEASURED_WORDS = 4096
+
+        def streaming?
+          !@stream.nil?
+        end
+
+        private
+
+        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known)
+
+        # Opens destination, a file name (a String, or anything answering to_path) or an IO, anything answering
+        # write, and writes the header. A file name gets a new file next to it, renamed over it when the document
+        # closes (see Internals::ReplacingFile): an error leaves the previous file as it was.
+        def stream_to(destination)
+          refuse_streaming("a tagged PDF (pdf: :ua) writes its structure tree from every page's marked content") if tagged?
+          refuse_streaming("an encrypted document hashes its whole content into its keys") if @encryption
+          refuse_streaming("a signature covers the whole file") if @signing
+          raise ArgumentError, "the document is already being written" if streaming?
+          raise ArgumentError, "a document is written as it is built from its first page" if page_count > 1
+
+          named = destination.is_a?(String) || destination.respond_to?(:to_path)
+          raise ArgumentError, "to: takes a file name or an IO, anything answering write, such as a File, a socket or a Rack stream" unless named || destination.respond_to?(:write)
+
+          file = Internals::ReplacingFile.new(destination.is_a?(String) ? destination : destination.to_path) if named
+          begin
+            io = file ? file.file : destination
+            version = pdf_a? ? 1.7 : @version
+            writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version:, trailer: @trailer, identified: pdf_a?, streaming: true)
+            writer.start(io)
+          rescue
+            file&.discard
+            raise
+          end
+          @stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: [], total_known: false)
+        end
+
+        # Every page but the current one is final: each is finished as render finishes it, written, and released.
+        def write_finished_pages
+          current = page_number
+          return if current - 1 <= @stream.written_pages
+
+          y_on_current = y
+          ((@stream.written_pages + 1)...current).each { write_page(_1) }
+          go_to_page(current)
+          self.y = y_on_current
+        end
+
+        def write_page(number)
+          go_to_page(number)
+          close_open_blocks_on_page
+          repeaters.each { _1.run(number) }
+          until page.stack.empty?
+            page.content_stream << "Q\n"
+            page.stack.pop
+          end
+          page.finalize
+          @stream.written_pages = number
+          @stream.packed << page.dictionary
+          @stream.writer.write_finished([page.content, *new_images], [], nil)
+          page.content.data = nil
+          page.stack = []
+          @font_metric_cache&.trim(MEASURED_WORDS)
+          pack_page_dictionaries if @stream.packed.size >= PACKED_PAGES
+        end
+
+        # Images are final once made: they go out with the first page drawing them.
+        def new_images
+          images = @objects[@stream.written_objects..].select { _1.stream? && _1.data.is_a?(Hash) && _1.data[:Subtype] == :Image }
+          @stream.written_objects = @objects.size
+          images
+        end
+
+        def pack_page_dictionaries
+          @stream.writer.write_finished([], @stream.packed, ref!(nil))
+          @stream.packed = []
+        end
+
+        # The page total, once the document closes; nil while pages are written.
+        def known_page_total
+          page_count if @stream.is_a?(Stream) && @stream.total_known
+        end
+
+        # What the block draws on this page needs the page total: the page shows a form XObject, which the block
+        # draws into once the document closes, from state, the graphic state the page is in here, which the form
+        # inherits.
+        def draw_when_total_known(state, &block)
+          _left, _bottom, width, height = page.dimensions
+          form = ref!({Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height]}, +"")
+          form.empty_stream = true
+          name = "Total#{@stream.until_total.size + 1}"
+          page.xobjects[name] = form
+          add_content("/#{name} Do")
+          @stream.until_total << [page_number, form, state, block]
+        end
+
+        # Each form a written page shows, drawn on that page's geometry now that the total is known, and written.
+        def draw_page_totals
+          @stream.total_known = true
+          return if @stream.until_total.empty?
+
+          @stream.until_total.each do |number, form, state, block|
+            @page_number = number
+            @page = pages[number - 1]
+            generate_margin_box
+            page.stamp_stream(form, frozen: false) { save_graphics_state(state, &block) }
+            @stream.writer.write_finished([form], [], nil)
+          end
+          @stream.until_total.clear
+          go_to_page(page_count)
+        end
+
+        # Blocks still open on a page being written began there or before, and end on a later page: as at render,
+        # once they have ended, what is drawn on the page from here is drawn outside them, with the settings in
+        # effect before them.
+        def close_open_blocks_on_page
+          closed = nil
+          while (state = page.stack.last)&.save
+            closed = state
+            page.content_stream << "Q\n"
+            page.stack.pop
+          end
+          return unless closed
+
+          graphic_state
+          resume_graphic_settings(closed.save.restored_to || closed.save.previous)
+        end
+
+        # The pages left, then what only the end knows, then the cross-reference stream; a file name gets its file.
+        def close_stream
+          raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless streaming?
+          raise ArgumentError, "the document is closed already: it is written" unless @stream.is_a?(Stream)
+
+          stream = @stream
+          draw_page_totals
+          @gamba_watermark&.fill_stamps(self)
+          ((stream.written_pages + 1)..page_count).each do |number|
+            go_to_page(number)
+            close_restored_graphics_states
+            repeaters.each { _1.run(number) }
+          end
+          finalize_document(stream.written_pages)
+          stream.writer.finish(version: @version)
+          stream.file&.commit
+          @stream = :closed
+          self
+        rescue
+          abandon_stream
+          raise
+        end
+
+        # A document that raised while being built: its temporary file goes, the file it was to replace stays.
+        def abandon_stream
+          return unless @stream.is_a?(Stream)
+
+          stream = @stream
+          @stream = :closed
+          stream.file&.discard
+        end
+
+        def written_page?(number)
+          @stream.is_a?(Stream) && number.between?(1, @stream.written_pages)
+        end
+
+        def refuse_written_page(number, what)
+          return unless written_page?(number)
+
+          raise Errors::PageWritten, "#{what} page #{number}, which is written already: a document written as it is built " \
+            "(Gamba.document(to:)) writes each page once the next one starts"
+        end
+
+        def refuse_streaming(reason)
+          raise ArgumentError, "this document cannot be written as it is built (Gamba.document(to:)): #{reason}. Build it, then write it with write"
+        end
+
+        def refuse_when_streaming(what, reason)
+          return unless streaming?
+
+          raise ArgumentError, "#{what} cannot be used on a document written as it is built (Gamba.document(to:)): #{reason}"
+        end
+      end
+    end
+  end
+end

@@ -1108,6 +1108,17 @@ Whatever does not move a pixel is on by default. Every document is written as PD
 
 `document.write` takes a file name or anything answering `write`: a `File`, a socket, a Rack stream. It writes the file in pieces, each stream as soon as it is compressed, so the whole file is never held in memory next to the document; a file name, a `String` or a `Pathname`, gets a new file next to it, renamed over it once complete, so an error leaves the previous file as it was. `render_file` does the same through Prawn's API. Both give the bytes `to_s` and `render` give, but a signed document, whose signature covers the whole file, is written at once. The pages themselves stay in memory until the end: a document of 10,000 pages still holds them all.
 
+To keep them out of memory, give `Gamba.document` where to write with `to:`, a file name or an IO. Each page is written, its content compressed, as soon as the next one starts, and released; the fonts, the page tree, the outline and the cross-reference stream follow once the block ends. Without a block, `document.close` writes them. A file name gets its file only once the document is closed, under a temporary name until then, so a document that raises leaves the file already there untouched.
+
+```ruby
+Gamba.document(to: "statement.pdf") do |document|
+  document.footer { |footer, page| footer.text "Page #{page.number} of #{page.total}", align: :right }
+  orders.each { |order| document.text "#{order.number}  #{order.total}" }
+end
+```
+
+A header or a footer that reads `page.total` on a page written before the last one is known is drawn once the document closes, in a form XObject the page shows where the header or the footer goes: the pages look the same as the document's written once built, and the file is a little larger, about 0.2 KB a page. What needs a page once it is written, or the whole document before writing it, is refused with an error saying why: going back to a written page through `document.prawn` (`go_to_page`, `delete_page`, a `float` across a page break), a repeater or `number_pages` reaching a written page, `to_s` and `write`, signing, encryption, and tagged PDF (`pdf: :ua`). PDF/A works: the file states PDF 1.7 from its header, and its identifier is a digest of what was written.
+
 ### Rails
 
 In a Rails application, 8.0 or later, Gamba needs no configuration. A controller renders a document, an object of the application answering `to_pdf`, or a PDF’s bytes; the response is `application/pdf`, shown in the browser unless `disposition: :attachment`, and the filename is encoded for any language:

@@ -4,12 +4,13 @@ require_relative "test_helper"
 require_relative "support/layout_trees"
 require_relative "support/pdf_objects"
 require "open3"
+require "stringio"
 require "gamba/prawn"
 
 # Random trees of native boxes from a seed, placed across pages: nothing drawn leaves the margins, no two lines
-# overlap, a stack kept together stays on one page whenever it fits on an empty one, and rendering twice gives the
-# same bytes. LAYOUT_FUZZ_SEED and LAYOUT_FUZZ_CASES choose them; a failure names the file holding the document,
-# kept in tmp/layout_fuzz to reproduce it.
+# overlap, a stack kept together stays on one page whenever it fits on an empty one, rendering twice gives the same
+# bytes, and writing them as they are built the same pages. LAYOUT_FUZZ_SEED and LAYOUT_FUZZ_CASES choose them; a
+# failure names the file holding the document, kept in tmp/layout_fuzz to reproduce it.
 class LayoutFuzzTest < Minitest::Test
   SEED = Integer(ENV.fetch("LAYOUT_FUZZ_SEED", "20261113"))
   CASES = Integer(ENV.fetch("LAYOUT_FUZZ_CASES", "60"))
@@ -21,6 +22,7 @@ class LayoutFuzzTest < Minitest::Test
   # A tree whose boxes cannot fit their page or their width is refused; most must be placed.
   MINIMUM_PLACED_SHARE = 0.6
   TAGGED_SHARE = 4
+  STREAMED_SHARE = 4
   TAGGED_FONT_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts")
 
   # Each stack kept together as it is flowed: whether it fits on an empty page, and the ids of what it holds.
@@ -102,6 +104,30 @@ class LayoutFuzzTest < Minitest::Test
       FileUtils.mkdir_p(DIRECTORY)
       File.write(path, tagged_source)
       "#{path}: #{problem}"
+    end
+
+    assert_empty failures, "seed #{SEED}"
+  end
+
+  # The same trees written as they are built, one in STREAMED_SHARE: the same paths and glyphs, page by page.
+  def test_random_box_trees_streamed_give_the_same_pages
+    generator = LayoutTrees.new(SEED)
+    sources = Array.new(CASES) { generator.document }.each_slice(STREAMED_SHARE).map { _1[1] }.compact
+    failures = sources.each_with_index.filter_map do |source, index|
+      buffered = begin
+        eval(source, binding, "tree.rb").to_s # rubocop:disable Security/Eval
+      rescue Prawn::Errors::CannotFit
+        next
+      end
+      io = StringIO.new(+"".b)
+      streamed_source = source.sub("Gamba.document(", "Gamba.document(to: io, ")
+      eval(streamed_source, binding, "tree.rb") # rubocop:disable Security/Eval
+      next if trace(buffered) == trace(io.string) && Gamba::PdfCheck.text_differences(buffered, io.string).empty?
+
+      path = File.join(DIRECTORY, format("streamed_tree_%04d.rb", index))
+      FileUtils.mkdir_p(DIRECTORY)
+      File.write(path, streamed_source)
+      "#{path}: the pages differ from the tree's written once built"
     end
 
     assert_empty failures, "seed #{SEED}"

@@ -3,11 +3,16 @@
 module Gamba
   module Prawn
     class Document
+      # A document written as it is built runs repeaters on each page as it is written: one declared later must
+      # match none of the pages written already.
       def repeat(page_filter, options = {}, &)
+        written = @stream.is_a?(Streaming::Stream) ? (1..@stream.written_pages).find { page_match?(page_filter, _1) } : nil
+        refuse_written_page(written, "a repeater declared now reaches") if written
         repeaters << Repeater.new(self, page_filter, options.fetch(:dynamic, false), &)
       end
 
       def number_pages(string, options = {})
+        refuse_when_streaming("number_pages", "it draws on every page once they are all known")
         options = options.dup
         start_count_at = options.delete(:start_count_at)
         page_filter = options.key?(:page_filter) ? options.delete(:page_filter) : :all

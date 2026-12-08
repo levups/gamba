@@ -17,6 +17,7 @@ module Gamba
         private_constant :PERMISSIONS_BITS, :FULL_PERMISSIONS
 
         def encrypt_document(options = {})
+          refuse_when_streaming("encrypt_document", "its keys hash the whole document, written before them")
           raise Errors::PdfAViolation, "PDF/A forbids encryption" if pdf_a?
 
           Prawn.verify_options(%i[user_password owner_password permissions algorithm], options)

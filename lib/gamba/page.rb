@@ -51,13 +51,15 @@ module Gamba
       end
 
       # Writes what the block draws into a form XObject instead of the page, starting from a copy of the current
-      # graphic settings.
-      def stamp_stream(reference)
+      # graphic settings; frozen: false writes none, for a block that states the ones the form inherits.
+      def stamp_stream(reference, frozen: true)
         @stamp_dictionary = reference
         @stamp_stream = reference.stream
         depth = stack.size
-        document.save_graphics_state
-        document.__send__(:freeze_stamp_graphics)
+        if frozen
+          document.save_graphics_state
+          document.__send__(:freeze_stamp_graphics)
+        end
         yield if block_given?
         document.restore_graphics_state until stack.size == depth
         @stamp_stream = nil

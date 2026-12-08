@@ -4,6 +4,13 @@ module Gamba
   module Layout
     # What a header or a footer block knows of the page it is drawn on.
     Page = Data.define(:number, :total)
+    # A page of a document written as it is built (Gamba.document(to:)) before the last one is known: reading its
+    # total stops the band, which is drawn again once the document closes, in a form XObject the page already shows.
+    WrittenPage = Data.define(:number) do
+      def total
+        throw WrittenPage, WrittenPage
+      end
+    end
 
     # A header or a footer: a stack built again for each page once the document knows how many it has, drawn in
     # room taken from the page's margin box so the body never runs under it.
@@ -18,10 +25,11 @@ module Gamba
         @block = block
       end
 
-      # The room is the height the band has on the page it is declared on; it is kept on the pages that follow.
+      # The room is the height the band has on the page it is declared on, with the pages known then; it is kept on
+      # the pages that follow.
       def reserve
         first_page = @prawn.page_number
-        @height = stack(first_page).height(@prawn, @prawn.margin_box.width)
+        @height = stack(Page.new(number: first_page, total: @prawn.page_count)).height(@prawn, @prawn.margin_box.width)
         @prawn.page.margins[EDGES.fetch(@name)] += @height + @gap
         @prawn.__send__(:generate_margin_box)
         @prawn.y = [@prawn.y, @prawn.margin_box.absolute_top].min
@@ -30,19 +38,29 @@ module Gamba
 
       private
 
-      def stack(page_number)
+      def stack(page)
         stack = Stack.new(@styles)
-        @block.call(stack, Page.new(number: page_number, total: @prawn.page_count))
+        @block.call(stack, page)
         stack
       end
 
-      # On the whole page as bounds: a table of the band then finds room where the margin box has none.
+      # A page written before the total is known, whose band reads it, shows a form XObject drawn at the end.
       def paint
-        stack = stack(@prawn.page_number)
+        number = @prawn.page_number
+        total = @prawn.streaming? ? @prawn.__send__(:known_page_total) : @prawn.page_count
+        stack = catch(WrittenPage) { stack(total ? Page.new(number:, total:) : WrittenPage.new(number:)) }
+        # The repeater draws each page from the same graphic state.
+        return @prawn.__send__(:draw_when_total_known, @total_state ||= @prawn.graphic_state.dup) { paint } if stack.equal?(WrittenPage)
+
+        draw(stack, number)
+      end
+
+      # On the whole page as bounds: a table of the band then finds room where the margin box has none.
+      def draw(stack, number)
         body = @prawn.margin_box
         height = stack.height(@prawn, body.width)
         if height > @height + FIT_TOLERANCE_POINTS
-          raise Prawn::Errors::CannotFit, "the #{@name} is #{height.round(1)} pt high on page #{@prawn.page_number}, " \
+          raise Prawn::Errors::CannotFit, "the #{@name} is #{height.round(1)} pt high on page #{number}, " \
             "#{@height.round(1)} pt were kept for it, its height on the page it was declared on"
         end
 

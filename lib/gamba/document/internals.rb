@@ -256,12 +256,12 @@ module Gamba
           pages_reference.data[:Count] += 1
         end
 
-        # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
-        # compressed. A file name (a String, or anything answering to_path) gets the file once it is complete and
-        # returns its size: see write_file. Anything else answering write, an IO, gets the pieces and is returned. A
-        # signed document is patched once whole, before anything is written.
-        def render_document(destination = nil)
+        # Each page's graphic states closed, then what only the end of the document knows. A document written as it is
+        # built skips the pages it has written.
+        def finalize_document(written_pages = 0)
           pages.each_with_index do |page, index|
+            next if index < written_pages
+
             go_to_page(index + 1)
             until page.stack.empty?
               page.content_stream << "Q\n"
@@ -273,6 +273,14 @@ module Gamba
           finalize_tagging if tagged?
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
+        end
+
+        # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
+        # compressed. A file name (a String, or anything answering to_path) gets the file once it is complete and
+        # returns its size: see write_file. Anything else answering write, an IO, gets the pieces and is returned. A
+        # signed document is patched once whole, before anything is written.
+        def render_document(destination = nil)
+          finalize_document
           signature = prepare_signature if @signing
           writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
@@ -286,26 +294,43 @@ module Gamba
           end
         end
 
-        # Writes into a new file next to path, renamed over it once complete, so that an error while writing leaves
-        # path as it was. Like File.binwrite, the file written follows a symbolic link, keeps an existing file's
-        # permissions, and a new one gets the umask's. Returns the size written.
+        # Writes into a new file next to path, renamed over it once complete: see ReplacingFile. Returns the size
+        # written.
         def write_file(path)
-          path = File.realpath(path) if File.symlink?(path) && File.exist?(path)
-          mode = File.stat(path).mode & 0o7777 if File.file?(path)
-          file = nil
-          temporary = Dir::Tmpname.create([".#{File.basename(path)}.", ".tmp"], File.dirname(path)) do |name|
-            file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
+          replacing = ReplacingFile.new(path)
+          yield replacing.file
+          replacing.commit
+        ensure
+          replacing&.discard
+        end
+
+        # A new file next to path, renamed over it once complete, so that an error while writing leaves path as it
+        # was. Like File.binwrite, the file written follows a symbolic link, keeps an existing file's permissions, and
+        # a new one gets the umask's.
+        class ReplacingFile
+          attr_reader :file
+
+          def initialize(path)
+            @path = (File.symlink?(path) && File.exist?(path)) ? File.realpath(path) : path
+            @mode = File.stat(@path).mode & 0o7777 if File.file?(@path)
+            @temporary = Dir::Tmpname.create([".#{File.basename(@path)}.", ".tmp"], File.dirname(@path)) do |name|
+              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
+            end
           end
-          begin
-            yield file
+
+          # Renames the file over path; returns the size written.
+          def commit
             size = file.pos
             file.close
-            File.chmod(mode, temporary) if mode
-            File.rename(temporary, path)
+            File.chmod(@mode, @temporary) if @mode
+            File.rename(@temporary, @path)
             size
-          ensure
+          end
+
+          # Removes the file unless committed.
+          def discard
             file.close unless file.closed?
-            File.delete(temporary) if File.exist?(temporary)
+            File.delete(@temporary) if File.exist?(@temporary)
           end
         end
       end

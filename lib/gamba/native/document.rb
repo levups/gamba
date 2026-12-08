@@ -13,7 +13,7 @@ module Gamba
 
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
-      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts
+      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts to
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
@@ -22,7 +22,11 @@ module Gamba
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
+      destination = options.delete(:to)
+      raise ArgumentError, "to: is given to Gamba.document, not to a document of Prawn's code" if prawn && destination
+
       @prawn = prawn || Prawn::Document.new(options)
+      @prawn.__send__(:stream_to, destination) if destination
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
     end
@@ -126,6 +130,14 @@ module Gamba
       prawn.render
     end
 
+    # Writes what is left of a document given to: (Gamba.document(to:) does it after its block): the last page,
+    # the fonts, the page tree and the outline. A file name gets its file only then.
+    def close
+      place_kept
+      @prawn.__send__(:close_stream)
+      self
+    end
+
     # Writes the file to an IO, anything answering write (a File, a socket, a Rack stream), or a file name, in pieces:
     # each stream goes out once compressed, and the file is never held whole in memory.
     def write(destination)
@@ -134,6 +146,11 @@ module Gamba
     end
 
     private
+
+    # A document given to: that raised while being built: its temporary file goes.
+    def abandon
+      @prawn.__send__(:abandon_stream)
+    end
 
     def declare_band(name, gap, block)
       raise ArgumentError, "the #{name} takes a block, which receives a stack and the page" unless block

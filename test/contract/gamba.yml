@@ -14,6 +14,7 @@ Gamba:
 Gamba::Document:
   "#barcode": [req data, keyrest options]
   "#canvas": []
+  "#close": []
   "#columns": [keyreq count, keyrest options]
   "#data_matrix": [req data, keyrest options]
   "#draw": [req component]

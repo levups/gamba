@@ -258,6 +258,12 @@ module Gamba
         character_count.positive? ? width + (character_spacing * (character_count - 1)) : width
       end
 
+      # Forgets the widths of each table grown past limit strings, in place: a document written as it is built
+      # (Gamba.document(to:)) measures new words on every page, and keeps its memory flat.
+      def trim(limit)
+        @width_by_string_by_settings.each_value { |tables| tables.each_value { _1.clear if _1.size > limit } }
+      end
+
       private
 
       # The table of the last settings stays at hand: the words of a paragraph are all measured with the same ones.
