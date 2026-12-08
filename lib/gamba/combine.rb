@@ -15,6 +15,8 @@ module Gamba
     GO_TO = PDF::Core::Name.new(value: "GoTo")
     # A quarter turn counterclockwise, the way combine_pdf turns a page to the requested orientation.
     QUARTER_TURN = ROTATIONS.fetch(270)
+    # The PDF/UA identification in a source's XMP metadata, as an element or as an attribute.
+    PDF_UA_PART = %r{<pdfuaid:part>\s*1\s*</pdfuaid:part>|pdfuaid:part\s*=\s*["']1["']}
 
     # page_size: a name from PDF::Core::PageGeometry::SIZES or [width, height] in points; each page is scaled to fit
     # it, keeping its proportions, from the lower left corner. orientation: :portrait or :landscape; a page the other
@@ -38,6 +40,7 @@ module Gamba
       @outline_items = []
       @form = nil
       @structure = nil
+      @pdf_ua_title = nil
       @pages_found = false
       count_io_uses(sources)
       @pages_reference = reference({Type: :Pages})
@@ -52,7 +55,10 @@ module Gamba
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
-      finish_structure(root) if @structure
+      if @structure
+        finish_structure(root)
+        finish_pdf_ua(root, info) if @pdf_ua_title
+      end
       finish_catalog(root)
       PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
     ensure
@@ -123,6 +129,7 @@ module Gamba
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
       copy_structure(reader, copies)
+      note_pdf_ua(reader)
       reader.version
     end
 
@@ -236,6 +243,58 @@ module Gamba
       root.data[:StructTreeRoot] = tree
       root.data[:MarkInfo] = {Marked: true}
       root.data[:Lang] = structure[:lang] if structure[:lang]
+    end
+
+    # PDF/UA-1 when every source giving pages says so: the merged file then says so too, titled as its first source.
+    def note_pdf_ua(reader)
+      return if @pdf_ua_title == false
+
+      title = pdf_ua_title(reader)
+      @pdf_ua_title = title ? (@pdf_ua_title || title) : false
+    end
+
+    # The title of a source whose metadata declares PDF/UA-1, nil for any other.
+    def pdf_ua_title(reader)
+      metadata = reader.resolve(reader.catalog[:Metadata])
+      return unless metadata.is_a?(PDF::Core::Reader::Stream) && reader.decoded(metadata).match?(PDF_UA_PART)
+
+      info = reader.resolve(reader.trailer[:Info])
+      title = info.is_a?(Hash) && reader.resolve(info[:Title])
+      title = decode(title) if title.is_a?(String)
+      title if title.is_a?(String) && !title.strip.empty? && !title.match?(PdfA::XML_FORBIDDEN_CHARACTERS)
+    rescue Prawn::Errors::MalformedPDF, EncodingError
+      nil
+    end
+
+    # What PDF/UA-1 asks of the catalog beyond the structure: the title shown, and XMP metadata naming the part.
+    def finish_pdf_ua(root, info)
+      title = @pdf_ua_title
+      info.data[:Title] = title
+      root.data[:ViewerPreferences] = {DisplayDocTitle: true}
+      metadata = reference({Type: :Metadata, Subtype: :XML})
+      metadata.stream = <<~XMP.b
+        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:pdfuaid="#{PdfA::PDFUA_NAMESPACE}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+        <pdfuaid:part>1</pdfuaid:part>
+        <dc:title><rdf:Alt><rdf:li xml:lang="x-default">#{title.encode(xml: :text)}</rdf:li></rdf:Alt></dc:title>
+        <pdf:Producer>Gamba</pdf:Producer>
+        </rdf:Description>
+        </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+      XMP
+      metadata.uncompressed = true
+      root.data[:Metadata] = metadata
+    end
+
+    # A PDF text string as UTF-8: UTF-16 with its byte order mark, PDFDocEncoding read as Latin-1 otherwise.
+    def decode(text)
+      bytes = text.b
+      return bytes.byteslice(2..).force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if bytes.start_with?("\xFE\xFF".b)
+
+      bytes.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
     end
 
     # The source's fields whose widgets sit on the pages copied, after those of the sources before it; a top-level

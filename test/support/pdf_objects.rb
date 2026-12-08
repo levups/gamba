@@ -36,6 +36,10 @@ class PdfObjects
     value(value(@objects.fetch("trailer")["value"]["/Root"]))
   end
 
+  def info
+    value(@objects.fetch("trailer")["value"]["/Info"])
+  end
+
   def pages
     value(catalog["/Pages"])["/Kids"]
   end

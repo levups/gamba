@@ -59,6 +59,11 @@ module Gamba
 
     private
 
+    # A filled form claims no PDF/UA conformance: the appearances Gamba draws are not tagged.
+    def note_pdf_ua(_reader)
+      @pdf_ua_title = false
+    end
+
     def finish_catalog(root)
       @page_copies = @kids
       form = value_of(root.data[:AcroForm])
@@ -228,14 +233,6 @@ module Gamba
       left, right = [values[0] || 0.0, values[2] || 0.0].minmax
       bottom, top = [values[1] || 0.0, values[3] || 0.0].minmax
       [left, bottom, right, top]
-    end
-
-    # A PDF text string as UTF-8: UTF-16 with its byte order mark, PDFDocEncoding read as Latin-1 otherwise.
-    def decode(text)
-      bytes = text.b
-      return bytes.byteslice(2..).force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if bytes.start_with?("\xFE\xFF".b)
-
-      bytes.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
     end
   end
 end

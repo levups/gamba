@@ -548,6 +548,27 @@ class TaggingTest < Minitest::Test
     assert_equal %w[/Note /Note_2 /Note], tree["/K"].map { objects.value(_1)["/S"] }
   end
 
+  def test_combined_pdf_ua_documents_pass_pdf_ua_1_titled_as_the_first
+    linked = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "carol"}))
+    linked.text [{text: "carol's page", link: "https://example.com/carol"}]
+    sources = [tagged_pages("Alice’s report & notes", 2), {pdf: tagged_pages("bob", 3, lang: "fr"), pages: [3, 1]}, linked.to_s]
+    combined = Gamba.combine(sources)
+    reader = PdfObjects.new(combined)
+
+    assert_valid "ua1", combined
+    assert_equal "u:Alice’s report & notes", reader.info["/Title"]
+    assert_includes reader.stream(reader.catalog["/Metadata"]).force_encoding(Encoding::UTF_8), "<rdf:li xml:lang=\"x-default\">Alice’s report &amp; notes</rdf:li>"
+
+    # An untagged source, or a tagged one that claims no PDF/UA, leaves the result tagged but claiming nothing.
+    [Prawn::Document.new { text "dave" }.render, custom_role_pdf(:P, "dave")].each do |other|
+      catalog = PdfObjects.new(Gamba.combine([tagged_pages("alice", 1), other])).catalog
+
+      assert_equal({"/Marked" => true}, catalog["/MarkInfo"])
+      assert_nil catalog["/Metadata"]
+      assert_nil catalog["/ViewerPreferences"]
+    end
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
     document = dejavu(Gamba.document(**TAGGED))
