@@ -33,7 +33,7 @@ Gamba::Document:
   "#missing_glyphs": [block replacement]
   "#pdf_page": [req source, key page, keyrest options]
   "#qr_code": [req text, key level, keyrest options]
-  "#register_font": [req family, keyreq normal, key bold, key italic, key bold_italic, key features]
+  "#register_font": [req family, keyreq normal, key bold, key italic, key bold_italic, key features, key palette]
   "#style": [req name, keyrest attributes]
   "#table": [req rows, keyrest options, block styling]
   "#text": [req content, key style, keyrest attributes]

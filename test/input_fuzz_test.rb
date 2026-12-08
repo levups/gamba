@@ -22,6 +22,8 @@ class InputFuzzTest < Minitest::Test
   FIXTURE_FONTS = File.join(Oracle::ROOT, "test/fixtures/fonts")
   # Drawn at a position of its own, so that its variation tables are read.
   VARIABLE_FONT = File.join(FIXTURE_FONTS, "Inter-Variable-Subset.ttf")
+  # Drawn with a palette and emoji, so that its COLR and CPAL tables and its layers' outlines are read.
+  COLOR_FONT = File.join(FIXTURE_FONTS, "Twemoji-Subset.ttf")
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
@@ -56,7 +58,7 @@ class InputFuzzTest < Minitest::Test
   def test_corrupted_images_fonts_and_pdfs_fail_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
 
-    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.woff2"] + [VARIABLE_FONT]
+    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.woff2"] + [VARIABLE_FONT, COLOR_FONT]
     corrupter = CorruptInputs.new(SEED)
     picker = Random.new(SEED)
     failures = []
@@ -64,7 +66,8 @@ class InputFuzzTest < Minitest::Test
       samples += pdf_samples(directory)
       CASES.times do |index|
         sample = samples.sample(random: picker)
-        path = File.join(directory, "case_#{index}#{"-variable" if sample == VARIABLE_FONT}#{File.extname(sample)}")
+        kind = {VARIABLE_FONT => "-variable", COLOR_FONT => "-color"}[sample]
+        path = File.join(directory, "case_#{index}#{kind}#{File.extname(sample)}")
         File.binwrite(path, corrupter.corrupt(File.binread(sample)))
         failure = unclean_failure(path)
         failures << "case #{index} from #{File.basename(sample)}: #{failure}" if failure
@@ -315,6 +318,9 @@ class InputFuzzTest < Minitest::Test
         image path, width: 100
       elsif path.end_with?(".pdf")
         pdf_page path, width: 100
+      elsif path.include?("-color")
+        font path, palette: 0
+        text "Avocado \u{1F600}\u2764\u{1F389}\u{1F680}"
       else
         font path, **(path.include?("-variable") ? {variations: {wght: 650}} : {})
         text "Avocado, café €"

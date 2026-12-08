@@ -44,7 +44,7 @@ class Gamba::Document
   def pdf_page: (untyped source, ?page: untyped, **untyped options) -> untyped
   def prawn: () -> untyped
   def qr_code: (untyped text, ?level: untyped, **untyped options) -> untyped
-  def register_font: (untyped family, normal: untyped, ?bold: untyped, ?italic: untyped, ?bold_italic: untyped, ?features: untyped) -> untyped
+  def register_font: (untyped family, normal: untyped, ?bold: untyped, ?italic: untyped, ?bold_italic: untyped, ?features: untyped, ?palette: untyped) -> untyped
   def row: (**untyped options) -> untyped
   def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
   def spot_color: (untyped name, ?cmyk: untyped, ?rgb: untyped, ?tint: untyped) -> untyped

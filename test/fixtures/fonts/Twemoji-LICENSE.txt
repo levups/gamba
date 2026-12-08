@@ -1,0 +1,10 @@
+Twemoji-Subset.ttf is a subset of Twemoji Mozilla 0.7.0 (https://github.com/mozilla/twemoji-colr), reduced with
+fontTools' pyftsubset to U+0020, U+2600, U+2764, U+1F389, U+1F44D, U+1F525, U+1F600 and U+1F680, without its
+layout features and hinting.
+
+The font's code is Copyright 2016-2018 Mozilla Foundation, licensed under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+
+The emoji art comes from Twemoji (https://github.com/twitter/twemoji), Copyright 2019 Twitter, Inc and other
+contributors, licensed under the Creative Commons Attribution 4.0 International license (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/legalcode

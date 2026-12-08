@@ -36,13 +36,14 @@ module Gamba
         nil
       end
 
-      # The last resort as a family of every face, with the features register_font gives a font, for the block only.
+      # The last resort as a family of every face, with the features and palette register_font gives a font, for the
+      # block only.
       def self.with_last_resort(document)
         file = Gamba.last_resort_font
         families = document.font_families
         return yield if file.nil? || families.key?(LAST_RESORT_FAMILY)
 
-        face = {file:, features: Gamba::Document::DEFAULT_FONT_FEATURES}
+        face = {file:, features: Gamba::Document::DEFAULT_FONT_FEATURES, palette: Gamba::Document::DEFAULT_FONT_PALETTE}
         families[LAST_RESORT_FAMILY] = STYLES_BY_FACE.keys.to_h { [_1, face] }
         begin
           yield

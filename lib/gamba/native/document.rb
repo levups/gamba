@@ -18,7 +18,9 @@ module Gamba
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
     DEFAULT_FONT_FEATURES = %i[liga kern].freeze
-    FONT_FACE_OPTIONS = %i[file variations instance].freeze
+    # Colour fonts draw in colour, from their first palette.
+    DEFAULT_FONT_PALETTE = 0
+    FONT_FACE_OPTIONS = %i[file variations instance palette].freeze
 
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
@@ -57,9 +59,9 @@ module Gamba
 
     # Each face is a file, or a hash of a variable font's file and its position: {file:, variations: {wght: 700}}
     # or {file:, instance: "Bold"}.
-    def register_font(family, normal:, bold: nil, italic: nil, bold_italic: nil, features: DEFAULT_FONT_FEATURES)
+    def register_font(family, normal:, bold: nil, italic: nil, bold_italic: nil, features: DEFAULT_FONT_FEATURES, palette: DEFAULT_FONT_PALETTE)
       faces = {normal:, bold:, italic:, bold_italic:}.compact
-      prawn.font_families[family] = faces.transform_values { |face| font_face(face, features) }
+      prawn.font_families[family] = faces.transform_values { |face| font_face(face, features, palette) }
       self
     end
 
@@ -140,13 +142,13 @@ module Gamba
 
     private
 
-    def font_face(face, features)
-      return {file: face, features:} unless face.is_a?(Hash)
+    def font_face(face, features, palette)
+      return {file: face, features:, palette:} unless face.is_a?(Hash)
 
       Layout::Styles.check_options(face, FONT_FACE_OPTIONS)
       raise ArgumentError, "a face given as a hash names its font with file:, such as {file: \"Inter.ttf\", variations: {wght: 700}}" unless face[:file]
 
-      face.merge(features:)
+      {palette:}.merge(face, features:)
     end
 
     def declare_band(name, gap, block)

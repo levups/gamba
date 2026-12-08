@@ -1998,7 +1998,7 @@ module Gamba
         attributes = attributes.except(*LAYOUT_ATTRIBUTES)
         content = inline_spans(content) if attributes.delete(:inline_format)
         font = attributes.delete(:font)
-        font_options = single_face?(font) ? {features: @default_font_features} : {}
+        font_options = single_face?(font) ? {features: @default_font_features, palette: Gamba::Document::DEFAULT_FONT_PALETTE} : {}
         color = attributes.delete(:color)
         text_options = text_options(attributes)
         fragments = if content.is_a?(Array)

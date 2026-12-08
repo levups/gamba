@@ -82,6 +82,7 @@ module Gamba
         end
         key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}"
         key = "#{key}:#{options[:variations]}:#{options[:instance]}" if options[:variations] || options[:instance]
+        key = "#{key}:palette #{options[:palette]}" unless options[:palette].nil?
         return font_registry[key] = name if name.is_a?(Prawn::Font)
 
         font_registry[key] ||= Font.load(self, name, options.merge(family:))
@@ -205,7 +206,7 @@ module Gamba
       protected
 
       def variation
-        @options.values_at(:variations, :instance)
+        @options.values_at(:variations, :instance, :palette)
       end
 
       def size

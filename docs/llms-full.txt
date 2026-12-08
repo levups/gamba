@@ -131,6 +131,13 @@ font "InterVariable.ttf", variations: {wght: 650}
 document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
 ```
 
+Emoji from a colour font (COLR) draw in colour, in Gamba's API, or with `palette:` in Prawn's:
+
+```ruby
+font_families.update("Emoji" => {normal: {file: "TwemojiMozilla.ttf", palette: 0}})
+text "Shipped 🚀", fallback_fonts: ["Emoji"]
+```
+
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
 `document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
 
@@ -879,6 +886,23 @@ document.text "Heading in bold", weight: :bold
 ```
 
 Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`) and the variations of its GPOS kerning stay the default instance’s. Variable fonts with CFF 2 outlines are not read.
+
+#### Colour emoji
+
+A colour font of the COLR format, such as Twemoji Mozilla, draws each emoji as layers of its own glyphs, each in a colour of its palette. Gamba draws them in colour from the font’s first palette. They change the pages of fonts that drew emoji in black before, so Prawn’s API draws in colour only a font given `palette:`, the index of one of its palettes:
+
+```ruby
+font_families.update("Emoji" => {normal: {file: "TwemojiMozilla.ttf", palette: 0}})
+text "Shipped 🚀 with ❤", fallback_fonts: ["Emoji"]
+```
+
+```ruby
+document.register_font "Emoji", normal: "TwemojiMozilla.ttf"
+document.register_font "Mono", normal: "TwemojiMozilla.ttf", palette: nil
+document.fallback_fonts "Emoji"
+```
+
+Each emoji is a glyph of a Type 3 font that paints its layers as vector paths: it stays text, which copies and extracts as the emoji typed, and a layer the font draws in the text’s colour takes the colour of the text. Only the emoji a document draws are embedded. A palette the font lacks raises `Gamba::TrueType::Error`. COLR version 1 gradients, bitmap emoji (`sbix`, `CBDT`), sequences joined into one glyph (flags, skin tones, families) and colour fonts with CFF outlines draw as the font’s plain glyphs.
 
 #### Hyphenation
 

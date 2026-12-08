@@ -172,6 +172,12 @@ module Gamba
         @advance_widths ||= default_advance_widths
       end
 
+      # The font's COLR glyphs in one of its palettes, or nil: kept with the font, so each glyph's paths are built
+      # once per process.
+      def color_glyphs(palette)
+        (@color_glyphs_by_palette ||= {}).fetch(palette) { @color_glyphs_by_palette[palette] = ColorGlyphs.for(self, palette) }
+      end
+
       # Advance widths in font units, one per glyph: glyphs past the last metric share its advance. A variable
       # font's are those of its default instance.
       def default_advance_widths

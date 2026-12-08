@@ -19,7 +19,8 @@ class GuidePageTest < Minitest::Test
   FILES = {
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
     "Inter-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "chart.png" => "images/dice.png",
-    "InterVariable.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Inter-Variable-Subset.ttf")
+    "InterVariable.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Inter-Variable-Subset.ttf"),
+    "TwemojiMozilla.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Twemoji-Subset.ttf")
   }.freeze
   # Samples that need more than a Ruby process, keyed by their first line.
   NOT_RUN = {
