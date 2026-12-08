@@ -12,7 +12,6 @@ require "digest"
 require "fileutils"
 require "gamba/prawn"
 require "open3"
-require "rouge"
 require "tmpdir"
 require "yaml"
 
@@ -33,21 +32,62 @@ class ReferenceDocs
   EXAMPLE_MARGIN = 18
   # Images drawn at twice the size they are shown, for screens that count two pixels to a point.
   RESOLUTION = 144
-  FORMATTER = Rouge::Formatters::HTML.new
+
+  # Keys a page's objects reach other pages by, and the encoding of a stream, which depends on the zlib Ruby is built
+  # with: left out of the digest.
+  DIGEST_SKIPPED_KEYS = %i[Parent P Length Filter DecodeParms].freeze
 
   Example = Struct.new(:id, :code, :pdf, :pages) do
-    # The example and what its pages draw, decoded: the compressed bytes depend on the zlib Ruby is built with.
+    # The example, and every object its pages reach, streams decoded: content, XObjects, fonts, colour spaces,
+    # annotations and their appearances.
     def digest
-      reader = Gamba::PDF::Core::Reader.new(pdf)
-      digest = Digest::SHA256.new << code.b
-      reader.pages.first(pages).each do |_reference, page|
-        Array(reader.resolve(page[:Contents])).each { |stream| digest << "\0" << reader.decoded(reader.resolve(stream)) }
+      @digest ||= begin
+        reader = Gamba::PDF::Core::Reader.new(pdf)
+        digest = Digest::SHA256.new << code.b
+        visited = {}
+        reader.pages.first(pages).each { |_reference, page| feed(digest, reader, page, visited) }
+        digest.hexdigest[0, 10]
       end
-      digest.hexdigest[0, 10]
     end
 
     def image_names
       @image_names ||= (1..pages).map { |page| "reference/#{id}-#{digest}#{"-#{page}" if pages > 1}.png" }
+    end
+
+    private
+
+    def feed(digest, reader, value, visited)
+      if value.is_a?(Gamba::PDF::Core::Reader::Ref)
+        return digest << "R" if visited[value.number]
+
+        visited[value.number] = true
+        value = reader.resolve(value)
+      end
+      case value
+      when Hash
+        value.each do |key, item|
+          next if DIGEST_SKIPPED_KEYS.include?(key)
+
+          digest << "/#{key} "
+          feed(digest, reader, item, visited)
+        end
+      when Array
+        digest << "["
+        value.each { feed(digest, reader, _1, visited) }
+        digest << "]"
+      when Gamba::PDF::Core::Reader::Stream
+        feed(digest, reader, value.dictionary, visited)
+        digest << "stream" << stream_bytes(reader, value)
+      else
+        digest << value.inspect.b
+      end
+    end
+
+    # A JPEG is embedded as it is: only Flate is decoded.
+    def stream_bytes(reader, stream)
+      reader.decoded(stream)
+    rescue Prawn::Errors::MalformedPDF
+      stream.data
     end
   end
 
@@ -86,9 +126,8 @@ class ReferenceDocs
     stale.concat(Dir[File.join(IMAGES, "*.png")].map { "reference/#{File.basename(_1)}" } - names)
   end
 
-  private
-
-  def check_coverage
+  # What script/reference.yml gets wrong against the contract and the code, read without running any example.
+  def problems
     listed = YAML.load_file(CONTRACT).flat_map { |owner, methods| methods.keys.map { "#{owner}#{_1}" } }
     documented = entries.flat_map { _1.fetch("methods") }
     missing = listed - documented
@@ -96,13 +135,50 @@ class ReferenceDocs
     repeated = documented.tally.select { |_name, count| count > 1 }.keys
     ids = entries.map { _1.fetch("id") } + @sections.map { _1.fetch("id") }
     problems = []
-    problems << "no entry for #{missing.join(", ")}" if missing.any?
+    if missing.any?
+      problems << "no entry for #{missing.join(", ")}: add one to a section of script/reference.yml, with an id, its methods " \
+        "and a text, an example with its page size and alt text if it draws, then run bundle exec rake docs:reference"
+    end
     problems << "not in test/contract/gamba.yml: #{unknown.join(", ")}" if unknown.any?
     problems << "in more than one entry: #{repeated.join(", ")}" if repeated.any?
     problems << "ids used twice: #{ids.tally.select { _2 > 1 }.keys.join(", ")}" if ids.uniq.size < ids.size
     unknown_anchors = entries.filter_map { _1["guide"] } - @guide_anchors
     problems << "no such anchor in docs/guide.html: #{unknown_anchors.join(", ")}" if unknown_anchors.any?
-    raise ArgumentError, "script/reference.yml: #{problems.join("; ")}" if problems.any?
+    entries.each do |entry|
+      takes_block = (entry.fetch("methods") - unknown).any? { block?(_1) }
+      problems << "#{entry["id"]} takes a block: give its parameters, block: \"|stack|\"" if takes_block && !entry["block"]
+      problems << "#{entry["id"]} takes no block: remove block:" if entry["block"] && !takes_block
+    end
+    problems.map { "script/reference.yml: #{_1}" }
+  end
+
+  private
+
+  def check_coverage
+    raise ArgumentError, problems.join("\n") if problems.any?
+  end
+
+  def method_object(name)
+    owner_name, kind, method_name = name.match(METHOD).captures
+    owner = Object.const_get(owner_name)
+    (kind == ".") ? owner.method(method_name) : owner.instance_method(method_name)
+  end
+
+  # A method takes a block when it names one, or its body yields or asks block_given?.
+  def block?(name)
+    method = method_object(name)
+    return true if method.parameters.any? { |type, _name| type == :block }
+
+    file, line = method.source_location
+    return false unless file
+
+    lines = File.readlines(file)
+    definition = lines[line - 1]
+    # An attribute, or an endless method, is its line.
+    one_line = !definition.match?(/\A\s*def\s/) || definition.match?(/\bdef\s+[\w.]+[?!]?(\(.*\))?\s*=\s/)
+    indent = definition[/\A */]
+    body = one_line ? [] : lines[line..].take_while { !_1.start_with?("#{indent}end") }
+    [definition, *body].join.match?(/\byield\b|\bblock_given\?/)
   end
 
   def entries
@@ -140,7 +216,7 @@ class ReferenceDocs
   end
 
   def entry(entry)
-    signatures = entry.fetch("methods").map { %(<code>#{CGI.escapeHTML(signature(_1))}</code>) }.join("<br>")
+    signatures = entry.fetch("methods").map { %(<code>#{CGI.escapeHTML(signature(_1, entry["block"]))}</code>) }.join("<br>")
     guide = entry["guide"] && %( <a href="guide.html##{entry["guide"]}">More in the guide</a>.)
     [
       %(      <article id="#{entry.fetch("id")}" class="reference-entry">),
@@ -152,15 +228,16 @@ class ReferenceDocs
     ]
   end
 
-  def signature(name)
+  # How a call reads: a class method on its constant, an instance method on a variable named after its class, and the
+  # parameters its block receives, as the entry gives them, for a method that takes one.
+  def signature(name, block_parameters)
     owner_name, kind, method_name = name.match(METHOD).captures
-    owner = Object.const_get(owner_name)
-    method = (kind == ".") ? owner.method(method_name) : owner.instance_method(method_name)
-    receiver = RECEIVERS.fetch(owner_name)
-    parameters = method.parameters.map { |type, parameter| parameter_text(type, parameter) }
+    receiver = (kind == ".") ? owner_name : RECEIVERS.fetch(owner_name)
+    parameters = method_object(name).parameters.filter_map { |type, parameter| parameter_text(type, parameter) }
     return "#{receiver}.#{method_name.chomp("=")} = #{parameters.join}" if method_name.end_with?("=")
 
-    "#{receiver}.#{method_name}#{"(#{parameters.join(", ")})" unless parameters.empty?}"
+    block = " { #{block_parameters} … }" if block?(name)
+    "#{receiver}.#{method_name}#{"(#{parameters.join(", ")})" unless parameters.empty?}#{block}"
   end
 
   def parameter_text(type, name)
@@ -171,7 +248,6 @@ class ReferenceDocs
     when :keyreq then "#{name}:"
     when :key then "#{name}: …"
     when :keyrest then "**#{name}"
-    when :block then "&#{name}"
     end
   end
 
@@ -186,15 +262,16 @@ class ReferenceDocs
   def example(entry)
     code = entry.fetch("example")
     pdf = run(code, entry)
-    block = %(<pre><code class="language-ruby">#{FORMATTER.format(Rouge::Lexers::Ruby.new.lex(code.chomp))}</code></pre>)
+    block = %(<pre><code class="language-ruby">#{highlight(code.chomp)}</code></pre>)
     return [block] unless pdf
 
+    alt = entry["alt"] or raise ArgumentError, "script/reference.yml, #{entry.fetch("id")}: its example draws, give alt: what a reader sees"
     example = Example.new(entry.fetch("id"), code, pdf, entry.fetch("pages", 1))
     @examples << example
     width, height = page_size(pdf)
     images = example.image_names.each_with_index.map do |name, index|
-      alt = (example.pages > 1) ? "Page #{index + 1} the example draws" : "What the example draws"
-      %(<img src="#{name}" width="#{width}" height="#{height}" alt="#{alt}" loading="lazy">)
+      text = (example.pages > 1) ? "Page #{index + 1} of #{example.pages}: #{Array(alt)[index]}" : alt
+      %(<img src="#{name}" width="#{width}" height="#{height}" alt="#{CGI.escapeHTML(text)}" loading="lazy">)
     end
     [
       %(        <div class="reference-example">),
@@ -202,6 +279,12 @@ class ReferenceDocs
       %(          <div class="reference-pages">#{images.join}</div>),
       "        </div>"
     ]
+  end
+
+  # Rouge, as docs:highlight writes it, is in the Gemfile's development group only: loaded here, not with the file.
+  def highlight(code)
+    require "rouge"
+    Rouge::Formatters::HTML.new.format(Rouge::Lexers::Ruby.new.lex(code))
   end
 
   def page_size(pdf)
@@ -250,7 +333,11 @@ class ReferenceDocs
       path = File.join(directory, "example.pdf")
       File.binwrite(path, example.pdf)
       example.image_names.each_with_index do |name, index|
-        _output, error, status = Open3.capture3("mutool", "draw", "-q", "-r", RESOLUTION.to_s, "-o", File.join(ROOT, "docs", name), path, (index + 1).to_s)
+        begin
+          _output, error, status = Open3.capture3("mutool", "draw", "-q", "-r", RESOLUTION.to_s, "-o", File.join(ROOT, "docs", name), path, (index + 1).to_s)
+        rescue Errno::ENOENT
+          raise "mutool draws the reference's images: brew install mupdf-tools, or apt-get install mupdf-tools"
+        end
         raise "mutool draw failed for #{name}: #{error}" unless status.success?
       end
     end

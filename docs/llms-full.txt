@@ -1422,7 +1422,7 @@ Every public method of Gamba’s own API, with what it draws. Signatures and opt
 
 ### Documents
 
-#### `Gamba.document(**options)`
+#### `Gamba.document(**options) { |document| … }`
 
 A document written with Gamba’s own API. The block receives the document, so your own methods and instance variables stay in reach; options are keywords, and an unknown one raises an `ArgumentError` that lists the accepted ones. [More in the guide](https://levups.github.io/gamba/guide.html#native).
 
@@ -1440,7 +1440,7 @@ end
 
 `write` renders the document into a path or an IO; `to_s` returns the bytes of the PDF. [More in the guide](https://levups.github.io/gamba/guide.html#output).
 
-#### `pdf.gamba`
+#### `pdf.gamba { |document| … }`
 
 In a Prawn document, a block of the native API at the cursor: the block receives a `Gamba::Document` drawing on this one, and the cursor is left below what it drew. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
 
@@ -1538,7 +1538,7 @@ document.fallback_fonts "DejaVuSans"
 document.text "Helvetica, then DejaVu for → and ✓", size: 14
 ```
 
-#### `document.missing_glyphs(&replacement)`
+#### `document.missing_glyphs { |character| … }`
 
 Called with each character that no font has, instead of raising: the block returns what to draw in its place, or `""` to leave it out. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
 
@@ -1562,7 +1562,7 @@ document.text "“Total due” is #{width.round(1)} pt wide"
 
 ### Layout
 
-#### `document.stack(**options)` `container.stack(**options)`
+#### `document.stack(**options) { |stack| … }` `container.stack(**options) { |stack| … }`
 
 Boxes one under the other, `gap` between them. Pages break between its children, and its background and border are drawn around each page’s part of it. [More in the guide](https://levups.github.io/gamba/guide.html#native).
 
@@ -1577,7 +1577,7 @@ document.stack(gap: 4, padding: [8, 12], background: "f3f3f3", border_color: "cc
 end
 ```
 
-#### `document.row(**options)` `container.row(**options)`
+#### `document.row(**options) { |row| … }` `container.row(**options) { |row| … }`
 
 Boxes side by side, as high as the tallest. A child given a `width` takes it, and the others share what is left in proportion to their `grow`. [More in the guide](https://levups.github.io/gamba/guide.html#native).
 
@@ -1595,7 +1595,7 @@ document.row(gap: 24) do |row|
 end
 ```
 
-#### `document.grid(columns:, **options)` `container.grid(columns:, **options)`
+#### `document.grid(columns:, **options) { |grid| … }` `container.grid(columns:, **options) { |grid| … }`
 
 Cells side by side, `columns` to a line, all as wide; a line is as high as its tallest cell, and pages break between lines. `gap` is one number or [between lines, between columns]. [More in the guide](https://levups.github.io/gamba/guide.html#native).
 
@@ -1611,7 +1611,7 @@ document.grid(columns: 3, gap: [8, 8]) do |grid|
 end
 ```
 
-#### `document.columns(count:, **options)` `container.columns(count:, **options)`
+#### `document.columns(count:, **options) { |columns| … }` `container.columns(count:, **options) { |columns| … }`
 
 Its children spread over `count` columns as wide as one another, in their order and each whole, so that the tallest column is as short as can be. [More in the guide](https://levups.github.io/gamba/guide.html#native).
 
@@ -1625,7 +1625,7 @@ document.columns(count: 3, gap: [4, 16]) do |columns|
 end
 ```
 
-#### `document.header(gap: …, &block)` `document.footer(gap: …, &block)`
+#### `document.header(gap: …) { |stack, page| … }` `document.footer(gap: …) { |stack, page| … }`
 
 Drawn on every page from this one on. The block receives a stack to fill and the page, which answers `number` and `total`; `gap` is the room kept between it and the body. [More in the guide](https://levups.github.io/gamba/guide.html#native).
 
@@ -1635,7 +1635,7 @@ document.footer(gap: 8) { |footer, page| footer.text "Page #{page.number} of #{p
 6.times { |index| document.text "Paragraph #{index + 1}" }
 ```
 
-#### `document.canvas` `canvas.line(from, to, **stroke)` `canvas.rectangle(top_left, width, height, **stroke)`
+#### `document.canvas { |canvas| … }` `canvas.line(from, to, **stroke)` `canvas.rectangle(top_left, width, height, **stroke)`
 
 Lines and rectangles at fixed places on the current page, out of the flow: points are [x, y] from the page’s bottom left corner. What it draws decorates the page, an artifact in a tagged document. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
 
@@ -1652,7 +1652,7 @@ end
 
 ### Tables, images and codes
 
-#### `document.table(rows, **options, &styling)` `container.table(rows, **options, &styling)`
+#### `document.table(rows, **options) { |table| … }` `container.table(rows, **options) { |table| … }`
 
 A table with named columns, over rows that are hashes or objects answering those names. It runs over pages with its header repeated; the block receives the `Prawn::Table` for spans and single cells. [More in the guide](https://levups.github.io/gamba/guide.html#tables).
 
@@ -1786,7 +1786,7 @@ Gamba.fill(form, "name" => "Alice Martin", flatten: true)
 
 Embeds the CII XML of a Factur-X invoice, from a `Gamba::Invoice` or as a String, into the document, which is a PDF/A-3 one. [More in the guide](https://levups.github.io/gamba/guide.html#invoices).
 
-#### `invoice.from_xml(xml)` `invoice.line_total` `invoice.allowance_total` `invoice.charge_total` `invoice.tax_basis_total` `invoice.tax_breakdown` `invoice.tax_total` `invoice.grand_total` `invoice.due` `invoice.to_xml(profile: …, rules: …)` `invoice.violations(rules: …)` `line.net_amount`
+#### `Gamba::Invoice.from_xml(xml)` `invoice.line_total` `invoice.allowance_total` `invoice.charge_total` `invoice.tax_basis_total` `invoice.tax_breakdown` `invoice.tax_total` `invoice.grand_total` `invoice.due` `invoice.to_xml(profile: …, rules: …)` `invoice.violations(rules: …)` `line.net_amount`
 
 What an invoice says, and what follows from it: each line’s net amount, the totals and the VAT breakdown, as exact Rationals, its Factur-X XML, and the EN 16931 business rules its data breaks. `from_xml` reads the XML of a Factur-X or ZUGFeRD invoice back. [More in the guide](https://levups.github.io/gamba/guide.html#invoices).
 

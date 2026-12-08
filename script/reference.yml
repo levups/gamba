@@ -2,15 +2,20 @@
 # the page from it, with the signatures and option lists read from the code and each example run and drawn. Every
 # method of the contract is in exactly one entry.
 #
-# An entry: id (its anchor), methods, text (HTML), and optionally options (a label for each constant listing accepted
-# keywords), example (Ruby: given page: [width, height], a fragment run on a native document
-# of that size, `document` in its scope; else a program run as it is, and the PDF it returns is drawn, pages: 1 unless told) and guide (an anchor of
-# docs/guide.html).
+# An entry: id (its anchor), methods, text (HTML), and optionally:
+# - block: the parameters of its block, "|stack|", required when a method of the entry takes one;
+# - options: a label for each constant listing accepted keywords;
+# - example: Ruby. Given page: [width, height], a fragment run on a native document of that size, `document` in its
+#   scope; else a program run as it is. The PDF it returns is drawn, pages: 1 unless told, and needs alt: what a
+#   reader sees, one per page when there are several;
+# - guide: an anchor of docs/guide.html.
 - section: Documents
   id: documents
   entries:
     - id: gamba-document
       methods: [Gamba.document]
+      block: "|document|"
+      alt: "Invoice INV-2026-0001 in bold at the top of the page"
       text: >-
         A document written with Gamba’s own API. The block receives the document, so your own methods and instance
         variables stay in reach; options are keywords, and an unknown one raises an <code>ArgumentError</code> that
@@ -28,6 +33,8 @@
       guide: output
     - id: gamba-block
       methods: ["Prawn::Document#gamba"]
+      block: "|document|"
+      alt: "Existing Prawn code, then A native block in large bold type, then More Prawn code, below it"
       text: >-
         In a Prawn document, a block of the native API at the cursor: the block receives a <code>Gamba::Document</code>
         drawing on this one, and the cursor is left below what it drew.
@@ -40,6 +47,7 @@
       guide: from-prawn
     - id: prawn
       methods: ["Gamba::Document#prawn"]
+      alt: "Native text, and Prawn text, below it on the next line"
       text: >-
         The <code>Prawn::Document</code> underneath, with all of Prawn’s API for what the native API does not cover;
         what it draws takes its place in the flow, below the boxes before it.
@@ -49,6 +57,7 @@
       page: [360, 86]
     - id: draw
       methods: ["Gamba::Document#draw", "Gamba::Layout::Container#draw"]
+      alt: "Alice Martin, Example SAS in italics"
       text: >-
         Hands the document, or the container, to any object answering <code>call</code>: a part of a document as a
         class of its own.
@@ -58,6 +67,7 @@
       page: [360, 66]
     - id: page-break
       methods: ["Gamba::Document#page_break"]
+      alt: ["Cover", "Chapter 1"]
       text: >-
         What follows starts at the top of a new page.
       example: |
@@ -77,6 +87,7 @@
   entries:
     - id: text
       methods: ["Gamba::Document#text", "Gamba::Layout::Container#text"]
+      alt: "Payment terms in bold, then a grey line where 30 days is in bold"
       text: >-
         A paragraph: a String, or spans, each a String or a Hash of its text and the attributes it changes. In a
         row, <code>width</code> and <code>grow</code> share the row’s width; <code>width: :fit</code> is as wide as
@@ -89,6 +100,7 @@
       guide: native
     - id: style
       methods: ["Gamba::Document#style"]
+      alt: "Delivery as a bold heading, then Within three working days. in grey"
       text: >-
         Text attributes under a name, which <code>style:</code> then gives a text. The <code>:default</code> style
         applies to every text, and what a call passes wins over its style.
@@ -101,6 +113,7 @@
       page: [360, 86]
     - id: register-font
       methods: ["Gamba::Document#register_font"]
+      alt: "A line in DejaVu Sans, the fi of files joined as a ligature, then a line in DejaVu Sans Bold"
       text: >-
         A font family from its files, for <code>font:</code>. Its ligatures and kerning are on; <code>features:
         []</code> turns them off.
@@ -112,6 +125,7 @@
       guide: fonts
     - id: fallback-fonts
       methods: ["Gamba::Document#fallback_fonts"]
+      alt: "Helvetica, then DejaVu for an arrow and a check mark, both drawn in DejaVu Sans"
       text: >-
         The registered families tried, in order, for each character a text’s font lacks.
       example: |
@@ -122,6 +136,8 @@
       guide: fonts
     - id: missing-glyphs
       methods: ["Gamba::Document#missing_glyphs"]
+      block: "|character|"
+      alt: "Helvetica has no ?, a question mark in place of the check mark"
       text: >-
         Called with each character that no font has, instead of raising: the block returns what to draw in its
         place, or <code>""</code> to leave it out.
@@ -138,6 +154,7 @@
       guide: fonts
     - id: text-width
       methods: ["Gamba::Document#text_width"]
+      alt: "A sentence giving the width of Total due in points"
       text: >-
         How wide a text is drawn, unwrapped, in points, through the document’s styles and fonts.
       example: |
@@ -149,6 +166,8 @@
   entries:
     - id: stack
       methods: ["Gamba::Document#stack", "Gamba::Layout::Container#stack"]
+      block: "|stack|"
+      alt: "Alice Martin and her address in a grey box with a rounded border"
       text: >-
         Boxes one under the other, <code>gap</code> between them. Pages break between its children, and its
         background and border are drawn around each page’s part of it.
@@ -162,6 +181,8 @@
       guide: native
     - id: row
       methods: ["Gamba::Document#row", "Gamba::Layout::Container#row"]
+      block: "|row|"
+      alt: "Alice Martin and her address on the left, Due on 1 December 2026 on the right"
       text: >-
         Boxes side by side, as high as the tallest. A child given a <code>width</code> takes it, and the others share
         what is left in proportion to their <code>grow</code>.
@@ -178,6 +199,8 @@
       guide: native
     - id: grid
       methods: ["Gamba::Document#grid", "Gamba::Layout::Container#grid"]
+      block: "|grid|"
+      alt: "Four framed boxes, Post, Book, Pen and Lamp, three to a line"
       text: >-
         Cells side by side, <code>columns</code> to a line, all as wide; a line is as high as its tallest cell, and
         pages break between lines. <code>gap</code> is one number or [between lines, between columns].
@@ -192,6 +215,8 @@
       guide: native
     - id: columns
       methods: ["Gamba::Document#columns", "Gamba::Layout::Container#columns"]
+      block: "|columns|"
+      alt: "Six short paragraphs in three balanced columns"
       text: >-
         Its children spread over <code>count</code> columns as wide as one another, in their order and each whole,
         so that the tallest column is as short as can be.
@@ -204,6 +229,8 @@
       guide: native
     - id: header
       methods: ["Gamba::Document#header", "Gamba::Document#footer"]
+      block: "|stack, page|"
+      alt: ["Example SAS at the top, paragraphs 1 to 3, Page 1 of 2 at the bottom", "Example SAS at the top, paragraphs 4 to 6, Page 2 of 2 at the bottom"]
       text: >-
         Drawn on every page from this one on. The block receives a stack to fill and the page, which answers
         <code>number</code> and <code>total</code>; <code>gap</code> is the room kept between it and the body.
@@ -216,6 +243,8 @@
       guide: native
     - id: canvas
       methods: ["Gamba::Document#canvas", "Gamba::Layout::Canvas#line", "Gamba::Layout::Canvas#rectangle"]
+      block: "|canvas|"
+      alt: "A thin grey line across the page, a dashed rectangle under it"
       text: >-
         Lines and rectangles at fixed places on the current page, out of the flow: points are [x, y] from the
         page’s bottom left corner. What it draws decorates the page, an artifact in a tagged document.
@@ -232,6 +261,8 @@
   entries:
     - id: table
       methods: ["Gamba::Document#table", "Gamba::Layout::Container#table"]
+      block: "|table|"
+      alt: "A table of SKU, Description and Qty with two rows, the second shaded"
       text: >-
         A table with named columns, over rows that are hashes or objects answering those names. It runs over pages
         with its header repeated; the block receives the <code>Prawn::Table</code> for spans and single cells.
@@ -248,6 +279,7 @@
       guide: tables
     - id: image
       methods: ["Gamba::Document#image", "Gamba::Layout::Container#image"]
+      alt: "The letterhead image, 60 points high"
       text: >-
         A JPEG or PNG, from a path, an IO or an Active Storage attachment, at its own size unless told, never wider
         than its box, keeping its proportions unless told <code>fit: :fill</code>.
@@ -258,6 +290,7 @@
       guide: images
     - id: svg
       methods: ["Gamba::Document#svg", "Gamba::Layout::Container#svg"]
+      alt: "A red circle and a blue square"
       text: >-
         An SVG, from its markup, a path or an IO, as a box sized like an image from its own width and height or its
         viewBox.
@@ -269,6 +302,7 @@
       guide: svg
     - id: pdf-page
       methods: ["Gamba::Document#pdf_page", "Gamba::Layout::Container#pdf_page"]
+      alt: "The shipping label in its black frame, at half its size"
       text: >-
         A page of another PDF, from its bytes, a path or an IO, placed like an image and kept as vectors.
       options: {Options: Gamba::Layout::PdfPage::OPTIONS}
@@ -281,6 +315,7 @@
       guide: pdf-pages
     - id: qr-code
       methods: ["Gamba::Document#qr_code", "Gamba::Layout::Container#qr_code", "Gamba::Document#data_matrix", "Gamba::Layout::Container#data_matrix"]
+      alt: "A QR code and a DataMatrix side by side"
       text: >-
         A QR code, or a DataMatrix, drawn as vectors: <code>size</code> is the whole symbol’s width, quiet zone
         included. A QR code takes a <code>level</code> of error correction, <code>:m</code> unless told.
@@ -294,6 +329,7 @@
       guide: barcodes
     - id: barcode
       methods: ["Gamba::Document#barcode", "Gamba::Layout::Container#barcode"]
+      alt: "An EAN-13 barcode with 4006381333931 under its bars"
       text: >-
         A linear barcode drawn as vectors: Code 128 unless told, EAN-13, EAN-8, Code 39 or ITF-14. A check digit
         left out is added, and one given is checked.
@@ -307,6 +343,7 @@
   entries:
     - id: spot-color
       methods: ["Gamba::Document#spot_color", "Prawn::Document#spot_color"]
+      alt: "Printed in one ink, in white on a red band"
       text: >-
         An ink a press prints on a plate of its own, with the CMYK or RGB colour screens show for it and a tint, for
         <code>color:</code> and <code>background:</code>.
@@ -320,6 +357,7 @@
   entries:
     - id: form-fields
       methods: ["Prawn::Document#text_field", "Prawn::Document#check_box", "Prawn::Document#radio_buttons", "Prawn::Document#choice_field"]
+      alt: "A text field holding Alice Martin, a ticked check box, two radio buttons with the second chosen, and a field holding France"
       text: >-
         Fields a reader fills in, placed like Prawn’s boxes, <code>at:</code> being the top left corner in the current
         bounding box. Reach them from native code through <code>document.prawn</code>.
@@ -333,6 +371,7 @@
       guide: forms
     - id: fill
       methods: [Gamba.fill]
+      alt: "Alice Martin written where the field was"
       text: >-
         A PDF form with its fields set by full name: a text or a choice takes its value, a check box true or false,
         radio buttons the state to turn on. <code>flatten: true</code> draws the values into the pages and leaves no
@@ -380,6 +419,7 @@
   entries:
     - id: combine
       methods: [Gamba.combine]
+      alt: ["The label as it is, its frame and Label 1", "The same label turned a quarter clockwise"]
       text: >-
         The pages of other PDFs, one after the other, with their bookmarks, links, form fields and tags. A source is
         the bytes of a PDF, an IO, or a Hash of its <code>pdf</code> and the <code>pages</code>,

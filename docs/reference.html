@@ -54,7 +54,7 @@
     <section id="documents" aria-labelledby="documents-title">
       <h2 id="documents-title">Documents</h2>
       <article id="gamba-document" class="reference-entry">
-        <h3 class="reference-signature"><code>Gamba.document(**options)</code></h3>
+        <h3 class="reference-signature"><code>Gamba.document(**options) { |document| … }</code></h3>
         <p>A document written with Gamba’s own API. The block receives the document, so your own methods and instance variables stay in reach; options are keywords, and an unknown one raises an <code>ArgumentError</code> that lists the accepted ones. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Options</dt><dd><code>page_size</code> <code>page_layout</code> <code>margin</code> <code>left_margin</code> <code>right_margin</code> <code>top_margin</code> <code>bottom_margin</code> <code>background</code> <code>info</code> <code>print_scaling</code> <code>pdf_a</code> <code>pdf</code> <code>lang</code> <code>background_pdf</code> <code>background_pdf_page</code> <code>watermark</code> <code>bleed</code> <code>crop_marks</code> <code>fallback_fonts</code></dd>
@@ -63,7 +63,7 @@
 <pre><code class="language-ruby"><span class="no">Gamba</span><span class="p">.</span><span class="nf">document</span><span class="p">(</span><span class="ss">page_size: </span><span class="p">[</span><span class="mi">360</span><span class="p">,</span> <span class="mi">90</span><span class="p">],</span> <span class="ss">margin: </span><span class="mi">18</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">document</span><span class="o">|</span>
   <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Invoice INV-2026-0001"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">16</span><span class="p">,</span> <span class="ss">weight: :bold</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/gamba-document-4bb63918dc.png" width="360" height="90" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/gamba-document-8ee153c21d.png" width="360" height="90" alt="Invoice INV-2026-0001 in bold at the top of the page" loading="lazy"></div>
         </div>
       </article>
       <article id="write" class="reference-entry">
@@ -71,7 +71,7 @@
         <p><code>write</code> renders the document into a path or an IO; <code>to_s</code> returns the bytes of the PDF. <a href="guide.html#output">More in the guide</a>.</p>
       </article>
       <article id="gamba-block" class="reference-entry">
-        <h3 class="reference-signature"><code>pdf.gamba</code></h3>
+        <h3 class="reference-signature"><code>pdf.gamba { |document| … }</code></h3>
         <p>In a Prawn document, a block of the native API at the cursor: the block receives a <code>Gamba::Document</code> drawing on this one, and the cursor is left below what it drew. <a href="guide.html#from-prawn">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="no">Prawn</span><span class="o">::</span><span class="no">Document</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="ss">page_size: </span><span class="p">[</span><span class="mi">360</span><span class="p">,</span> <span class="mi">110</span><span class="p">],</span> <span class="ss">margin: </span><span class="mi">18</span><span class="p">)</span> <span class="k">do</span>
@@ -79,7 +79,7 @@
   <span class="n">gamba</span> <span class="p">{</span> <span class="o">|</span><span class="n">document</span><span class="o">|</span> <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"A native block"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">16</span><span class="p">,</span> <span class="ss">weight: :bold</span> <span class="p">}</span>
   <span class="n">text</span> <span class="s2">"More Prawn code, below it"</span>
 <span class="k">end</span><span class="p">.</span><span class="nf">render</span></code></pre>
-          <div class="reference-pages"><img src="reference/gamba-block-76a8152106.png" width="360" height="110" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/gamba-block-2decb60388.png" width="360" height="110" alt="Existing Prawn code, then A native block in large bold type, then More Prawn code, below it" loading="lazy"></div>
         </div>
       </article>
       <article id="prawn" class="reference-entry">
@@ -88,7 +88,7 @@
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Native text"</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">prawn</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Prawn text, below it"</span></code></pre>
-          <div class="reference-pages"><img src="reference/prawn-e4d92c8a7a.png" width="360" height="86" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/prawn-eecbf7f0d0.png" width="360" height="86" alt="Native text, and Prawn text, below it on the next line" loading="lazy"></div>
         </div>
       </article>
       <article id="draw" class="reference-entry">
@@ -97,7 +97,7 @@
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">signature</span> <span class="o">=</span> <span class="o">-&gt;</span><span class="p">(</span><span class="n">box</span><span class="p">)</span> <span class="p">{</span> <span class="n">box</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Alice Martin, Example SAS"</span><span class="p">,</span> <span class="ss">italic: </span><span class="kp">true</span> <span class="p">}</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">draw</span> <span class="n">signature</span></code></pre>
-          <div class="reference-pages"><img src="reference/draw-2e5bdd3e11.png" width="360" height="66" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/draw-db8c4fd336.png" width="360" height="66" alt="Alice Martin, Example SAS in italics" loading="lazy"></div>
         </div>
       </article>
       <article id="page-break" class="reference-entry">
@@ -107,7 +107,7 @@
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Cover"</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">page_break</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Chapter 1"</span></code></pre>
-          <div class="reference-pages"><img src="reference/page-break-c587f946a4-1.png" width="180" height="86" alt="Page 1 the example draws" loading="lazy"><img src="reference/page-break-c587f946a4-2.png" width="180" height="86" alt="Page 2 the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/page-break-30d2ff2994-1.png" width="180" height="86" alt="Page 1 of 2: Cover" loading="lazy"><img src="reference/page-break-30d2ff2994-2.png" width="180" height="86" alt="Page 2 of 2: Chapter 1" loading="lazy"></div>
         </div>
       </article>
       <article id="eager-load" class="reference-entry">
@@ -128,7 +128,7 @@
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Payment terms"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">14</span><span class="p">,</span> <span class="ss">weight: :bold</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="p">[</span><span class="s2">"Due within "</span><span class="p">,</span> <span class="p">{</span><span class="ss">text: </span><span class="s2">"30 days"</span><span class="p">,</span> <span class="ss">weight: :bold</span><span class="p">},</span> <span class="s2">", by bank transfer."</span><span class="p">],</span> <span class="ss">color: </span><span class="s2">"444444"</span></code></pre>
-          <div class="reference-pages"><img src="reference/text-effe4ca749.png" width="360" height="86" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/text-13a09bbcac.png" width="360" height="86" alt="Payment terms in bold, then a grey line where 30 days is in bold" loading="lazy"></div>
         </div>
       </article>
       <article id="style" class="reference-entry">
@@ -142,7 +142,7 @@
 <span class="n">document</span><span class="p">.</span><span class="nf">style</span> <span class="ss">:heading</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">16</span><span class="p">,</span> <span class="ss">weight: :bold</span><span class="p">,</span> <span class="ss">keep_with_next: </span><span class="kp">true</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Delivery"</span><span class="p">,</span> <span class="ss">style: :heading</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Within three working days."</span></code></pre>
-          <div class="reference-pages"><img src="reference/style-7b40f252a8.png" width="360" height="86" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/style-b2cd4b3fb1.png" width="360" height="86" alt="Delivery as a bold heading, then Within three working days. in grey" loading="lazy"></div>
         </div>
       </article>
       <article id="register-font" class="reference-entry">
@@ -152,7 +152,7 @@
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">register_font</span> <span class="s2">"DejaVuSans"</span><span class="p">,</span> <span class="ss">normal: </span><span class="s2">"DejaVuSans.ttf"</span><span class="p">,</span> <span class="ss">bold: </span><span class="s2">"DejaVuSans-Bold.ttf"</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Office ﬁles, 25 € — fin"</span><span class="p">,</span> <span class="ss">font: </span><span class="s2">"DejaVuSans"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">16</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Bold, from its own file"</span><span class="p">,</span> <span class="ss">font: </span><span class="s2">"DejaVuSans"</span><span class="p">,</span> <span class="ss">weight: :bold</span></code></pre>
-          <div class="reference-pages"><img src="reference/register-font-6a28204378.png" width="360" height="86" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/register-font-fcbf826af3.png" width="360" height="86" alt="A line in DejaVu Sans, the fi of files joined as a ligature, then a line in DejaVu Sans Bold" loading="lazy"></div>
         </div>
       </article>
       <article id="fallback-fonts" class="reference-entry">
@@ -162,16 +162,16 @@
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">register_font</span> <span class="s2">"DejaVuSans"</span><span class="p">,</span> <span class="ss">normal: </span><span class="s2">"DejaVuSans.ttf"</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">fallback_fonts</span> <span class="s2">"DejaVuSans"</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Helvetica, then DejaVu for → and ✓"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">14</span></code></pre>
-          <div class="reference-pages"><img src="reference/fallback-fonts-6f92938f3b.png" width="360" height="66" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/fallback-fonts-c8af1a39d9.png" width="360" height="66" alt="Helvetica, then DejaVu for an arrow and a check mark, both drawn in DejaVu Sans" loading="lazy"></div>
         </div>
       </article>
       <article id="missing-glyphs" class="reference-entry">
-        <h3 class="reference-signature"><code>document.missing_glyphs(&amp;replacement)</code></h3>
+        <h3 class="reference-signature"><code>document.missing_glyphs { |character| … }</code></h3>
         <p>Called with each character that no font has, instead of raising: the block returns what to draw in its place, or <code>""</code> to leave it out. <a href="guide.html#fonts">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">missing_glyphs</span> <span class="p">{</span> <span class="o">|</span><span class="n">character</span><span class="o">|</span> <span class="s2">"?"</span> <span class="p">}</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Helvetica has no ✓"</span></code></pre>
-          <div class="reference-pages"><img src="reference/missing-glyphs-a5fb1779b8.png" width="360" height="56" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/missing-glyphs-9177149a7d.png" width="360" height="56" alt="Helvetica has no ?, a question mark in place of the check mark" loading="lazy"></div>
         </div>
       </article>
       <article id="last-resort-font" class="reference-entry">
@@ -184,7 +184,7 @@
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">width</span> <span class="o">=</span> <span class="n">document</span><span class="p">.</span><span class="nf">text_width</span><span class="p">(</span><span class="s2">"Total due"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">14</span><span class="p">,</span> <span class="ss">weight: :bold</span><span class="p">)</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"“Total due” is </span><span class="si">#{</span><span class="n">width</span><span class="p">.</span><span class="nf">round</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="si">}</span><span class="s2"> pt wide"</span></code></pre>
-          <div class="reference-pages"><img src="reference/text-width-bdb55a2d9d.png" width="360" height="56" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/text-width-ffcd7122fe.png" width="360" height="56" alt="A sentence giving the width of Total due in points" loading="lazy"></div>
         </div>
       </article>
     </section>
@@ -192,7 +192,7 @@
     <section id="layout" aria-labelledby="layout-title">
       <h2 id="layout-title">Layout</h2>
       <article id="stack" class="reference-entry">
-        <h3 class="reference-signature"><code>document.stack(**options)</code><br><code>container.stack(**options)</code></h3>
+        <h3 class="reference-signature"><code>document.stack(**options) { |stack| … }</code><br><code>container.stack(**options) { |stack| … }</code></h3>
         <p>Boxes one under the other, <code>gap</code> between them. Pages break between its children, and its background and border are drawn around each page’s part of it. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Options</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>role</code> <code>alt</code> <code>lang</code> <code>height</code> <code>min_height</code> <code>valign</code> <code>gap</code> <code>padding</code> <code>background</code> <code>border_width</code> <code>border_color</code> <code>radius</code> <code>numbering</code> <code>keep_together</code> <code>header</code></dd>
@@ -202,11 +202,11 @@
   <span class="n">address</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Alice Martin"</span><span class="p">,</span> <span class="ss">weight: :bold</span>
   <span class="n">address</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"1 Example Street, 75001 Paris"</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/stack-8df31115ae.png" width="360" height="96" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/stack-2e0daa2483.png" width="360" height="96" alt="Alice Martin and her address in a grey box with a rounded border" loading="lazy"></div>
         </div>
       </article>
       <article id="row" class="reference-entry">
-        <h3 class="reference-signature"><code>document.row(**options)</code><br><code>container.row(**options)</code></h3>
+        <h3 class="reference-signature"><code>document.row(**options) { |row| … }</code><br><code>container.row(**options) { |row| … }</code></h3>
         <p>Boxes side by side, as high as the tallest. A child given a <code>width</code> takes it, and the others share what is left in proportion to their <code>grow</code>. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Options</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>role</code> <code>alt</code> <code>lang</code> <code>height</code> <code>min_height</code> <code>valign</code> <code>gap</code> <code>padding</code> <code>background</code> <code>border_width</code> <code>border_color</code> <code>radius</code> <code>numbering</code></dd>
@@ -219,11 +219,11 @@
   <span class="k">end</span>
   <span class="n">row</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Due on 1 December 2026"</span><span class="p">,</span> <span class="ss">width: </span><span class="mi">140</span><span class="p">,</span> <span class="ss">align: :right</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/row-471373be9d.png" width="360" height="86" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/row-0e9f307945.png" width="360" height="86" alt="Alice Martin and her address on the left, Due on 1 December 2026 on the right" loading="lazy"></div>
         </div>
       </article>
       <article id="grid" class="reference-entry">
-        <h3 class="reference-signature"><code>document.grid(columns:, **options)</code><br><code>container.grid(columns:, **options)</code></h3>
+        <h3 class="reference-signature"><code>document.grid(columns:, **options) { |grid| … }</code><br><code>container.grid(columns:, **options) { |grid| … }</code></h3>
         <p>Cells side by side, <code>columns</code> to a line, all as wide; a line is as high as its tallest cell, and pages break between lines. <code>gap</code> is one number or [between lines, between columns]. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Options</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>role</code> <code>alt</code> <code>lang</code> <code>height</code> <code>min_height</code> <code>valign</code> <code>gap</code> <code>padding</code> <code>background</code> <code>border_width</code> <code>border_color</code> <code>radius</code> <code>numbering</code> <code>keep_together</code> <code>columns</code></dd>
@@ -234,11 +234,11 @@
     <span class="n">grid</span><span class="p">.</span><span class="nf">stack</span><span class="p">(</span><span class="ss">padding: </span><span class="mi">6</span><span class="p">,</span> <span class="ss">border_color: </span><span class="s2">"cccccc"</span><span class="p">)</span> <span class="p">{</span> <span class="o">|</span><span class="n">card</span><span class="o">|</span> <span class="n">card</span><span class="p">.</span><span class="nf">text</span> <span class="nb">name</span> <span class="p">}</span>
   <span class="k">end</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/grid-cec4e02288.png" width="360" height="116" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/grid-fa78bc358e.png" width="360" height="116" alt="Four framed boxes, Post, Book, Pen and Lamp, three to a line" loading="lazy"></div>
         </div>
       </article>
       <article id="columns" class="reference-entry">
-        <h3 class="reference-signature"><code>document.columns(count:, **options)</code><br><code>container.columns(count:, **options)</code></h3>
+        <h3 class="reference-signature"><code>document.columns(count:, **options) { |columns| … }</code><br><code>container.columns(count:, **options) { |columns| … }</code></h3>
         <p>Its children spread over <code>count</code> columns as wide as one another, in their order and each whole, so that the tallest column is as short as can be. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Options</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>role</code> <code>alt</code> <code>lang</code> <code>height</code> <code>min_height</code> <code>valign</code> <code>gap</code> <code>padding</code> <code>background</code> <code>border_width</code> <code>border_color</code> <code>radius</code> <code>numbering</code> <code>count</code></dd>
@@ -247,21 +247,21 @@
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">columns</span><span class="p">(</span><span class="ss">count: </span><span class="mi">3</span><span class="p">,</span> <span class="ss">gap: </span><span class="p">[</span><span class="mi">4</span><span class="p">,</span> <span class="mi">16</span><span class="p">])</span> <span class="k">do</span> <span class="o">|</span><span class="n">columns</span><span class="o">|</span>
   <span class="mi">6</span><span class="p">.</span><span class="nf">times</span> <span class="p">{</span> <span class="o">|</span><span class="n">index</span><span class="o">|</span> <span class="n">columns</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Paragraph </span><span class="si">#{</span><span class="n">index</span> <span class="o">+</span> <span class="mi">1</span><span class="si">}</span><span class="s2"> of the notes, a few words long."</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">9</span> <span class="p">}</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/columns-deb2dc69f6.png" width="360" height="106" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/columns-38ef4e7858.png" width="360" height="106" alt="Six short paragraphs in three balanced columns" loading="lazy"></div>
         </div>
       </article>
       <article id="header" class="reference-entry">
-        <h3 class="reference-signature"><code>document.header(gap: …, &amp;block)</code><br><code>document.footer(gap: …, &amp;block)</code></h3>
+        <h3 class="reference-signature"><code>document.header(gap: …) { |stack, page| … }</code><br><code>document.footer(gap: …) { |stack, page| … }</code></h3>
         <p>Drawn on every page from this one on. The block receives a stack to fill and the page, which answers <code>number</code> and <code>total</code>; <code>gap</code> is the room kept between it and the body. <a href="guide.html#native">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">header</span><span class="p">(</span><span class="ss">gap: </span><span class="mi">8</span><span class="p">)</span> <span class="p">{</span> <span class="o">|</span><span class="n">header</span><span class="p">,</span> <span class="n">_page</span><span class="o">|</span> <span class="n">header</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Example SAS"</span><span class="p">,</span> <span class="ss">weight: :bold</span> <span class="p">}</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">footer</span><span class="p">(</span><span class="ss">gap: </span><span class="mi">8</span><span class="p">)</span> <span class="p">{</span> <span class="o">|</span><span class="n">footer</span><span class="p">,</span> <span class="n">page</span><span class="o">|</span> <span class="n">footer</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Page </span><span class="si">#{</span><span class="n">page</span><span class="p">.</span><span class="nf">number</span><span class="si">}</span><span class="s2"> of </span><span class="si">#{</span><span class="n">page</span><span class="p">.</span><span class="nf">total</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">8</span><span class="p">,</span> <span class="ss">align: :center</span> <span class="p">}</span>
 <span class="mi">6</span><span class="p">.</span><span class="nf">times</span> <span class="p">{</span> <span class="o">|</span><span class="n">index</span><span class="o">|</span> <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Paragraph </span><span class="si">#{</span><span class="n">index</span> <span class="o">+</span> <span class="mi">1</span><span class="si">}</span><span class="s2">"</span> <span class="p">}</span></code></pre>
-          <div class="reference-pages"><img src="reference/header-3ff40e3719-1.png" width="180" height="126" alt="Page 1 the example draws" loading="lazy"><img src="reference/header-3ff40e3719-2.png" width="180" height="126" alt="Page 2 the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/header-20bc8474aa-1.png" width="180" height="126" alt="Page 1 of 2: Example SAS at the top, paragraphs 1 to 3, Page 1 of 2 at the bottom" loading="lazy"><img src="reference/header-20bc8474aa-2.png" width="180" height="126" alt="Page 2 of 2: Example SAS at the top, paragraphs 4 to 6, Page 2 of 2 at the bottom" loading="lazy"></div>
         </div>
       </article>
       <article id="canvas" class="reference-entry">
-        <h3 class="reference-signature"><code>document.canvas</code><br><code>canvas.line(from, to, **stroke)</code><br><code>canvas.rectangle(top_left, width, height, **stroke)</code></h3>
+        <h3 class="reference-signature"><code>document.canvas { |canvas| … }</code><br><code>canvas.line(from, to, **stroke)</code><br><code>canvas.rectangle(top_left, width, height, **stroke)</code></h3>
         <p>Lines and rectangles at fixed places on the current page, out of the flow: points are [x, y] from the page’s bottom left corner. What it draws decorates the page, an artifact in a tagged document. <a href="guide.html#from-prawn">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Strokes</dt><dd><code>line_width</code> <code>color</code> <code>dash</code> <code>opacity</code></dd>
@@ -271,7 +271,7 @@
   <span class="n">canvas</span><span class="p">.</span><span class="nf">line</span> <span class="p">[</span><span class="mi">18</span><span class="p">,</span> <span class="mi">40</span><span class="p">],</span> <span class="p">[</span><span class="mi">342</span><span class="p">,</span> <span class="mi">40</span><span class="p">],</span> <span class="ss">line_width: </span><span class="mf">0.5</span><span class="p">,</span> <span class="ss">color: </span><span class="s2">"999999"</span>
   <span class="n">canvas</span><span class="p">.</span><span class="nf">rectangle</span> <span class="p">[</span><span class="mi">18</span><span class="p">,</span> <span class="mi">30</span><span class="p">],</span> <span class="mi">120</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="ss">dash: </span><span class="p">[</span><span class="mi">3</span><span class="p">,</span> <span class="mi">2</span><span class="p">]</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/canvas-97ce79b258.png" width="360" height="76" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/canvas-cc81c719f5.png" width="360" height="76" alt="A thin grey line across the page, a dashed rectangle under it" loading="lazy"></div>
         </div>
       </article>
     </section>
@@ -279,7 +279,7 @@
     <section id="boxes" aria-labelledby="boxes-title">
       <h2 id="boxes-title">Tables, images and codes</h2>
       <article id="table" class="reference-entry">
-        <h3 class="reference-signature"><code>document.table(rows, **options, &amp;styling)</code><br><code>container.table(rows, **options, &amp;styling)</code></h3>
+        <h3 class="reference-signature"><code>document.table(rows, **options) { |table| … }</code><br><code>container.table(rows, **options) { |table| … }</code></h3>
         <p>A table with named columns, over rows that are hashes or objects answering those names. It runs over pages with its header repeated; the block receives the <code>Prawn::Table</code> for spans and single cells. <a href="guide.html#tables">More in the guide</a>.</p>
         <dl class="reference-options">
           <dt>Options</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>role</code> <code>alt</code> <code>lang</code> <code>columns</code> <code>header</code> <code>stripes</code> <code>cell</code></dd>
@@ -291,7 +291,7 @@
 <pre><code class="language-ruby"><span class="n">lines</span> <span class="o">=</span> <span class="p">[{</span><span class="ss">sku: </span><span class="s2">"A-1"</span><span class="p">,</span> <span class="ss">description: </span><span class="s2">"Post"</span><span class="p">,</span> <span class="ss">quantity: </span><span class="mi">2</span><span class="p">},</span> <span class="p">{</span><span class="ss">sku: </span><span class="s2">"B-2"</span><span class="p">,</span> <span class="ss">description: </span><span class="s2">"Book"</span><span class="p">,</span> <span class="ss">quantity: </span><span class="mi">1</span><span class="p">}]</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">table</span><span class="p">(</span><span class="n">lines</span><span class="p">,</span> <span class="ss">columns: </span><span class="p">{</span><span class="ss">sku: </span><span class="p">{</span><span class="ss">title: </span><span class="s2">"SKU"</span><span class="p">},</span> <span class="ss">description: </span><span class="p">{},</span> <span class="ss">quantity: </span><span class="p">{</span><span class="ss">title: </span><span class="s2">"Qty"</span><span class="p">,</span> <span class="ss">align: :right</span><span class="p">}},</span>
   <span class="ss">stripes: </span><span class="sx">%w[ffffff f3f3f3]</span><span class="p">,</span> <span class="ss">cell: </span><span class="p">{</span><span class="ss">padding: </span><span class="mi">4</span><span class="p">})</span></code></pre>
-          <div class="reference-pages"><img src="reference/table-3da840351e.png" width="360" height="106" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/table-2acd7879b5.png" width="360" height="106" alt="A table of SKU, Description and Qty with two rows, the second shaded" loading="lazy"></div>
         </div>
       </article>
       <article id="image" class="reference-entry">
@@ -302,7 +302,7 @@
         </dl>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">image</span> <span class="s2">"letterhead.jpg"</span><span class="p">,</span> <span class="ss">height: </span><span class="mi">60</span><span class="p">,</span> <span class="ss">alt: </span><span class="s2">"Example Inc. letterhead"</span></code></pre>
-          <div class="reference-pages"><img src="reference/image-518704743e.png" width="360" height="96" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/image-40d9c4b079.png" width="360" height="96" alt="The letterhead image, 60 points high" loading="lazy"></div>
         </div>
       </article>
       <article id="svg" class="reference-entry">
@@ -314,7 +314,7 @@
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">svg</span> <span class="s1">'&lt;svg viewBox="0 0 40 20"&gt;&lt;circle cx="10" cy="10" r="9" fill="#c2361b"/&gt;&lt;rect x="22" y="2" width="16" height="16" fill="#213058"/&gt;&lt;/svg&gt;'</span><span class="p">,</span>
   <span class="ss">height: </span><span class="mi">40</span><span class="p">,</span> <span class="ss">alt: </span><span class="s2">"A red circle and a blue square"</span></code></pre>
-          <div class="reference-pages"><img src="reference/svg-28633a9534.png" width="360" height="86" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/svg-7d893cc649.png" width="360" height="86" alt="A red circle and a blue square" loading="lazy"></div>
         </div>
       </article>
       <article id="pdf-page" class="reference-entry">
@@ -328,7 +328,7 @@
   <span class="n">label</span><span class="p">.</span><span class="nf">stack</span><span class="p">(</span><span class="ss">height: </span><span class="mi">120</span><span class="p">,</span> <span class="ss">padding: </span><span class="mi">12</span><span class="p">,</span> <span class="ss">border_width: </span><span class="mi">2</span><span class="p">)</span> <span class="p">{</span> <span class="o">|</span><span class="n">box</span><span class="o">|</span> <span class="n">box</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Shipping label"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">24</span> <span class="p">}</span>
 <span class="k">end</span><span class="p">.</span><span class="nf">to_s</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">pdf_page</span> <span class="n">label</span><span class="p">,</span> <span class="ss">width: </span><span class="mi">144</span><span class="p">,</span> <span class="ss">alt: </span><span class="s2">"The shipping label"</span></code></pre>
-          <div class="reference-pages"><img src="reference/pdf-page-b2e65a5421.png" width="360" height="112" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/pdf-page-eeeebf3fef.png" width="360" height="112" alt="The shipping label in its black frame, at half its size" loading="lazy"></div>
         </div>
       </article>
       <article id="qr-code" class="reference-entry">
@@ -342,7 +342,7 @@
   <span class="n">row</span><span class="p">.</span><span class="nf">qr_code</span> <span class="s2">"https://example.com/pay/INV-2026-0001"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">72</span><span class="p">,</span> <span class="ss">level: :h</span><span class="p">,</span> <span class="ss">width: </span><span class="mi">72</span>
   <span class="n">row</span><span class="p">.</span><span class="nf">data_matrix</span> <span class="s2">"alice@example.com"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">48</span><span class="p">,</span> <span class="ss">width: </span><span class="mi">48</span>
 <span class="k">end</span></code></pre>
-          <div class="reference-pages"><img src="reference/qr-code-b7118f1e64.png" width="360" height="108" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/qr-code-f22b4ece3f.png" width="360" height="108" alt="A QR code and a DataMatrix side by side" loading="lazy"></div>
         </div>
       </article>
       <article id="barcode" class="reference-entry">
@@ -353,7 +353,7 @@
         </dl>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">barcode</span> <span class="s2">"4006381333931"</span><span class="p">,</span> <span class="ss">type: :ean13</span><span class="p">,</span> <span class="ss">height: </span><span class="mi">40</span><span class="p">,</span> <span class="ss">text: </span><span class="kp">true</span></code></pre>
-          <div class="reference-pages"><img src="reference/barcode-d8a4bf6947.png" width="360" height="106" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/barcode-92a5bab3de.png" width="360" height="106" alt="An EAN-13 barcode with 4006381333931 under its bars" loading="lazy"></div>
         </div>
       </article>
     </section>
@@ -366,7 +366,7 @@
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">brand</span> <span class="o">=</span> <span class="n">document</span><span class="p">.</span><span class="nf">spot_color</span><span class="p">(</span><span class="s2">"PANTONE 185 C"</span><span class="p">,</span> <span class="ss">cmyk: </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">91</span><span class="p">,</span> <span class="mi">76</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">stack</span><span class="p">(</span><span class="ss">padding: </span><span class="mi">8</span><span class="p">,</span> <span class="ss">background: </span><span class="n">brand</span><span class="p">)</span> <span class="p">{</span> <span class="o">|</span><span class="n">band</span><span class="o">|</span> <span class="n">band</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Printed in one ink"</span><span class="p">,</span> <span class="ss">color: </span><span class="s2">"ffffff"</span> <span class="p">}</span></code></pre>
-          <div class="reference-pages"><img src="reference/spot-color-23082cbfe2.png" width="360" height="76" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/spot-color-a9500c76fb.png" width="360" height="76" alt="Printed in one ink, in white on a red band" loading="lazy"></div>
         </div>
       </article>
     </section>
@@ -383,7 +383,7 @@
   <span class="n">radio_buttons</span> <span class="s2">"size"</span><span class="p">,</span> <span class="ss">buttons: </span><span class="p">{</span><span class="s2">"s"</span> <span class="o">=&gt;</span> <span class="p">[</span><span class="mi">30</span><span class="p">,</span> <span class="mi">26</span><span class="p">],</span> <span class="s2">"m"</span> <span class="o">=&gt;</span> <span class="p">[</span><span class="mi">50</span><span class="p">,</span> <span class="mi">26</span><span class="p">]},</span> <span class="ss">selected: </span><span class="s2">"m"</span>
   <span class="n">choice_field</span> <span class="s2">"country"</span><span class="p">,</span> <span class="ss">at: </span><span class="p">[</span><span class="mi">80</span><span class="p">,</span> <span class="mi">26</span><span class="p">],</span> <span class="ss">width: </span><span class="mi">120</span><span class="p">,</span> <span class="ss">height: </span><span class="mi">20</span><span class="p">,</span> <span class="ss">options: </span><span class="sx">%w[France Belgium]</span><span class="p">,</span> <span class="ss">value: </span><span class="s2">"France"</span>
 <span class="k">end</span><span class="p">.</span><span class="nf">render</span></code></pre>
-          <div class="reference-pages"><img src="reference/form-fields-9e63912c1e.png" width="360" height="90" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/form-fields-382f43dc90.png" width="360" height="90" alt="A text field holding Alice Martin, a ticked check box, two radio buttons with the second chosen, and a field holding France" loading="lazy"></div>
         </div>
       </article>
       <article id="fill" class="reference-entry">
@@ -394,7 +394,7 @@
   <span class="n">text_field</span> <span class="s2">"name"</span><span class="p">,</span> <span class="ss">at: </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">24</span><span class="p">],</span> <span class="ss">width: </span><span class="mi">200</span><span class="p">,</span> <span class="ss">height: </span><span class="mi">20</span>
 <span class="k">end</span><span class="p">.</span><span class="nf">render</span>
 <span class="no">Gamba</span><span class="p">.</span><span class="nf">fill</span><span class="p">(</span><span class="n">form</span><span class="p">,</span> <span class="s2">"name"</span> <span class="o">=&gt;</span> <span class="s2">"Alice Martin"</span><span class="p">,</span> <span class="ss">flatten: </span><span class="kp">true</span><span class="p">)</span></code></pre>
-          <div class="reference-pages"><img src="reference/fill-e140d1d1ad.png" width="360" height="60" alt="What the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/fill-06e0b8eec6.png" width="360" height="60" alt="Alice Martin written where the field was" loading="lazy"></div>
         </div>
       </article>
       <article id="factur-x" class="reference-entry">
@@ -402,7 +402,7 @@
         <p>Embeds the CII XML of a Factur-X invoice, from a <code>Gamba::Invoice</code> or as a String, into the document, which is a PDF/A-3 one. <a href="guide.html#invoices">More in the guide</a>.</p>
       </article>
       <article id="invoice" class="reference-entry">
-        <h3 class="reference-signature"><code>invoice.from_xml(xml)</code><br><code>invoice.line_total</code><br><code>invoice.allowance_total</code><br><code>invoice.charge_total</code><br><code>invoice.tax_basis_total</code><br><code>invoice.tax_breakdown</code><br><code>invoice.tax_total</code><br><code>invoice.grand_total</code><br><code>invoice.due</code><br><code>invoice.to_xml(profile: …, rules: …)</code><br><code>invoice.violations(rules: …)</code><br><code>line.net_amount</code></h3>
+        <h3 class="reference-signature"><code>Gamba::Invoice.from_xml(xml)</code><br><code>invoice.line_total</code><br><code>invoice.allowance_total</code><br><code>invoice.charge_total</code><br><code>invoice.tax_basis_total</code><br><code>invoice.tax_breakdown</code><br><code>invoice.tax_total</code><br><code>invoice.grand_total</code><br><code>invoice.due</code><br><code>invoice.to_xml(profile: …, rules: …)</code><br><code>invoice.violations(rules: …)</code><br><code>line.net_amount</code></h3>
         <p>What an invoice says, and what follows from it: each line’s net amount, the totals and the VAT breakdown, as exact Rationals, its Factur-X XML, and the EN 16931 business rules its data breaks. <code>from_xml</code> reads the XML of a Factur-X or ZUGFeRD invoice back. <a href="guide.html#invoices">More in the guide</a>.</p>
       </article>
       <article id="sign" class="reference-entry">
@@ -421,7 +421,7 @@
   <span class="n">document</span><span class="p">.</span><span class="nf">stack</span><span class="p">(</span><span class="ss">height: </span><span class="mi">60</span><span class="p">,</span> <span class="ss">padding: </span><span class="mi">6</span><span class="p">,</span> <span class="ss">border_width: </span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span> <span class="o">|</span><span class="n">box</span><span class="o">|</span> <span class="n">box</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Label 1"</span> <span class="p">}</span>
 <span class="k">end</span><span class="p">.</span><span class="nf">to_s</span>
 <span class="no">Gamba</span><span class="p">.</span><span class="nf">combine</span><span class="p">([</span><span class="n">label</span><span class="p">,</span> <span class="p">{</span><span class="ss">pdf: </span><span class="n">label</span><span class="p">,</span> <span class="ss">rotate: </span><span class="mi">90</span><span class="p">}],</span> <span class="ss">page_size: </span><span class="p">[</span><span class="mi">144</span><span class="p">,</span> <span class="mi">144</span><span class="p">])</span></code></pre>
-          <div class="reference-pages"><img src="reference/combine-5160bd1924-1.png" width="144" height="144" alt="Page 1 the example draws" loading="lazy"><img src="reference/combine-5160bd1924-2.png" width="144" height="144" alt="Page 2 the example draws" loading="lazy"></div>
+          <div class="reference-pages"><img src="reference/combine-ca1bcab690-1.png" width="144" height="144" alt="Page 1 of 2: The label as it is, its frame and Label 1" loading="lazy"><img src="reference/combine-ca1bcab690-2.png" width="144" height="144" alt="Page 2 of 2: The same label turned a quarter clockwise" loading="lazy"></div>
         </div>
       </article>
       <article id="split" class="reference-entry">
