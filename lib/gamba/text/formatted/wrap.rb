@@ -53,7 +53,7 @@ module Gamba
             word_break = @document.tagged? && line_ends_between_words?(fragments_this_line.last, newline)
             @line_width = @line_wrap.width
             if @direction == :auto
-              fragments_this_line = bidi_fragments(fragments_this_line, word_break)
+              fragments_this_line = bidi_fragments(fragments_this_line, word_break, newline)
               @paragraph_level = nil if newline
             else
               fragments_this_line.reverse! if @direction == :rtl
@@ -75,9 +75,9 @@ module Gamba
           # direction: :auto draws a line in the order of the Unicode Bidirectional Algorithm, in a paragraph whose
           # direction is that of its first letter, aligned on that side unless told otherwise. Each fragment is cut
           # where its level changes, and the pieces run from right to left are drawn reversed, brackets mirrored.
-          def bidi_fragments(fragments, word_break)
+          def bidi_fragments(fragments, word_break, newline)
             fragments.last.word_break_after = true if word_break
-            @paragraph_level ||= bidi_paragraph_level(fragments)
+            @paragraph_level ||= bidi_paragraph_level(fragments, newline)
             @line_direction = @paragraph_level.odd? ? :rtl : :ltr
             @align = (@line_direction == :rtl) ? :right : :left if @auto_align
             texts = fragments.map(&:text)
@@ -127,9 +127,10 @@ module Gamba
           end
 
           # Rules P2 and P3 over the paragraph, from this line to its end, read once: isolates may span fragments.
-          def bidi_paragraph_level(fragments)
+          # A line ending on a newline ends its paragraph: what follows is the next one's.
+          def bidi_paragraph_level(fragments, newline)
             texts = fragments.map(&:text)
-            @arranger.unconsumed.each do |hash|
+            (newline ? [] : @arranger.unconsumed).each do |hash|
               break if hash[:text] == "\n"
 
               texts << hash[:text]

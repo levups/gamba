@@ -494,6 +494,8 @@ module Gamba
           fragments = @fragments
           # How high the rest of the paragraph is at most, once a page took its first lines.
           rest_height = nil
+          # With direction: :auto, the direction of the paragraph the rest of the text goes on with.
+          @continued_paragraph_level = nil
           loop do
             at = relative(prawn, left, cursor.y)
             # The rest fits whole: no rule can apply, and nothing needs to be wrapped twice.
@@ -523,12 +525,16 @@ module Gamba
             cursor.y -= advance(box)
             break if unprinted.empty?
 
+            @continued_paragraph_level = box.unfinished_paragraph_level
+
             # A first line takes no more than the line spacing it had below the line before it.
             rest_height = probe.height - height
             fragments = unprinted
             cursor.next_page
           end
         end
+      ensure
+        @continued_paragraph_level = nil
       end
 
       # A page can start with this paragraph's first `orphans` lines, or with all of it when it is shorter. A trimmed
@@ -703,7 +709,7 @@ module Gamba
         line_pitch = @line_height ? {leading: line_height_leading(prawn, size)} : {}
         sized = size ? {size:} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
-          **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback)
+          **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback).tap { _1.continued_paragraph_level = @continued_paragraph_level }
       end
 
       # With overflow: :shrink_to_line, the size at which none of its lines wraps at this width, half a point at a
