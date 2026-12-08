@@ -125,7 +125,7 @@ module Gamba
     # Gamba: the root of an SVG, checked before anything walks it: the document's own, and every SVG it loads with
     # <use> or <image>. REXML's limits on entity expansion raise a bare RuntimeError.
     def self.parse(data)
-      root = REXML::Document.new(data).root
+      root = Prawn::SVG::XMLParser.parse(data).root
       check_tree!(root) if root
       root
     rescue REXML::ParseException

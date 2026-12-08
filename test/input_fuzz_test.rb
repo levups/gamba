@@ -2,11 +2,13 @@
 
 require_relative "test_helper"
 require_relative "support/corrupt_inputs"
+require_relative "support/rexml_trees"
 require "gamba/prawn"
+require "gamba/svg"
 require "timeout"
 require "open3"
 
-# Images, fonts, PDFs and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
+# Images, fonts, PDFs, SVGs and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
 # inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
 class InputFuzzTest < Minitest::Test
   SEED = Integer(ENV.fetch("INPUT_FUZZ_SEED", "20261102"))
@@ -84,6 +86,26 @@ class InputFuzzTest < Minitest::Test
       stylesheet = corrupter.corrupt(stylesheets.sample(random: picker)).force_encoding(Encoding::UTF_8).scrub(" ").tr(XML_FORBIDDEN, " ")
       failure = attempt { draw_svg(stylesheet) }
       "case #{index}: #{failure}" if failure
+    end
+    assert_empty failures, "seed #{SEED}"
+  end
+
+  # prawn-svg's samples, corrupted: Prawn::SVG::XMLParser parses each as REXML does, and each draws or fails with
+  # InvalidSVGData.
+  def test_corrupted_svg_documents_parse_as_rexml_does_and_render_cleanly
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(SVG_DIRECTORY)
+
+    samples = Dir["#{SVG_DIRECTORY}/sample_svg/*.svg"].sort
+    corrupter = CorruptInputs.new(SEED)
+    picker = Random.new(SEED)
+    expected = EXPECTED_ERRORS + [Prawn::SVG::Document::InvalidSVGData]
+    failures = CASES.times.filter_map do |index|
+      sample = samples.sample(random: picker)
+      data = corrupter.corrupt(File.binread(sample))
+      next "case #{index} from #{File.basename(sample)}: parsed unlike REXML" unless RexmlTrees.outcome { REXML::Document.new(data) } == RexmlTrees.outcome { Prawn::SVG::XMLParser.parse(data) }
+
+      _, failure = outcome(refusals: [], expected:) { Prawn::Document.new { svg data, enable_file_requests_with_root: SVG_DIRECTORY }.render }
+      "case #{index} from #{File.basename(sample)}: #{failure}" if failure.is_a?(String)
     end
     assert_empty failures, "seed #{SEED}"
   end

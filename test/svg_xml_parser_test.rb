@@ -1,0 +1,129 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require_relative "support/rexml_trees"
+require "gamba/svg"
+
+# Prawn::SVG::XMLParser against REXML::Document.new: the same tree, node for node, or the same error, on prawn-svg's
+# samples, on the forms each branch of the parser takes or leaves to REXML, and on samples mutated from a seed.
+# XML_FUZZ_SEED and XML_FUZZ_CASES choose them.
+class SvgXmlParserTest < Minitest::Test
+  Parser = Gamba::Prawn::SVG::XMLParser
+  SEED = Integer(ENV.fetch("XML_FUZZ_SEED", "20261208"))
+  CASES = Integer(ENV.fetch("XML_FUZZ_CASES", "400"))
+  SAMPLES = Dir[File.join(Oracle::ROOT, "corpus/cache/prawn-svg/spec/sample_svg/*.svg")].sort
+  SVG = %(<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">)
+  # Pieces of XML that move a mutated document from one branch of the parser to another.
+  PIECES = [
+    "<", ">", "&", "&amp;", "&#0;", "&#x41;", "&post;", '"', "'", "/", "=", " ", "\f", "\t", "\r", "\r\n", "é", "\u0000",
+    "<!--", "-->", "<![CDATA[", "]]>", "<?", "?>", "<!", "x:", "xml:", "xlink:", "xmlns:", "xmlns:x='u'", " x:a='1'", " a='2'", "</g>", "<g>", "<g/>",
+    "<!DOCTYPE svg>", %(<!DOCTYPE svg SYSTEM "a.dtd">), "PUBLIC", "<?xml version='1.0'?>", "<?post alice?>", "\uFEFF", "\xFF".b
+  ].freeze
+
+  FORMS = {
+    "plain" => "#{SVG}<g id='a' class=\"b\"><rect width='1'/>Alice &amp; Bob</g></svg>",
+    "declaration" => %(<?xml version="1.0" encoding="utf-8" standalone="no"?>\n#{SVG}</svg>),
+    "declaration without encoding" => "<?xml version='1.1' standalone='yes' ?>#{SVG}</svg>",
+    "declaration in upper case" => %(<?XML version="1.0"?>#{SVG}</svg>),
+    "declaration in another encoding" => %(<?xml version="1.0" encoding="ISO-8859-1"?>#{SVG}</svg>),
+    "declaration standing alone wrongly" => %(<?xml version="1.0" standalone="maybe"?>#{SVG}</svg>),
+    "declaration not first" => %(\n<?xml version="1.0"?>#{SVG}</svg>),
+    "public doctype" => %(<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<!-- a -->\n#{SVG}</svg>),
+    "system doctype" => %(<!DOCTYPE svg SYSTEM "svg.dtd">#{SVG}</svg>),
+    "bare doctype" => %(<!DOCTYPE svg >#{SVG}</svg>),
+    "doctype with a bad public id" => %(<!DOCTYPE svg PUBLIC "{bad}" "svg.dtd">#{SVG}</svg>),
+    "doctype with only a public id" => %(<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN">#{SVG}</svg>),
+    "doctype with entities" => %(<!DOCTYPE svg [<!ENTITY post "Alice's post">]>#{SVG}<text title="&post;">&post;</text></svg>),
+    "doctype after the root" => %(#{SVG}</svg><!DOCTYPE svg>),
+    "two doctypes" => %(<!DOCTYPE svg><!DOCTYPE svg>#{SVG}</svg>),
+    "instructions and comments" => %(<?xml-stylesheet href="a.css"?><!-- one -->\n<?empty?>#{SVG}<?inside  x ?><!-- two --></svg><!-- after -->\n),
+    "bad comment" => "#{SVG}<!-- a -- b --></svg>",
+    "cdata" => "#{SVG}<style><![CDATA[rect { fill: red } /* <g> */]]></style></svg>",
+    "cdata outside the root" => "<![CDATA[x]]>#{SVG}</svg>",
+    "line endings" => %(#{SVG}\r\n<text x="1\r\n2">a\rb\r\nc</text></svg>),
+    "single quotes holding double ones" => %(#{SVG}<text font-family='"Alice"'>x</text></svg>),
+    "spaces around equals" => %(#{SVG}<rect width = "1"\n\theight\t=\t'2' /></svg>),
+    "form feed" => %(#{SVG}<rect\fwidth="1"/></svg>),
+    "attributes without spaces" => %(#{SVG}<rect width="1"height="2"/></svg>),
+    "undeclared prefix" => "#{SVG}<x:rect/></svg>",
+    "undeclared attribute prefix" => %(#{SVG}<rect x:width="1"/></svg>),
+    "xml prefix" => %(#{SVG}<text xml:space="preserve" xml:lang="en">a  b</text></svg>),
+    "xml element prefix" => %(#{SVG}<xml:g/></svg>),
+    "prefix declared on the element" => %(#{SVG}<x:g xmlns:x="https://example.com/x" x:a="1"/></svg>),
+    "prefix out of scope" => %(#{SVG}<g xmlns:x="https://example.com/x"/><x:g/></svg>),
+    "binding xml" => %(#{SVG}<g xmlns:xml="https://example.com/"/></svg>),
+    "binding xmlns" => %(#{SVG}<g xmlns:xmlns="https://example.com/"/></svg>),
+    "one name in one namespace" => %(#{SVG}<g xmlns:a="https://example.com/" xmlns:b="https://example.com/" a:x="1" b:x="2"/></svg>),
+    "prefix declared after its use" => %(<svg x:a="1" a="2" xmlns:x="https://example.com/"/>),
+    "prefix declared after its use, second" => %(<svg a="2" x:a="1" xmlns:x="https://example.com/"/>),
+    "non-ASCII names" => %(<svg xmlns="http://www.w3.org/2000/svg"><café été="1"/><gé:a xmlns:gé="https://example.com/"/></svg>),
+    "duplicate attribute" => %(#{SVG}<rect width="1" width="2"/></svg>),
+    "character references" => %(#{SVG}<text title="&lt;&#65;&#x42;&quot;">&gt;&amp;&#233;</text></svg>),
+    "undeclared and illegal references" => %(#{SVG}<text title="&post;">&post;&#0;</text></svg>),
+    "illegal character" => "#{SVG}<text>\u0001</text></svg>",
+    "less-than in an attribute" => %(#{SVG}<text title="a<b"/></svg>),
+    "unclosed" => "#{SVG}<g></svg>",
+    "mismatched" => "#{SVG}<g></h></svg>",
+    "end tag with spaces" => "#{SVG}<g></g \n></svg>",
+    "extra root" => "#{SVG}</svg><svg/>",
+    "text outside the root" => "#{SVG}</svg>post",
+    "no root" => "<!-- only -->",
+    "empty" => "",
+    "truncated" => %(#{SVG}<rect width="1),
+    "name with three parts" => "#{SVG}<a:b:c/></svg>",
+    "byte order mark" => "\uFEFF#{SVG}</svg>",
+    "binary" => "#{SVG}<text>café</text></svg>".b,
+    "invalid UTF-8" => "#{SVG}<text>\xFF</text></svg>".b,
+    "ISO-8859-1 string" => "#{SVG}<text>café</text></svg>".encode("ISO-8859-1"),
+    "UTF-16 string" => "#{SVG}</svg>".encode("UTF-16LE")
+  }.freeze
+
+  def test_each_form_parses_as_rexml_parses_it
+    FORMS.each do |name, data|
+      assert_equal RexmlTrees.outcome { REXML::Document.new(data) }, RexmlTrees.outcome { Parser.parse(data) }, name
+    end
+  end
+
+  def test_an_io_parses_as_rexml_parses_it
+    data = "#{SVG}<rect/></svg>"
+    assert_equal RexmlTrees.outcome { REXML::Document.new(StringIO.new(data)) }, RexmlTrees.outcome { Parser.parse(StringIO.new(data)) }
+  end
+
+  def test_the_samples_parse_as_rexml_parses_them
+    skip CORPUS_MISSING_MESSAGE if SAMPLES.empty?
+
+    SAMPLES.each do |path|
+      data = File.binread(path)
+      assert_equal RexmlTrees.outcome { REXML::Document.new(data) }, RexmlTrees.outcome { Parser.parse(data) }, path
+    end
+  end
+
+  def test_mutated_samples_parse_as_rexml_parses_them
+    skip CORPUS_MISSING_MESSAGE if SAMPLES.empty?
+
+    random = Random.new(SEED)
+    samples = SAMPLES.map { File.binread(_1) }
+    differences = CASES.times.filter_map do |index|
+      data = mutate(samples.sample(random:), random)
+      expected = RexmlTrees.outcome { REXML::Document.new(data) }
+      "case #{index}: #{data.inspect[0, 200]}" unless expected == RexmlTrees.outcome { Parser.parse(data) }
+    end
+    assert_empty differences, "seed #{SEED}"
+  end
+
+  private
+
+  def mutate(data, random)
+    data = data.byteslice(0, random.rand(200..3000)) if random.rand < 0.3
+    random.rand(1..4).times do
+      position = random.rand(data.bytesize + 1)
+      piece = PIECES.sample(random:).b
+      data = case random.rand(3)
+      when 0 then data.byteslice(0, position) + piece + data.byteslice(position..)
+      when 1 then data.byteslice(0, position) + data.byteslice((position + random.rand(1..5))..).to_s
+      else data.byteslice(0, position) + piece + data.byteslice((position + 1)..).to_s
+      end
+    end
+    (random.rand < 0.5) ? data.force_encoding(Encoding::UTF_8) : data
+  end
+end
