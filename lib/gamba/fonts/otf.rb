@@ -8,8 +8,11 @@ module Gamba
       class OTF < TTF
         def encode_text(text, options = {})
           text = text.chomp
+          clusters = arabic_clusters(text, options[:shaping])
           runs =
-            if @layout
+            if clusters
+              Array(cluster_runs(clusters, options[:kerning]))
+            elsif @layout
               Array(shaped_runs(text, options[:kerning]))
             elsif options[:kerning]
               kern(text).map { |run| run.is_a?(Numeric) ? run : glyph_string(run) }

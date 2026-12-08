@@ -16,7 +16,7 @@ module Gamba
             initialize_wrap(array)
             loop do
               @line_wrap.wrap_line(document: @document, kerning: @kerning, width: available_width, arranger: @arranger,
-                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?)
+                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, shaping: @arranger.shaping)
               break unless enough_height_for_this_line?
 
               move_baseline_down
@@ -51,6 +51,7 @@ module Gamba
             accumulated_width = 0
             drawn_fragments = []
             word_break = @document.tagged? && line_ends_between_words?(fragments_this_line.last, newline)
+            @line_width = @line_wrap.width
             if @direction == :auto
               fragments_this_line = bidi_fragments(fragments_this_line, word_break)
               @paragraph_level = nil if newline
@@ -60,7 +61,7 @@ module Gamba
             end
             fragments_this_line.each do |fragment|
               fragment.default_direction = @direction
-              drawn_fragment = [fragment, accumulated_width, @line_wrap.width, word_spacing]
+              drawn_fragment = [fragment, accumulated_width, @line_width, word_spacing]
               format_and_draw_fragment(*drawn_fragment)
               drawn_fragments << drawn_fragment if @laid_out_lines
               accumulated_width += fragment.width
@@ -95,16 +96,34 @@ module Gamba
               end
               offset += length
             end
-            Bidi.visual_order(pieces.map(&:last)).map do |index|
+            joined_width_by_fragment = {}
+            ordered = Bidi.visual_order(pieces.map(&:last)).map do |index|
               fragment, start, length, level = pieces[index]
               next fragment if level.even? && length == fragment.text.length
 
               piece = Fragment.new(level.odd? ? Bidi.mirror(line[start, length].reverse) : line[start, length],
                 fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
               piece.word_break_after = word_break && index == pieces.size - 1
+              piece.shaping = level.odd? ? right_to_left_shaping(line, start, length) : fragment.shaping
               @arranger.measure(piece)
+              if Gamba::TrueType::ArabicShaping.joins?(fragment.text.codepoints)
+                joined_width_by_fragment[fragment] = joined_width_by_fragment.fetch(fragment, 0) + piece.width
+              end
               piece
             end
+            # Wrapping measured each fragment's letters apart from those of its neighbours: the line aligns on the
+            # width its joined letters take.
+            joined_width_by_fragment.each do |fragment, width|
+              @line_width += width - (fragment.width - (fragment.word_spacing * fragment.space_count))
+            end
+            ordered
+          end
+
+          # A right-to-left piece comes reversed, and its first and last letters join the letters around it, in other
+          # fragments too.
+          def right_to_left_shaping(line, start, length)
+            before, after = Gamba::TrueType::ArabicShaping.context(line, start, length)
+            Gamba::TrueType::ArabicShaping::Run.new(reversed: true, before:, after:)
           end
 
           # Rules P2 and P3 over the rest of the paragraph: its first strong letter, on this line or the next ones.
@@ -150,6 +169,7 @@ module Gamba
           def initialize_wrap(array)
             @text = nil
             @arranger.format_array = array
+            @arranger.shaping = (Gamba::TrueType::ArabicShaping::LOGICAL if @direction == :auto)
             @line_height = 0
             @descender = 0
             @ascender = 0

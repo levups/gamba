@@ -163,7 +163,7 @@ module Gamba
           def initialize_line(options)
             @document = options[:document]
             # Shared by every word measured on the line: passing kerning: to each call built a hash per word.
-            @width_options = {kerning: options[:kerning]}
+            @width_options = {kerning: options[:kerning], shaping: options[:shaping]}
             @width = options[:width]
             @disable_wrap_by_char = options[:disable_wrap_by_char]
             @hyphenated = options[:hyphenated]

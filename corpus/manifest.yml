@@ -17,7 +17,8 @@ prawn-svg:
   commit: db5455bd5714320ab4355c882a43dc9bd63eea26 # v0.40.4
   keep: [spec]
 # Unicode 15.0.0, the version Ruby 3.3 and 3.4 use: the bidirectional algorithm's conformance tests, and the data
-# script/build_bidi_data.rb writes data/unicode/bidi.txt from. Each file is checked against its SHA-256.
+# script/build_bidi_data.rb and script/build_joining_data.rb write data/unicode from. Each file is checked against
+# its SHA-256.
 unicode:
   url: https://www.unicode.org/Public/15.0.0/ucd/
   files:
@@ -26,3 +27,4 @@ unicode:
     BidiBrackets.txt: 333ae1e99db0504ca8a046a07dc45b5e7aa91869c685e6bf955ebe674804827a
     BidiMirroring.txt: b4b9e1d87d8ea273613880de9d2b2f0b0b696244b42152bfa0a3106e7d983a20
     extracted/DerivedBidiClass.txt: 4841f2090c2dbc592d3ce43bb74c2191b3da50fb9a0d00274f1448c202851b02
+    extracted/DerivedJoiningType.txt: c4870b11e2b8b7d0eb70b99ce85608e5c28a399efa316cca97238a58ae160e5e

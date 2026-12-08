@@ -7,7 +7,7 @@ module Gamba
     # the next ones take 223 characters each, from code 33. Every subset holds the space at 32, for word spacing: like
     # TTFunk, a space stays in the subset of the character before it.
     class SimpleSubsets
-      Subset = Struct.new(:code_by_cluster, :glyph_by_code, :next_code) do
+      Subset = Struct.new(:code_by_cluster, :glyph_by_code, :next_code, :codes_by_code) do
         def full?
           next_code > 255
         end
@@ -20,7 +20,7 @@ module Gamba
       def initialize(glyph_for_cluster)
         @glyph_for_cluster = glyph_for_cluster
         @location_by_cluster = {}
-        @subsets = [Subset.new({SPACE => SPACE}, {SPACE => glyph_for_cluster.call([SPACE])}, nil)]
+        @subsets = [Subset.new({SPACE => SPACE}, {SPACE => glyph_for_cluster.call([SPACE])}, nil, {SPACE => SPACE_CLUSTER})]
       end
 
       def size
@@ -38,12 +38,13 @@ module Gamba
         parts
       end
 
-      # Adds one cluster's code to parts: [[subset index, bytes], …].
-      def append_cluster(parts, glyph, codes)
+      # Adds one cluster's code to parts: [[subset index, bytes], …]. A glyph other than the one the cmap gives its
+      # characters, such as an Arabic letter's joining form, takes a key of its own.
+      def append_cluster(parts, glyph, codes, key = codes)
         if !parts.empty? && (codes == SPACE || codes == SPACE_CLUSTER) && glyph == @subsets[0].glyph_by_code[SPACE]
           parts.last[1] << SPACE
         else
-          append(parts, *(@location_by_cluster[codes] ||= code_for([glyph, codes])))
+          append(parts, *(@location_by_cluster[key] ||= code_for([glyph, codes], key)))
         end
       end
 
@@ -74,12 +75,14 @@ module Gamba
         end
       end
 
-      def code_for(cluster)
+      def code_for(cluster, key = cluster[1])
         glyph, codes = cluster
-        key = codes
-        mac_roman = mac_roman_code(codes)
+        mac_roman = mac_roman_code(codes) if key.equal?(codes)
         if mac_roman
-          @subsets[0].code_by_cluster[key] ||= mac_roman.tap { @subsets[0].glyph_by_code[mac_roman] = glyph }
+          @subsets[0].code_by_cluster[key] ||= mac_roman.tap do
+            @subsets[0].glyph_by_code[mac_roman] = glyph
+            @subsets[0].codes_by_code[mac_roman] = Array(codes)
+          end
           return [0, mac_roman]
         end
 
@@ -88,13 +91,14 @@ module Gamba
           return [index, code] if code
         end
         subset_index = @subsets.rindex { |subset| subset.next_code && !subset.full? } || begin
-          @subsets << Subset.new({[SPACE] => SPACE, SPACE => SPACE}, {SPACE => @glyph_for_cluster.call([SPACE])}, FIRST_FREE_CODE)
+          @subsets << Subset.new({[SPACE] => SPACE, SPACE => SPACE}, {SPACE => @glyph_for_cluster.call([SPACE])}, FIRST_FREE_CODE, {SPACE => SPACE_CLUSTER})
           @subsets.size - 1
         end
         subset = @subsets[subset_index]
         code = subset.next_code
         subset.code_by_cluster[key] = code
         subset.glyph_by_code[code] = glyph
+        subset.codes_by_code[code] = Array(codes)
         subset.next_code += 1
         [subset_index, code]
       end

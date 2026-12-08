@@ -88,7 +88,7 @@ module Gamba
           text.encode(::Encoding::UTF_8)
         end
 
-        def character_count(string)
+        def character_count(string, _shaping = nil)
           string.length
         end
 

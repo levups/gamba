@@ -174,7 +174,7 @@ module Gamba
               if @draw_text_callback
                 @draw_text_callback.call(fragment.text, at: [x, y], kerning: @kerning)
               else
-                @document.draw_text!(text_with_word_break(fragment), at: [x, y], kerning: @kerning)
+                @document.draw_text!(text_with_word_break(fragment), at: [x, y], kerning: @kerning, shaping: fragment.shaping)
               end
             end
             draw_fragment_overlays(fragment)

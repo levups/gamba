@@ -25,7 +25,7 @@ module Gamba
           SCRIPT_SIZE_RATIO = 0.583
 
           attr_reader :max_line_height, :max_descender, :max_ascender, :finalized, :unconsumed, :fragments, :current_format_state
-          attr_accessor :consumed
+          attr_accessor :consumed, :shaping
 
           def initialize(document, options = {})
             @document = document
@@ -62,6 +62,7 @@ module Gamba
             @fragments = []
             @consumed.each do |hash|
               fragment = Fragment.new(hash[:text], hash.except(:text), @document)
+              fragment.shaping = @shaping
               @fragments << fragment
               measure(fragment)
               @max_line_height = [@max_line_height, fragment.line_height].compact.max
@@ -184,7 +185,7 @@ module Gamba
 
           def measure(fragment)
             apply_font_settings(fragment) do
-              fragment.width = @document.width_of(fragment.text, kerning: @kerning)
+              fragment.width = @document.width_of(fragment.text, kerning: @kerning, shaping: fragment.shaping)
               fragment.line_height = @document.font.height
               fragment.descender = @document.font.descender
               fragment.ascender = @document.font.ascender

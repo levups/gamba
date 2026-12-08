@@ -142,7 +142,7 @@ text "Typographers have long known that hyphenation evens the spacing of justifi
 
 Right-to-left text in the order of the Unicode Bidirectional Algorithm, where Prawn's `text_direction: :rtl`
 reverses each line: Hebrew or Arabic mixed with digits and Latin words reads as written, each paragraph aligned on
-the side of its first letter:
+the side of its first letter, and Arabic letters joined through the font's own forms and ligatures:
 
 ```ruby
 text "שלום (עולם) 123 ok!", direction: :auto

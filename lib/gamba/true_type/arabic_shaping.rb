@@ -1,0 +1,394 @@
+# frozen_string_literal: true
+
+module Gamba
+  module TrueType
+    # Arabic joining without HarfBuzz: each letter's form from its joining type (Unicode chapter 9.2, over
+    # data/unicode/joining.txt), then the font's GSUB features for the arab script in HarfBuzz's order: isol, fina,
+    # medi and init on the letters of that form, then rlig and liga. Only single (type 1) and ligature (type 4)
+    # substitutions: a font needing others for its forms or rlig gets no instance, and draws isolated letters.
+    class ArabicShaping
+      DATA_FILE = ::File.join(Prawn::DATADIR, "unicode", "joining.txt")
+      LOAD_LOCK = Mutex.new
+      FORM_FEATURES = %w[isol fina medi init].freeze
+      LIGATURE_STAGES = [%w[rlig], %w[liga]].freeze
+      REQUIRED_FEATURES = %w[isol fina medi init rlig].freeze
+      SCRIPT = "arab"
+      SINGLE_SUBSTITUTION = 1
+      LIGATURE_SUBSTITUTION = 4
+      EXTENSION_SUBSTITUTION = 7
+      # LookupFlag bits and GDEF glyph classes, OpenType specification, "OpenType Layout Common Table Formats".
+      IGNORE_BASE_GLYPHS = 0x0002
+      IGNORE_LIGATURES = 0x0004
+      IGNORE_MARKS = 0x0008
+      USE_MARK_FILTERING_SET = 0x0010
+      BASE_GLYPH = 1
+      LIGATURE_GLYPH = 2
+      MARK_GLYPH = 3
+      # The harakat and the superscript alef by HarfBuzz's modified combining class: Unicode's, but the shadda's 33
+      # moved before the fathatan's 27, for fonts whose ligatures start with it.
+      COMBINING_CLASS_BY_HARAKA = {
+        0x064B => 28, 0x064C => 29, 0x064D => 30, 0x064E => 31, 0x064F => 32, 0x0650 => 33, 0x0651 => 27, 0x0652 => 34, 0x0670 => 35
+      }.freeze
+
+      # A GSUB or GDEF table whose offsets point outside it: the font draws isolated letters.
+      class MalformedTable < StandardError; end
+
+      Lookup = Struct.new(:type, :flag, :mark_set, :substitutes)
+
+      # How text asks a font to shape it: reversed when it comes in drawing order, a right-to-left run, with the
+      # characters around it for the joining of its first and last letters.
+      Run = Data.define(:reversed, :before, :after)
+      LOGICAL = Run.new(reversed: false, before: nil, after: nil)
+
+      class << self
+        # The shaping of a font with arab GSUB features it can apply, nil for any other.
+        def for(file)
+          shaping = new(file)
+          shaping if shaping.usable?
+        rescue MalformedTable
+          nil
+        end
+
+        # R, D, C, L or T, nil for a character that does not join (U).
+        def joining_type(code_point)
+          load_data
+          @type_by_code_point[code_point]
+        end
+
+        # Whether any character of these joins another.
+        def joins?(code_points)
+          load_data
+          code_points.any? { JOINING.include?(@type_by_code_point[_1]) }
+        end
+
+        # The nearest characters that are not transparent around string[start, length], when they join: a word
+        # split across fragments still joins.
+        def context(string, start, length)
+          load_data
+          before = string[0, start].each_codepoint.reverse_each.find { @type_by_code_point[_1] != "T" }
+          after = string[(start + length)..].each_codepoint.find { @type_by_code_point[_1] != "T" }
+          [before, after].map { |code_point| code_point if JOINING.include?(@type_by_code_point[code_point]) }
+        end
+
+        # The feature giving each character its form, nil for those taking none.
+        def forms(code_points, before = nil, after = nil)
+          load_data
+          types = code_points.map { |code_point| joining_side(@type_by_code_point[code_point]) }
+          previous = joining_side(before && @type_by_code_point[before])
+          following = joining_side(after && @type_by_code_point[after])
+          next_types = Array.new(types.size)
+          (types.size - 1).downto(0) do |index|
+            next_types[index] = following
+            following = types[index] unless types[index] == "T"
+          end
+          forms = Array.new(code_points.size)
+          types.each_with_index do |type, index|
+            next if type == "T"
+
+            next_type = next_types[index]
+            joins_before = DUAL_OR_RIGHT.include?(type) && DUAL_OR_LEFT.include?(previous)
+            joins_after = DUAL_OR_LEFT.include?(type) && DUAL_OR_RIGHT.include?(next_type)
+            previous = type
+            next unless JOINING.include?(type)
+
+            forms[index] = if joins_before && joins_after then "medi"
+            elsif joins_before then "fina"
+            elsif joins_after then "init"
+            else "isol"
+            end
+          end
+          forms
+        end
+
+        private
+
+        # A join-causing character (ZWJ, tatweel) joins on both sides like a dual-joining letter, as in HarfBuzz.
+        def joining_side(type)
+          (type == "C") ? "D" : type
+        end
+
+        def load_data
+          return if @type_by_code_point
+
+          LOAD_LOCK.synchronize do
+            next if @type_by_code_point
+
+            type_by_code_point = {}
+            ::File.foreach(DATA_FILE) do |line|
+              next if line.start_with?("#")
+
+              first, last, type = line.split
+              (first.hex..last.hex).each { type_by_code_point[_1] = type.freeze }
+            end
+            @type_by_code_point = type_by_code_point
+          end
+        end
+      end
+
+      JOINING = %w[R D C L].freeze
+      DUAL_OR_RIGHT = %w[R D].freeze
+      DUAL_OR_LEFT = %w[D L].freeze
+
+      def initialize(file)
+        @file = file
+        @table = file.table("GSUB")
+        @glyph_count = file.glyph_count
+        @lookups_by_feature = @table ? read_features : {}
+        read_glyph_classes(file.table("GDEF")) if usable?
+      end
+
+      def usable?
+        FORM_FEATURES.any? { @lookups_by_feature.key?(_1) }
+      end
+
+      # Glyphs in logical order and the characters each stands for: [[glyph, code or [code, …]], …].
+      def shape(code_points, before: nil, after: nil)
+        glyph_by_code = @file.glyph_by_code
+        code_points = sort_harakat(code_points)
+        forms = self.class.forms(code_points, before, after)
+        buffer = code_points.each_with_index.map { |code_point, index| [glyph_by_code[code_point], code_point, forms[index]] }
+        FORM_FEATURES.each do |feature|
+          @lookups_by_feature.fetch(feature, []).each do |lookup|
+            buffer.each { |item| substitute(item, lookup) if item[2] == feature }
+          end
+        end
+        LIGATURE_STAGES.each do |features|
+          features.flat_map { @lookups_by_feature.fetch(_1, []) }.uniq.each do |lookup|
+            (lookup.type == SINGLE_SUBSTITUTION) ? buffer.each { substitute(_1, lookup) } : ligate(buffer, lookup)
+          end
+        end
+        buffer.map { |glyph, codes, _form| [glyph, codes] }
+      end
+
+      private
+
+      # The harakat of a letter in the order HarfBuzz draws them. Marks of different combining classes commute: the
+      # text stays canonically equivalent.
+      def sort_harakat(code_points)
+        return code_points unless code_points.each_cons(2).any? { COMBINING_CLASS_BY_HARAKA.key?(_1) && COMBINING_CLASS_BY_HARAKA.key?(_2) }
+
+        code_points.slice_when { !(COMBINING_CLASS_BY_HARAKA.key?(_1) && COMBINING_CLASS_BY_HARAKA.key?(_2)) }
+          .flat_map { |run| run.sort_by.with_index { |code_point, index| [COMBINING_CLASS_BY_HARAKA.fetch(code_point, 0), index] } }
+      end
+
+      def substitute(item, lookup)
+        return if ignored?(item[0], lookup)
+
+        glyph = lookup.substitutes[item[0]]
+        item[0] = glyph if glyph
+      end
+
+      # Each ligature replaces its first component; the marks a lookup skips between components stay after it.
+      def ligate(buffer, lookup)
+        index = 0
+        while index < buffer.size
+          item = buffer[index]
+          unless ignored?(item[0], lookup)
+            lookup.substitutes.fetch(item[0], []).each do |components, ligature|
+              positions = component_positions(buffer, index, components, lookup)
+              next unless positions
+
+              item[0] = ligature
+              item[1] = [*item[1], *positions.flat_map { Array(buffer[_1][1]) }]
+              positions.reverse_each { buffer.delete_at(_1) }
+              break
+            end
+          end
+          index += 1
+        end
+      end
+
+      def component_positions(buffer, index, components, lookup)
+        position = index
+        components.map do |component|
+          position += 1
+          position += 1 while position < buffer.size && ignored?(buffer[position][0], lookup)
+          return nil unless position < buffer.size && buffer[position][0] == component
+
+          position
+        end
+      end
+
+      def ignored?(glyph, lookup)
+        flag = lookup.flag
+        case @class_by_glyph[glyph]
+        when BASE_GLYPH then flag.anybits?(IGNORE_BASE_GLYPHS)
+        when LIGATURE_GLYPH then flag.anybits?(IGNORE_LIGATURES)
+        when MARK_GLYPH
+          return true if flag.anybits?(IGNORE_MARKS)
+          return !lookup.mark_set.key?(glyph) if flag.anybits?(USE_MARK_FILTERING_SET)
+
+          attachment_type = flag >> 8
+          attachment_type.nonzero? && @mark_attachment_class_by_glyph[glyph] != attachment_type
+        else false
+        end
+      end
+
+      # The lookups of each feature the arab script's default language uses, in lookup order, parsed.
+      def read_features
+        script_list, feature_list, lookup_list = u16s(@table, 4, 3)
+        language = default_language(script_list)
+        return {} unless language
+
+        feature_count = u16(@table, feature_list)
+        indices_by_feature = Hash.new { |hash, tag| hash[tag] = [] }
+        u16s(@table, language + 6, u16(@table, language + 4)).each do |feature_index|
+          next if feature_index >= feature_count
+
+          record = feature_list + 2 + (feature_index * 6)
+          tag = read(@table, record, 4, "a4")
+          feature = feature_list + u16(@table, record + 4)
+          indices_by_feature[tag].concat(u16s(@table, feature + 4, u16(@table, feature + 2)))
+        end
+        lookup_count = u16(@table, lookup_list)
+        (FORM_FEATURES + LIGATURE_STAGES.flatten).each_with_object({}) do |tag, lookups_by_feature|
+          indices = indices_by_feature[tag].select { _1 < lookup_count }
+          indices.uniq!
+          indices.sort!
+          next if indices.empty?
+
+          lookups = indices.map { read_lookup(lookup_list + u16(@table, lookup_list + 2 + (_1 * 2))) }
+          if lookups.any?(&:nil?)
+            # A form or rlig we cannot apply would draw some letters joined and others not: none is better.
+            return {} if REQUIRED_FEATURES.include?(tag)
+
+            lookups.compact!
+          end
+          lookups_by_feature[tag] = lookups
+        end
+      end
+
+      def default_language(script_list)
+        u16(@table, script_list).times do |index|
+          record = script_list + 2 + (index * 6)
+          next unless read(@table, record, 4, "a4") == SCRIPT
+
+          script = script_list + u16(@table, record + 4)
+          language = u16(@table, script)
+          return language.zero? ? nil : script + language
+        end
+        nil
+      end
+
+      # A lookup of single or ligature substitutions, nil for any other type.
+      def read_lookup(lookup)
+        type, flag, subtable_count = u16s(@table, lookup, 3)
+        offsets = u16s(@table, lookup + 6, subtable_count)
+        mark_set = flag.anybits?(USE_MARK_FILTERING_SET) ? u16(@table, lookup + 6 + (subtable_count * 2)) : nil
+        subtables = offsets.map do |offset|
+          subtable = lookup + offset
+          next [type, subtable] unless type == EXTENSION_SUBSTITUTION
+
+          [u16(@table, subtable + 2), subtable + read(@table, subtable + 4, 4, "N")]
+        end
+        type = subtables.first&.first || type
+        return unless [SINGLE_SUBSTITUTION, LIGATURE_SUBSTITUTION].include?(type) && subtables.all? { _1.first == type }
+
+        substitutes = {}
+        subtables.each do |_type, subtable|
+          (type == SINGLE_SUBSTITUTION) ? read_single(subtable, substitutes) : read_ligatures(subtable, substitutes)
+        end
+        Lookup.new(type, flag, mark_set, substitutes)
+      end
+
+      # A glyph covered by two subtables takes the first one's substitute.
+      def read_single(subtable, substitutes)
+        format, coverage_offset = u16s(@table, subtable, 2)
+        coverage = coverage_glyphs(subtable + coverage_offset)
+        case format
+        when 1
+          delta = read(@table, subtable + 4, 2, "s>")
+          coverage.each { |glyph| substitutes[glyph] ||= (glyph + delta) % 0x10000 }
+        when 2
+          outputs = u16s(@table, subtable + 6, u16(@table, subtable + 4))
+          coverage.each_with_index { |glyph, index| substitutes[glyph] ||= outputs[index] if outputs[index] }
+        else raise MalformedTable
+        end
+        substitutes.delete_if { |_glyph, output| output >= @glyph_count }
+      end
+
+      def read_ligatures(subtable, ligatures_by_glyph)
+        raise MalformedTable unless u16(@table, subtable) == 1
+
+        coverage = coverage_glyphs(subtable + u16(@table, subtable + 2))
+        u16s(@table, subtable + 6, u16(@table, subtable + 4)).each_with_index do |set_offset, index|
+          glyph = coverage[index] or break
+          set = subtable + set_offset
+          u16s(@table, set + 2, u16(@table, set)).each do |ligature_offset|
+            ligature = set + ligature_offset
+            ligature_glyph, component_count = u16s(@table, ligature, 2)
+            next if ligature_glyph >= @glyph_count || component_count < 2
+
+            (ligatures_by_glyph[glyph] ||= []) << [u16s(@table, ligature + 4, component_count - 1), ligature_glyph]
+          end
+        end
+      end
+
+      def read_glyph_classes(gdef)
+        @class_by_glyph = {}
+        @mark_attachment_class_by_glyph = {}
+        return unless gdef
+
+        version = read(gdef, 0, 4, "N")
+        class_offset = u16(gdef, 4)
+        attachment_offset = u16(gdef, 10)
+        @class_by_glyph = class_definition(gdef, class_offset) unless class_offset.zero?
+        @mark_attachment_class_by_glyph = class_definition(gdef, attachment_offset) unless attachment_offset.zero?
+        mark_sets_offset = (version >= 0x00010002) ? u16(gdef, 12) : 0
+        sets = mark_sets_offset.zero? ? [] : Array.new(u16(gdef, mark_sets_offset + 2)) { read(gdef, mark_sets_offset + 4 + (_1 * 4), 4, "N") }
+        @lookups_by_feature.each_value do |lookups|
+          lookups.each do |lookup|
+            next unless lookup.mark_set
+
+            offset = sets[lookup.mark_set]
+            lookup.mark_set = offset ? coverage_glyphs(mark_sets_offset + offset, gdef).to_h { [_1, true] } : {}
+          end
+        end
+      end
+
+      # Glyphs in coverage index order, those past the font's last glyph dropped.
+      def coverage_glyphs(offset, table = @table)
+        format, count = u16s(table, offset, 2)
+        case format
+        when 1 then u16s(table, offset + 4, count)
+        when 2
+          u16s(table, offset + 4, count * 3).each_slice(3).flat_map do |first, last, _start_index|
+            (first..[last, @glyph_count - 1].min).to_a
+          end
+        else raise MalformedTable
+        end
+      end
+
+      def class_definition(table, offset)
+        classes = {}
+        case u16(table, offset)
+        when 1
+          start, count = u16s(table, offset + 2, 2)
+          u16s(table, offset + 6, count).each_with_index { |glyph_class, index| classes[start + index] = glyph_class }
+        when 2
+          u16s(table, offset + 4, u16(table, offset + 2) * 3).each_slice(3) do |first, last, glyph_class|
+            (first..[last, @glyph_count - 1].min).each { classes[_1] = glyph_class }
+          end
+        else raise MalformedTable
+        end
+        classes
+      end
+
+      def u16(table, offset)
+        read(table, offset, 2, "n")
+      end
+
+      def u16s(table, offset, count)
+        return [] if count.zero?
+
+        read(table, offset, count * 2, "n#{count}", all: true)
+      end
+
+      def read(table, offset, size, directive, all: false)
+        raise MalformedTable unless offset >= 0 && offset + size <= table.bytesize
+
+        all ? table.unpack("@#{offset} #{directive}") : table.unpack1("@#{offset} #{directive}")
+      end
+    end
+  end
+end

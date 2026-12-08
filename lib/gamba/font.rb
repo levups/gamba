@@ -248,23 +248,25 @@ module Gamba
       def width_of(string, options)
         font = options[:style] ? @document.find_font(@document.font.family, style: options[:style]) : @document.font
         encoded_string = font.measured_string(string)
-        width = width_by_string(font, @document.font_size, options[:size], options[:kerning])[encoded_string] ||=
+        shaping = options[:shaping]
+        width = width_by_string(font, @document.font_size, options[:size], options[:kerning], shaping)[encoded_string] ||=
           font.compute_width_of(encoded_string, options)
         character_spacing = @document.character_spacing
         # Without spacing the glyphs need no counting, which ligatures make a shaping pass.
         return width if character_spacing.zero?
 
-        character_count = @document.font.character_count(encoded_string)
+        character_count = @document.font.character_count(encoded_string, shaping)
         character_count.positive? ? width + (character_spacing * (character_count - 1)) : width
       end
 
       private
 
       # The table of the last settings stays at hand: the words of a paragraph are all measured with the same ones.
-      def width_by_string(font, font_size, size, kerning)
-        unless font.equal?(@last_font) && font_size.eql?(@last_font_size) && size.eql?(@last_size) && kerning.eql?(@last_kerning)
-          @last_font, @last_font_size, @last_size, @last_kerning = font, font_size, size, kerning
-          @last_width_by_string = @width_by_string_by_settings[font][[font_size, size, kerning]] ||= {}
+      def width_by_string(font, font_size, size, kerning, shaping)
+        unless font.equal?(@last_font) && font_size.eql?(@last_font_size) && size.eql?(@last_size) && kerning.eql?(@last_kerning) &&
+            shaping.eql?(@last_shaping)
+          @last_font, @last_font_size, @last_size, @last_kerning, @last_shaping = font, font_size, size, kerning, shaping
+          @last_width_by_string = @width_by_string_by_settings[font][[font_size, size, kerning, shaping]] ||= {}
         end
         @last_width_by_string
       end

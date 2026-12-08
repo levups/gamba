@@ -64,6 +64,8 @@ module Gamba
         # One pass over the characters, adding each kerning offset before the character it precedes: the same
         # sums, in the same order, as measuring the runs of #kern.
         def compute_width_of(string, options = {})
+          clusters = arabic_clusters(string, options[:shaping])
+          return clusters_width(clusters, options) if clusters
           return shaped_width_of(string, options) if @layout
 
           scale = (options[:size] || size) / 1000.0
@@ -91,6 +93,8 @@ module Gamba
 
         def encode_text(text, options = {})
           text = text.chomp
+          clusters = arabic_clusters(text, options[:shaping])
+          return encode_clusters(clusters, options[:kerning]) if clusters
           unless @layout
             return options[:kerning] ? encode_kerned_codepoints(text.codepoints) : @simple_subsets.encode_codepoints(text.codepoints, cmap)
           end
@@ -186,7 +190,9 @@ module Gamba
         end
 
         # Glyphs, which character spacing applies to: fewer than characters once ligatures join some.
-        def character_count(string)
+        def character_count(string, shaping = nil)
+          clusters = arabic_clusters(string, shaping)
+          return clusters.size if clusters
           return string.length unless @layout
 
           count = 0
@@ -277,7 +283,10 @@ module Gamba
         end
 
         def shaped_runs(text, kerning)
-          clusters = @layout.shape(text.codepoints)
+          cluster_runs(@layout.shape(text.codepoints), kerning)
+        end
+
+        def cluster_runs(clusters, kerning)
           return cluster_string(clusters) unless kerning
 
           runs = []
@@ -333,6 +342,59 @@ module Gamba
           merge_encoded_parts(encoded, run)
         end
 
+        # Right-to-left Arabic text, given in reading order or reversed, as glyph clusters in drawing order: joining
+        # forms and ligatures from the font's GSUB. Nil for text without joining letters or a font without arab
+        # features, which draw characters one by one.
+        def arabic_clusters(string, shaping)
+          return unless shaping && string.encoding == ::Encoding::UTF_8
+
+          codes = string.codepoints
+          return unless Gamba::TrueType::ArabicShaping.joins?(codes) && arabic_shaping
+
+          return arabic_shaping.shape(codes, before: shaping.before, after: shaping.after).reverse! unless shaping.reversed
+
+          # A ligature's characters in drawing order, as the rest of the run: readers reverse them all together.
+          arabic_shaping.shape(codes.reverse!, before: shaping.before, after: shaping.after).reverse!.each do |cluster|
+            cluster[1] = cluster[1].reverse if cluster[1].is_a?(Array)
+          end
+        end
+
+        def arabic_shaping
+          return @arabic_shaping if defined?(@arabic_shaping)
+
+          @arabic_shaping = Gamba::TrueType::ArabicShaping.for(@ttf)
+        end
+
+        def clusters_width(clusters, options)
+          width = 0
+          previous_glyph = nil
+          clusters.each do |glyph, _codes|
+            if options[:kerning] && previous_glyph && (offset = kerning_between(previous_glyph, glyph))
+              width += offset * scale_factor
+            end
+            width += Integer(@ttf.advance_widths[glyph] * scale_factor)
+            previous_glyph = glyph
+          end
+          width * ((options[:size] || size) / 1000.0)
+        end
+
+        def encode_clusters(clusters, kerning)
+          encoded = []
+          run = []
+          previous_glyph = nil
+          clusters.each do |glyph, codes|
+            if kerning && previous_glyph && (offset = kerning_between(previous_glyph, glyph))
+              merge_encoded_parts(encoded, run)
+              encoded.last[1] = Array(encoded.last[1]) << -(offset * scale_factor)
+              run = []
+            end
+            key = (codes.is_a?(Integer) && glyph == cmap[codes]) ? codes : [:glyph, glyph, codes]
+            @simple_subsets.append_cluster(run, glyph, codes, key)
+            previous_glyph = glyph
+          end
+          merge_encoded_parts(encoded, run)
+        end
+
         def merge_encoded_parts(encoded, parts)
           return encoded if parts.empty?
 
@@ -371,9 +433,8 @@ module Gamba
             glyph = subset.glyph_by_code[code]
             glyph ? Integer(@ttf.advance_widths[glyph] * scale_factor) : 0
           end
-          codes_by_code = subset.code_by_cluster.each_with_object({}) { |(codes, code), map| map[code] ||= Array(codes) }
           reference.data.update(Subtype: :TrueType, BaseFont: font_name, FontDescriptor: descriptor, FirstChar: first_code, LastChar: last_code,
-            Widths: @document.ref!(widths), ToUnicode: @document.ref!({}, to_unicode_cmap(codes_by_code, code_bytes: 1)))
+            Widths: @document.ref!(widths), ToUnicode: @document.ref!({}, to_unicode_cmap(subset.codes_by_code, code_bytes: 1)))
         end
 
         # Six capital letters derived from the glyphs kept, as ISO 32000-1 §9.6.4 asks of a subset's name.

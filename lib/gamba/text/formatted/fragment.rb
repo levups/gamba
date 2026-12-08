@@ -11,6 +11,8 @@ module Gamba
           attr_reader :format_state, :text
           attr_writer :width, :word_break_after
           attr_accessor :line_height, :descender, :ascender, :word_spacing, :left, :baseline
+          # How fonts shape its Arabic letters: a Gamba::TrueType::ArabicShaping::Run, or nil to draw them one by one.
+          attr_accessor :shaping
 
           def initialize(text, format_state, document)
             @format_state = format_state
