@@ -35,6 +35,8 @@ module Gamba
         color = options.delete(:color)
         array = array.map { |fragment| fragment[:color] ? fragment : fragment.merge(color:) } if color
 
+        # A text drawn while this one moves to a new page, such as a header, has paragraphs of its own.
+        outer_paragraph_level = @bidi_paragraph_level
         @bidi_paragraph_level = nil
         if @indent_paragraphs
           text_formatter.array_paragraphs(array).each do |paragraph|
@@ -52,6 +54,8 @@ module Gamba
           remaining_text = fill_formatted_text_box(array, options)
           draw_remaining_formatted_text_on_new_pages(remaining_text, options)
         end
+      ensure
+        @bidi_paragraph_level = outer_paragraph_level
       end
 
       def text_box(string, options = {})

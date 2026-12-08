@@ -151,7 +151,84 @@ class BidiTest < Minitest::Test
     assert_equal "(", Gamba::Bidi.mirror("(") { false }
   end
 
+  def test_a_paragraph_keeps_its_direction_on_the_pages_a_native_text_goes_on_to
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    lines = recorded_lines do
+      Gamba.document(page_size: [300, 200], margin: 20) do |document|
+        document.register_font "DejaVu", normal: FONT
+        document.style :default, font: "DejaVu"
+        document.prawn.text_direction :auto
+        document.text "שלום #{"Hello world " * 150}"
+      end.to_s
+    end
+
+    assert_operator lines.map(&:first).uniq.size, :>, 2
+    lines.each { |page, _text, _left, right, box_right| assert_in_delta box_right, right, 0.01, "page #{page}" }
+  end
+
+  def test_a_header_drawn_at_a_page_break_leaves_the_paragraph_direction_alone
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    [["Page header", "שלום #{"Hello world " * 50}", :right], ["כותרת", "Hello #{"world שלום " * 50}", :left]].each do |header, body, side|
+      lines = recorded_lines do
+        pdf = Prawn::Document.new(page_size: [300, 200], margin: 20)
+        pdf.font FONT
+        pdf.on_page_create { pdf.text header, direction: :auto }
+        pdf.text body, direction: :auto
+      end
+      body_lines = lines.reject { _1[1] == header || _1[1] == header.reverse }
+
+      assert_operator body_lines.map(&:first).uniq.size, :>, 1
+      body_lines.each do |page, _text, left, right, box_right, box_left|
+        (side == :right) ? assert_in_delta(box_right, right, 0.01, "page #{page}") : assert_in_delta(box_left, left, 0.01, "page #{page}")
+      end
+    end
+  end
+
+  def test_a_paragraph_without_letters_is_left_to_right_whatever_follows
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    [{}, {indent_paragraphs: 0}].each do |options|
+      lines = recorded_lines do
+        pdf = Prawn::Document.new
+        pdf.font FONT
+        pdf.text "123\nשלום", direction: :auto, **options
+      end
+      _page, text, left, _right, _box_right, box_left = lines.first
+
+      assert_equal "123", text
+      assert_in_delta box_left, left, 0.01, options.inspect
+    end
+  end
+
+  # Records each line a text box draws: its page, its text, its left and right edges, and those of its box.
+  module LineRecorder
+    class << self
+      attr_accessor :lines
+    end
+
+    def draw_fragment(fragment, *)
+      super
+      return unless @inked && LineRecorder.lines
+
+      line = (LineRecorder.lines[[@document.page_number, @at[1] + fragment.baseline, object_id]] ||= [@document.page_number, +"", Float::INFINITY, -Float::INFINITY, @at[0] + @width, @at[0]])
+      line[1] << fragment.text
+      line[2] = [line[2], fragment.left].min
+      line[3] = [line[3], fragment.right].max
+    end
+  end
+  Prawn::Text::Formatted::Box.prepend(LineRecorder)
+
   private
+
+  def recorded_lines
+    LineRecorder.lines = {}
+    yield
+    LineRecorder.lines.values
+  ensure
+    LineRecorder.lines = nil
+  end
 
   # Each line drawn in a narrow box of the given height, moved on to new pages: its page and its right edge.
   def lines_of(text, height:, **options)

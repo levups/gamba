@@ -28,6 +28,7 @@ def fetch_files(name, source, directory)
       actual = Digest::SHA256.file(destination).hexdigest
       abort "#{name}: #{path} has SHA-256 #{actual}, the manifest says #{sha256}" unless actual == sha256
     end
+    # Replaced only once every file is checked; a run cut short here leaves no stamp, and the next one fetches again.
     FileUtils.rm_rf(directory)
     FileUtils.mkdir_p(directory)
     FileUtils.mv(Dir[File.join(download_directory, "*")], directory)
