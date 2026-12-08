@@ -48,9 +48,10 @@ module Gamba
       MAXIMUM_COMPONENT_DEPTH = 16
       # Point numbers are 16-bit: a composite whose components add up to more cannot be matched point to point.
       MAXIMUM_COMPOSITE_POINTS = 65_535
-      # Points moved per glyph, summed over the variations that apply: a large glyph of an honest font moves a few
-      # thousand points under some 100 variations; a crafted one, 65,536 points under 4,095, would take minutes.
-      MAXIMUM_DELTA_WORK = 1_000_000
+      # Points moved by the variations that apply, summed over every glyph of the font: drawing all 1,754 glyphs of
+      # JetBrains Mono moves some 28,000, Inter's 518 Latin glyphs some 7,500. A crafted font with glyphs of 65,536
+      # points under 4,095 variations each would take minutes per glyph; this stops it after a few seconds in all.
+      MAXIMUM_POINTS_MOVED = 2_000_000
 
       attr_reader :coordinates, :named
 
@@ -78,6 +79,7 @@ module Gamba
         @hvar = file.table("HVAR")
         @outline_by_glyph = {}
         @scalar_by_shared_tuple = {}
+        @points_moved = 0
       end
 
       # The instance's glyph, as glyf stores it: its outline moved to this position, without instructions.
@@ -436,10 +438,9 @@ module Gamba
       def glyph_deltas(glyph, end_points, points)
         total = points.size + PHANTOM_POINT_COUNT
         deltas = Array.new(total) { [0.0, 0.0] }
-        work = 0
         each_tuple(glyph, total) do |scalar, point_numbers, x_deltas, y_deltas|
-          work += total
-          raise Error, "its variations move more than #{MAXIMUM_DELTA_WORK} points" if work > MAXIMUM_DELTA_WORK
+          @points_moved += total
+          raise Error, "its variations move more than #{MAXIMUM_POINTS_MOVED} points in all" if @points_moved > MAXIMUM_POINTS_MOVED
 
           tuple_deltas = Array.new(total)
           point_numbers.each_with_index do |point, index|

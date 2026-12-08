@@ -156,19 +156,7 @@ class VariableFontTest < Minitest::Test
   # A crafted glyph of 30,000 points, half of them moved by each of 4,095 variations: interpolating the others
   # point by point once took seconds per variation. Without HVAR, advances once moved every glyph at parse time.
   def test_a_glyph_crafted_to_vary_endlessly_raises_quickly
-    point_count = 30_000
-    big_glyph = [1, 0, 0, point_count, point_count, point_count - 1, 0].pack("s>5 n2") +
-      ([0x3F, 255].pack("C2") * (point_count / 256)) + [0x3F, (point_count % 256) - 1].pack("C2") + ("\x01".b * point_count * 2)
-    tuple_count = 4_095
-    deltas = [0xBF].pack("C") * ((point_count / 2 / 64) + 1)
-    points = [0x80 | ((point_count / 2) >> 8), (point_count / 2) & 0xFF].pack("C2") +
-      Array.new((point_count / 2 / 128.0).ceil) { |run| [[127, (point_count / 2) - 1 - (run * 128)].min].pack("C") + ([2].pack("C") * [128, (point_count / 2) - (run * 128)].min) }.join
-    headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize * 2, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
-    variation_data = headers + points + (deltas * 2 * tuple_count)
-    glyph_count = 103
-    offsets = Array.new(glyph_count + 1) { |glyph| (glyph > 15) ? variation_data.bytesize : 0 }
-    gvar = [1, 0, 1, 0, 0, glyph_count, 1, 20 + (offsets.size * 4)].pack("n2 n2 N n2 N") + offsets.pack("N*") + variation_data
-    font = rebuilt_font(glyph_by_index: {15 => big_glyph}, gvar:, without: %w[HVAR])
+    font = crafted_font(glyphs: [15], tuple_count: 4_095)
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     file = Gamba::TrueType::File.new(font, variations: {wght: 700})
@@ -180,7 +168,39 @@ class VariableFontTest < Minitest::Test
     assert_equal 1522, file.advance_widths[file.glyph_by_code["H".ord]]
   end
 
+  # Crafted glyphs that each stay under what one glyph may move once added up to minutes over a font: the budget is
+  # the whole font's, so drawing stops a few glyphs in.
+  def test_many_glyphs_crafted_to_vary_a_lot_raise_quickly
+    glyphs = (15..24).to_a
+    font = crafted_font(glyphs:, tuple_count: 33)
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    file = Gamba::TrueType::File.new(font, variations: {wght: 700})
+    error = assert_raises(Gamba::TrueType::Error) { glyphs.each { file.glyph_data(_1) } }
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_match "its variations move more than", error.message
+    assert_operator elapsed, :<, 10
+  end
+
   private
+
+  # The variable fixture without HVAR, the given glyphs replaced by one of 30,000 points, half of them moved by each
+  # of tuple_count variations.
+  def crafted_font(glyphs:, tuple_count:)
+    point_count = 30_000
+    big_glyph = [1, 0, 0, point_count, point_count, point_count - 1, 0].pack("s>5 n2") +
+      ([0x3F, 255].pack("C2") * (point_count / 256)) + [0x3F, (point_count % 256) - 1].pack("C2") + ("\x01".b * point_count * 2)
+    deltas = [0xBF].pack("C") * ((point_count / 2 / 64) + 1)
+    points = [0x80 | ((point_count / 2) >> 8), (point_count / 2) & 0xFF].pack("C2") +
+      Array.new((point_count / 2 / 128.0).ceil) { |run| [[127, (point_count / 2) - 1 - (run * 128)].min].pack("C") + ([2].pack("C") * [128, (point_count / 2) - (run * 128)].min) }.join
+    headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize * 2, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
+    variation_data = headers + points + (deltas * 2 * tuple_count)
+    glyph_count = 103
+    offsets = Array.new(glyph_count + 1) { |glyph| glyphs.count { _1 < glyph } * variation_data.bytesize }
+    gvar = [1, 0, 1, 0, 0, glyph_count, 1, 20 + (offsets.size * 4)].pack("n2 n2 N n2 N") + offsets.pack("N*") + (variation_data * glyphs.size)
+    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar:, without: %w[HVAR])
+  end
 
   # The variable fixture with glyphs replaced, a gvar table of its own, or tables left out.
   def rebuilt_font(glyph_by_index: {}, gvar: nil, name: nil, avar: nil, without: [])
