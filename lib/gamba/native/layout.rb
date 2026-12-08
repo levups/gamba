@@ -249,6 +249,10 @@ module Gamba
         width
       end
 
+      # The first form field in this box, itself included, nil when it holds none.
+      def field
+      end
+
       # The least of this box that can start a page of page_height: all of it, unless it can be split.
       def first_height(prawn, width, _page_height)
         height(prawn, width)
@@ -1120,6 +1124,10 @@ module Gamba
         write(prawn, relative(prawn, left, top), width)
       end
 
+      def field
+        self
+      end
+
       private
 
       def measure(_prawn, _width)
@@ -1349,6 +1357,14 @@ module Gamba
     end
 
     class Container < Node
+      def field
+        @children.each do |child|
+          found = child.field
+          return found if found
+        end
+        nil
+      end
+
       include Builder
 
       OPTIONS = (Node::OPTIONS + %i[height min_height valign gap padding background border_width border_color radius numbering]).freeze
@@ -1637,9 +1653,14 @@ module Gamba
         child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
       end
 
-      # A header leaves room on a page for what follows it.
+      # A header leaves room on a page for what follows it. A tagged document reads its copies as artifacts, which
+      # hold no form field: one in the header raises before the stack is drawn, not on the page its data grows to.
       def header_bounds(prawn, cursor, left, width)
         header = @children.first
+        if prawn.tagged? && (field = header.field)
+          raise prawn.send(:tagging_violation), "#{prawn.send(:tagging_standard)} reads a stack's header again on each page as an " \
+            "artifact, which holds no form field, and #{field.send(:description)} is in one: place it below the header"
+        end
         header_width = child_width(header, width)
         header_height = header.height(prawn, header_width) + @gap
         if header_height >= cursor.page_height
