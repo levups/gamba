@@ -19,6 +19,9 @@ module Gamba
     # BD16 matches a bracket to its canonical equivalent: U+2329 and U+232A decompose to U+3008 and U+3009.
     CANONICAL_BRACKET = {0x2329 => 0x3008, 0x232A => 0x3009}.freeze
     LOAD_LOCK = Mutex.new
+    # The explicit directional formatting characters and marks (LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI, PDI, LRM,
+    # RLM and ALM): they steer the algorithm, and are never drawn.
+    FORMATTING_CHARACTERS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 
     class << self
       def bidi_class(code_point)
@@ -27,6 +30,11 @@ module Gamba
 
         index = @astral_starts.bsearch_index { _1 > code_point } || @astral_starts.size
         (index.positive? && code_point <= @astral_ends[index - 1]) ? @astral_classes[index - 1] : :L
+      end
+
+      # The string without its directional formatting characters, the same string when it has none.
+      def without_formatting_characters(string)
+        (string.encoding == ::Encoding::UTF_8 && string.match?(FORMATTING_CHARACTERS)) ? string.gsub(FORMATTING_CHARACTERS, "") : string
       end
 
       # Whether a string holds anything that could draw it other than in the order it is written, in a paragraph
