@@ -129,6 +129,20 @@ class ArabicShapingTest < Minitest::Test
     assert_equal %w[ب ي ت], drawn.grep(/\p{Arabic}/)
   end
 
+  def test_an_override_shapes_arabic_as_hb_shape_does_left_to_right
+    command = hb_shape_command - ["--no-glyph-names"]
+    ["بيت", "بَ لَا", "لا إله"].each do |text|
+      out, status = Open3.capture2(*command, "--direction=ltr", "--features=#{HB_FEATURES}", CFF_FONT, text)
+      assert_predicate status, :success?
+      pdf = Prawn::Document.new
+      pdf.font CFF_FONT
+      pdf.text "\u202D#{text}\u202C", direction: :auto
+      drawn = with_pdf(pdf.render) { Open3.capture2("mutool", "trace", _1).first.scan(/<g unicode="[^"]*" glyph="([^"]*)"/).flatten }
+
+      assert_equal out.strip.delete("[]").split("|"), drawn - [".notdef"], text
+    end
+  end
+
   def test_copied_text_from_a_cff_font_is_the_typed_text
     typed = ["لَا لًا لُا", "لأ لإ", "بَ لَا", "لَا إِلَٰهَ إِلَّا اللَّهُ", "السلام عليكم"]
     pdf = Prawn::Document.new

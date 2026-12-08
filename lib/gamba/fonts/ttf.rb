@@ -342,10 +342,10 @@ module Gamba
           merge_encoded_parts(encoded, run)
         end
 
-        # Arabic text as glyph clusters in drawing order, joining forms and ligatures from the font's GSUB: a
-        # right-to-left run comes reversed and goes back to drawing order, one an override keeps left to right is
-        # drawn in reading order. Nil for text without joining letters or a font without arab features, which draw
-        # characters one by one.
+        # Arabic text as glyph clusters in drawing order, joining forms and ligatures from the font's GSUB: a reversed
+        # run is shaped reversed and goes back to drawing order, a right-to-left run as one an override keeps left to
+        # right, as HarfBuzz does; text measured in logical order is shaped as it comes. Nil for text without joining
+        # letters or a font without arab features, which draw characters one by one.
         def arabic_clusters(string, shaping)
           return unless shaping && string.encoding == ::Encoding::UTF_8
 
@@ -354,8 +354,9 @@ module Gamba
 
           return arabic_shaping.shape(codes, before: shaping.before, after: shaping.after) unless shaping.reversed
 
+          codes = shaping.overridden ? Gamba::TrueType::ArabicShaping.reverse_graphemes(codes) : codes.reverse!
           # A ligature's characters in drawing order, as the rest of the run: readers reverse them all together.
-          arabic_shaping.shape(codes.reverse!, before: shaping.before, after: shaping.after).reverse!.each do |cluster|
+          arabic_shaping.shape(codes, before: shaping.before, after: shaping.after).reverse!.each do |cluster|
             cluster[1] = cluster[1].reverse if cluster[1].is_a?(Array)
             cluster[2] = cluster[2].reverse if cluster[2].is_a?(Array)
           end

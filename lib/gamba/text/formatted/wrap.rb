@@ -100,12 +100,13 @@ module Gamba
             joined_width_by_fragment = {}
             ordered = Bidi.visual_order(pieces.map(&:last)).map do |index|
               fragment, start, length, level = pieces[index]
-              next fragment if level.even? && length == fragment.text.length
+              overridden = level.even? && Gamba::TrueType::ArabicShaping.joins?(line[start, length].codepoints)
+              next fragment if level.even? && length == fragment.text.length && !overridden
 
               piece = Fragment.new(level.odd? ? mirrored(fragment, line[start, length].reverse) : line[start, length],
                 fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
               piece.word_break_after = word_break && index == pieces.size - 1
-              piece.shaping = level.odd? ? right_to_left_shaping(line, start, length) : fragment.shaping
+              piece.shaping = (level.odd? || overridden) ? reversed_shaping(line, start, length, overridden) : fragment.shaping
               piece.word_spacing = fragment.word_spacing
               @arranger.measure(piece)
               if Gamba::TrueType::ArabicShaping.joins?(fragment.text.codepoints)
@@ -126,10 +127,12 @@ module Gamba
           end
 
           # A right-to-left piece comes reversed, and its first and last letters join the letters around it, in other
-          # fragments too.
-          def right_to_left_shaping(line, start, length)
+          # fragments too. Arabic an override keeps left to right is shaped as HarfBuzz shapes it: reversed, so the
+          # letters around it swap sides.
+          def reversed_shaping(line, start, length, overridden)
             before, after = Gamba::TrueType::ArabicShaping.context(line, start, length)
-            Gamba::TrueType::ArabicShaping::Run.new(reversed: true, before:, after:)
+            before, after = after, before if overridden
+            Gamba::TrueType::ArabicShaping::Run.new(reversed: true, before:, after:, overridden:)
           end
 
           # Rules P2 and P3 over the paragraph, from this line to its end, read once: isolates may span fragments.

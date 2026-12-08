@@ -47,9 +47,16 @@ module Gamba
       Lookup = Struct.new(:type, :flag, :mark_set, :substitutes)
 
       # How text asks a font to shape it: reversed when it comes in drawing order, a right-to-left run, with the
-      # characters around it for the joining of its first and last letters.
-      Run = Data.define(:reversed, :before, :after)
+      # characters around it for the joining of its first and last letters. Overridden text, which an override keeps
+      # left to right, comes in reading order and is shaped as HarfBuzz shapes it: reversed grapheme by grapheme.
+      Run = Data.define(:reversed, :before, :after, :overridden) do
+        def initialize(reversed:, before:, after:, overridden: false)
+          super
+        end
+      end
       LOGICAL = Run.new(reversed: false, before: nil, after: nil)
+      # Marks and the zero width joiner stay with the letter before them when HarfBuzz reverses text.
+      GRAPHEME_CONTINUATION = /\A[\p{M}\u200D]\z/
 
       class << self
         # The shaping of a font with arab GSUB features it can apply, nil for any other.
@@ -76,6 +83,11 @@ module Gamba
         def joins?(code_points)
           load_data
           code_points.any? { JOINING.include?(@type_by_code_point[_1]) }
+        end
+
+        # Text in reading order as HarfBuzz reverses it to shape it right to left: marks stay after their letter.
+        def reverse_graphemes(code_points)
+          code_points.slice_before { !_1.chr(::Encoding::UTF_8).match?(GRAPHEME_CONTINUATION) }.reverse_each.flat_map(&:itself)
         end
 
         # The nearest characters that are not transparent around string[start, length], when they join: a word
