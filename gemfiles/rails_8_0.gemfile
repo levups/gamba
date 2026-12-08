@@ -5,6 +5,7 @@ source "https://rubygems.org"
 gemspec path: ".."
 
 gem "brotli", platforms: :mri, require: false
+gem "matrix", require: false
 gem "minitest"
 gem "railties", "~> 8.0.0"
 gem "rake"

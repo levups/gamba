@@ -1,4 +1,3 @@
-require "matrix"
 require "forwardable"
 require "rexml/document"
 
@@ -13,6 +12,7 @@ require "gamba/svg/calculators/aspect_ratio"
 require "gamba/svg/calculators/document_sizing"
 require "gamba/svg/calculators/path_length"
 require "gamba/svg/calculators/pixels"
+require "gamba/svg/matrix3"
 require "gamba/svg/pdfmatrix"
 require "gamba/svg/transform_parser"
 require "gamba/svg/url_loader"
