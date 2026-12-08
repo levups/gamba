@@ -105,6 +105,43 @@ class ArabicShapingTest < Minitest::Test
     assert_equal "السلام عليكم لا إله إلا الله", pdftotext(pdf.render)
   end
 
+  def test_an_override_draws_arabic_left_to_right_in_reading_order
+    drawn = trace(FONT, "\u202Dبيت\u202C", direction: :auto).map(&:first)
+
+    assert_equal %w[ب ي ت], drawn.grep(/\p{Arabic}/)
+  end
+
+  def test_harakat_extract_in_the_order_they_were_typed
+    ["لَا إِلَٰهَ إِلَّا اللَّهُ", "ربِّ"].each do |typed|
+      pdf = Prawn::Document.new
+      pdf.font FONT
+      pdf.text typed, direction: :auto
+
+      assert_equal typed, pdftotext(pdf.render)
+    end
+  end
+
+  def test_without_gdef_a_haraka_between_lam_and_alef_still_ligates
+    file = Gamba::TrueType::File.new(rename_table(File.binread(FONT), "GDEF", "XDEF"))
+    clusters = Gamba::TrueType::ArabicShaping.for(file).shape("لَا".codepoints)
+
+    assert_equal ["ل".ord, "َ".ord], clusters.first.last
+    assert_equal 2, clusters.size
+  end
+
+  def test_the_required_feature_applies_to_every_letter
+    init = @shaping.shape("بب".codepoints).first.first
+    file = Gamba::TrueType::File.new(require_feature(File.binread(FONT), "init"))
+
+    assert_equal init, Gamba::TrueType::ArabicShaping.for(file).shape("ب".codepoints).first.first
+  end
+
+  def test_a_font_without_an_arab_script_uses_its_default_one
+    file = Gamba::TrueType::File.new(rename_script(File.binread(FONT), "arab", "DFLT"))
+
+    assert_equal @shaping.shape("بيت".codepoints), Gamba::TrueType::ArabicShaping.for(file).shape("بيت".codepoints)
+  end
+
   def test_a_corrupt_gsub_or_gdef_never_raises
     random = Random.new(Integer(ENV.fetch("FONT_FUZZ_SEED", "42")))
     bytes = File.binread(FONT)
@@ -173,6 +210,39 @@ class ArabicShapingTest < Minitest::Test
       file.flush
       yield file.path
     end
+  end
+
+  def rename_table(bytes, from, to)
+    bytes = bytes.dup
+    index = (0...bytes.unpack1("@4 n")).find { bytes.unpack1("@#{12 + (_1 * 16)} a4") == from }
+    bytes[12 + (index * 16), 4] = to
+    bytes
+  end
+
+  # The GSUB ScriptList's records: [tag, offset of the record, offset of the list].
+  def script_records(bytes)
+    gsub = table_range(bytes, "GSUB").first
+    script_list = gsub + bytes.unpack1("@#{gsub + 4} n")
+    Array.new(bytes.unpack1("@#{script_list} n")) { [bytes.unpack1("@#{script_list + 2 + (_1 * 6)} a4"), script_list + 2 + (_1 * 6), script_list] }
+  end
+
+  def rename_script(bytes, from, to)
+    bytes = bytes.dup
+    bytes[script_records(bytes).find { _1.first == from }[1], 4] = to
+    bytes
+  end
+
+  # Makes the feature with this tag the arab default language system's required feature.
+  def require_feature(bytes, tag)
+    bytes = bytes.dup
+    gsub = table_range(bytes, "GSUB").first
+    _tag, record, script_list = script_records(bytes).find { _1.first == "arab" }
+    script = script_list + bytes.unpack1("@#{record + 4} n")
+    language = script + bytes.unpack1("@#{script} n")
+    feature_list = gsub + bytes.unpack1("@#{gsub + 6} n")
+    feature_index = (0...bytes.unpack1("@#{feature_list} n")).find { bytes.unpack1("@#{feature_list + 2 + (_1 * 6)} a4") == tag }
+    bytes[language + 2, 2] = [feature_index].pack("n")
+    bytes
   end
 
   def table_range(bytes, tag)

@@ -342,16 +342,17 @@ module Gamba
           merge_encoded_parts(encoded, run)
         end
 
-        # Right-to-left Arabic text, given in reading order or reversed, as glyph clusters in drawing order: joining
-        # forms and ligatures from the font's GSUB. Nil for text without joining letters or a font without arab
-        # features, which draw characters one by one.
+        # Arabic text as glyph clusters in drawing order, joining forms and ligatures from the font's GSUB: a
+        # right-to-left run comes reversed and goes back to drawing order, one an override keeps left to right is
+        # drawn in reading order. Nil for text without joining letters or a font without arab features, which draw
+        # characters one by one.
         def arabic_clusters(string, shaping)
           return unless shaping && string.encoding == ::Encoding::UTF_8
 
           codes = string.codepoints
           return unless Gamba::TrueType::ArabicShaping.joins?(codes) && arabic_shaping
 
-          return arabic_shaping.shape(codes, before: shaping.before, after: shaping.after).reverse! unless shaping.reversed
+          return arabic_shaping.shape(codes, before: shaping.before, after: shaping.after) unless shaping.reversed
 
           # A ligature's characters in drawing order, as the rest of the run: readers reverse them all together.
           arabic_shaping.shape(codes.reverse!, before: shaping.before, after: shaping.after).reverse!.each do |cluster|

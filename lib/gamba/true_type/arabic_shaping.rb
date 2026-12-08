@@ -11,8 +11,12 @@ module Gamba
       LOAD_LOCK = Mutex.new
       FORM_FEATURES = %w[isol fina medi init].freeze
       LIGATURE_STAGES = [%w[rlig], %w[liga]].freeze
-      REQUIRED_FEATURES = %w[isol fina medi init rlig].freeze
+      # The language system's required feature, applied first to every glyph.
+      REQUIRED_FEATURE = "required"
+      REQUIRED_FEATURES = [REQUIRED_FEATURE, "isol", "fina", "medi", "init", "rlig"].freeze
       SCRIPT = "arab"
+      FALLBACK_SCRIPT = "DFLT"
+      NONSPACING_MARK = /\A\p{Mn}\z/
       SINGLE_SUBSTITUTION = 1
       LIGATURE_SUBSTITUTION = 4
       EXTENSION_SUBSTITUTION = 7
@@ -145,9 +149,12 @@ module Gamba
       # Glyphs in logical order and the characters each stands for: [[glyph, code or [code, …]], …].
       def shape(code_points, before: nil, after: nil)
         glyph_by_code = @file.glyph_by_code
-        code_points = sort_harakat(code_points)
-        forms = self.class.forms(code_points, before, after)
-        buffer = code_points.each_with_index.map { |code_point, index| [glyph_by_code[code_point], code_point, forms[index]] }
+        sorted = sort_harakat(code_points)
+        forms = self.class.forms(sorted, before, after)
+        # [glyph, how many typed characters it stands for, form]
+        buffer = sorted.each_with_index.map { |code_point, index| [glyph_by_code[code_point], 1, forms[index]] }
+        synthesize_mark_classes(buffer, sorted) if @synthesized_classes
+        @lookups_by_feature.fetch(REQUIRED_FEATURE, []).each { |lookup| apply(buffer, lookup) }
         # Single substitutions change one glyph each: a letter can take its form's lookups one after the other.
         buffer.each do |item|
           @lookups_by_feature[item[2]]&.each { |lookup| substitute(item, lookup) } if item[2]
@@ -156,13 +163,35 @@ module Gamba
         @ligature_stage_lookups.each do |lookup|
           next unless lookup.substitutes.each_key.any? { glyphs.key?(_1) }
 
-          (lookup.type == SINGLE_SUBSTITUTION) ? buffer.each { substitute(_1, lookup) } : ligate(buffer, lookup)
+          apply(buffer, lookup)
           glyphs = buffer.to_h { [_1[0], true] }
         end
-        buffer.each { |item| item.pop }
+        typed_clusters(buffer, code_points)
       end
 
       private
+
+      # Each glyph takes the next typed characters it stands for, in the order they were typed: copied text gives
+      # back what was typed, harakat sorted for the font or left after a ligature included.
+      def typed_clusters(buffer, code_points)
+        offset = 0
+        buffer.map do |glyph, count|
+          codes = (count == 1) ? code_points[offset] : code_points[offset, count]
+          offset += count
+          [glyph, codes]
+        end
+      end
+
+      def apply(buffer, lookup)
+        (lookup.type == SINGLE_SUBSTITUTION) ? buffer.each { substitute(_1, lookup) } : ligate(buffer, lookup)
+      end
+
+      # Without GDEF glyph classes, a glyph whose character is a nonspacing mark is a mark, as HarfBuzz does.
+      def synthesize_mark_classes(buffer, code_points)
+        buffer.each_with_index do |item, index|
+          @class_by_glyph[item[0]] ||= MARK_GLYPH if code_points[index].chr(::Encoding::UTF_8).match?(NONSPACING_MARK)
+        end
+      end
 
       # The harakat of a letter in the order HarfBuzz draws them. Marks of different combining classes commute: the
       # text stays canonically equivalent.
@@ -190,7 +219,7 @@ module Gamba
               next unless positions
 
               item[0] = ligature
-              item[1] = [*item[1], *positions.flat_map { Array(buffer[_1][1]) }]
+              item[1] += positions.sum { buffer[_1][1] }
               positions.reverse_each { buffer.delete_at(_1) }
               break
             end
@@ -233,16 +262,18 @@ module Gamba
 
         feature_count = u16(@table, feature_list)
         indices_by_feature = Hash.new { |hash, tag| hash[tag] = [] }
-        u16s(@table, language + 6, u16(@table, language + 4)).each do |feature_index|
+        feature_indices = u16s(@table, language + 6, u16(@table, language + 4)).map { [_1, nil] }
+        feature_indices << [u16(@table, language + 2), REQUIRED_FEATURE]
+        feature_indices.each do |feature_index, required_tag|
           next if feature_index >= feature_count
 
           record = feature_list + 2 + (feature_index * 6)
-          tag = read(@table, record, 4, "a4")
+          tag = required_tag || read(@table, record, 4, "a4")
           feature = feature_list + u16(@table, record + 4)
           indices_by_feature[tag].concat(u16s(@table, feature + 4, u16(@table, feature + 2)))
         end
         lookup_count = u16(@table, lookup_list)
-        (FORM_FEATURES + LIGATURE_STAGES.flatten).each_with_object({}) do |tag, lookups_by_feature|
+        [REQUIRED_FEATURE, *FORM_FEATURES, *LIGATURE_STAGES.flatten].each_with_object({}) do |tag, lookups_by_feature|
           indices = indices_by_feature[tag].select { _1 < lookup_count }
           indices.uniq!
           indices.sort!
@@ -259,16 +290,18 @@ module Gamba
         end
       end
 
+      # The arab script's default language system, or else DFLT's, as HarfBuzz picks them.
       def default_language(script_list)
-        u16(@table, script_list).times do |index|
+        offset_by_tag = Array.new(u16(@table, script_list)) do |index|
           record = script_list + 2 + (index * 6)
-          next unless read(@table, record, 4, "a4") == SCRIPT
+          [read(@table, record, 4, "a4"), u16(@table, record + 4)]
+        end.to_h
+        script_offset = offset_by_tag[SCRIPT] || offset_by_tag[FALLBACK_SCRIPT]
+        return unless script_offset
 
-          script = script_list + u16(@table, record + 4)
-          language = u16(@table, script)
-          return language.zero? ? nil : script + language
-        end
-        nil
+        script = script_list + script_offset
+        language = u16(@table, script)
+        language.zero? ? nil : script + language
       end
 
       # A lookup of single or ligature substitutions, nil for any other type.
@@ -328,21 +361,24 @@ module Gamba
       def read_glyph_classes(gdef)
         @class_by_glyph = {}
         @mark_attachment_class_by_glyph = {}
-        return unless gdef
-
-        version = read(gdef, 0, 4, "N")
-        class_offset = u16(gdef, 4)
-        attachment_offset = u16(gdef, 10)
-        @class_by_glyph = class_definition(gdef, class_offset) unless class_offset.zero?
-        @mark_attachment_class_by_glyph = class_definition(gdef, attachment_offset) unless attachment_offset.zero?
-        mark_sets_offset = (version >= 0x00010002) ? u16(gdef, 12) : 0
-        sets = mark_sets_offset.zero? ? [] : Array.new(u16(gdef, mark_sets_offset + 2)) { read(gdef, mark_sets_offset + 4 + (_1 * 4), 4, "N") }
+        @synthesized_classes = true
+        sets = []
+        if gdef
+          version = read(gdef, 0, 4, "N")
+          class_offset = u16(gdef, 4)
+          attachment_offset = u16(gdef, 10)
+          @synthesized_classes = class_offset.zero?
+          @class_by_glyph = class_definition(gdef, class_offset) unless class_offset.zero?
+          @mark_attachment_class_by_glyph = class_definition(gdef, attachment_offset) unless attachment_offset.zero?
+          mark_sets_offset = (version >= 0x00010002) ? u16(gdef, 12) : 0
+          sets = mark_sets_offset.zero? ? [] : Array.new(u16(gdef, mark_sets_offset + 2)) { mark_sets_offset + read(gdef, mark_sets_offset + 4 + (_1 * 4), 4, "N") }
+        end
         @lookups_by_feature.each_value do |lookups|
           lookups.each do |lookup|
             next unless lookup.mark_set
 
             offset = sets[lookup.mark_set]
-            lookup.mark_set = offset ? coverage_glyphs(mark_sets_offset + offset, gdef).to_h { [_1, true] } : {}
+            lookup.mark_set = offset ? coverage_glyphs(offset, gdef).to_h { [_1, true] } : {}
           end
         end
       end
