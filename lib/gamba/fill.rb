@@ -14,6 +14,9 @@ module Gamba
     # Fields within fields, at most: real forms nest a handful, crafted ones loop.
     MAX_FIELD_DEPTH = 32
     DEFAULT_SIZE = 10
+    # A default appearance names a font, a size and a colour: a few dozen bytes. Past these, its size is the default.
+    MAX_DEFAULT_APPEARANCE_BYTES = 4096
+    MAX_FONT_SIZE = 1000
 
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
     class Appearances
@@ -161,9 +164,16 @@ module Gamba
 
     # The size of the widget's default appearance, or its field's, which it inherits (ISO 32000-1 §12.7.3.3); 10
     # where it lets viewers choose.
+    # Read token by token, in time linear in its length: a pattern scanning for the number before Tf rescans each
+    # run of digits from every position, quadratic on a crafted one.
     def font_size(field, widget)
-      size = (value_of(widget[:DA]) || field[:DA]).to_s[/(\d+(?:\.\d+)?)\s+Tf/, 1].to_f
-      size.positive? ? size : DEFAULT_SIZE
+      appearance = (value_of(widget[:DA]) || field[:DA]).to_s.b
+      return DEFAULT_SIZE if appearance.bytesize > MAX_DEFAULT_APPEARANCE_BYTES
+
+      tokens = appearance.split
+      index = tokens.rindex("Tf")
+      size = Float(tokens[index - 1].delete_suffix("."), exception: false) if index&.positive?
+      (size&.finite? && size.positive? && size <= MAX_FONT_SIZE) ? size : DEFAULT_SIZE
     end
 
     def strip_actions(field)

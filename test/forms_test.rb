@@ -75,6 +75,19 @@ class FormsTest < Minitest::Test
     assert_equal rasterized(filled), rasterized(flat)
   end
 
+  def test_fill_reads_the_size_of_a_default_appearance_in_linear_time
+    sizes = {"/Helv 14 Tf 0 g" => "14.0", "/Helv 7.5 Tf" => "7.5", "/Helv 12. Tf" => "12.0", "/Helv 0 Tf 0 g" => "10.0", "/Helv Tf" => "10.0",
+             "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0"}
+    sizes.each do |appearance, expected|
+      form = Prawn::Document.new { text_field("name", at: [0, 700], width: 100, height: 20).data[:DA] = PDF::Core::LiteralString.new(appearance) }.render
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      filled = Gamba.fill(form, "name" => "Alice")
+
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1, appearance[0, 20]
+      assert_equal [expected], Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b.scan(%r{^BT\n/Helv (\S+) Tf}).flatten, appearance[0, 20]
+    end
+  end
+
   def test_fill_drops_javascript_and_refuses_what_a_field_cannot_take
     form = Prawn::Document.new do
       widget = text_field "name", at: [0, 700], width: 100, height: 20
