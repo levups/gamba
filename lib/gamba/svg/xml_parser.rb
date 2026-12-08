@@ -18,9 +18,6 @@ module Gamba
     SINGLE_QUOTED = /[^']*/
     TEXT = /[^<]+/
     BLANK = /\A[ \t\r\n]*\z/
-    COMMENT_END = /-->/
-    CDATA_END = /\]\]>/
-    INSTRUCTION_END = /\?>/
     INSTRUCTION_BODY = /\A(?:[ \t\r\n]+(.*))?\z/m
     DOCTYPE = /!DOCTYPE[ \t\r\n]+((?:[A-Za-z_][-A-Za-z0-9._]*:)?[A-Za-z_][-A-Za-z0-9._]*)(?:[ \t\r\n]+(?:PUBLIC[ \t\r\n]+"([-\x20\r\na-zA-Z0-9()+,.\/:=?;!*@$_%#']*)"|(SYSTEM))[ \t\r\n]+"([^"]*)")?[ \t\r\n]*>/
     DECLARATION = /\A[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"((?i:UTF-8))"|'((?i:UTF-8))'))?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(?:"(yes|no)"|'(yes|no)'))?[ \t\r\n]*\z/
@@ -146,10 +143,11 @@ module Gamba
       @context = @context.parent
     end
 
+    # XML 1.0 §2.5: a comment holds no "--", so the first one must close it, as "-->". Anything else, such as "--->"
+    # or "--!>", goes to REXML, which refuses it.
     def comment
-      text = @scanner.scan_until(COMMENT_END) or raise Unsupported
-      text = text.delete_suffix("-->")
-      raise Unsupported if text.include?("--") || text.end_with?("-")
+      text = text_until("--")
+      raise Unsupported unless @scanner.skip(">")
 
       @context.add(REXML::Comment.new(text))
     end
@@ -157,16 +155,23 @@ module Gamba
     def cdata
       raise Unsupported if @names.empty?
 
-      text = @scanner.scan_until(CDATA_END) or raise Unsupported
-      @context.add(REXML::CData.new(text.delete_suffix("]]>")))
+      @context.add(REXML::CData.new(text_until("]]>")))
+    end
+
+    # The text up to the first delimiter, found by a plain search, with the scanner moved past the delimiter.
+    def text_until(delimiter)
+      scanner = @scanner
+      finish = scanner.string.byteindex(delimiter, scanner.pos) or raise Unsupported
+      text = scanner.string.byteslice(scanner.pos, finish - scanner.pos)
+      scanner.pos = finish + delimiter.bytesize
+      text
     end
 
     def instruction
       scanner = @scanner
       at_start = scanner.pos == 2
       target = scanner.scan(QNAME) or raise Unsupported
-      body = scanner.scan_until(INSTRUCTION_END) or raise Unsupported
-      body = body.delete_suffix("?>")
+      body = text_until("?>")
       if target.casecmp?("xml")
         declaration = DECLARATION.match(body) if target == "xml" && at_start
         raise Unsupported unless declaration
