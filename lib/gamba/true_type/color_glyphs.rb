@@ -213,13 +213,13 @@ module Gamba
       end
 
       def midpoint(first, second)
-        [(first[0] + second[0]).quo(2), (first[1] + second[1]).quo(2), true]
+        [(first[0] + second[0]) / 2.0, (first[1] + second[1]) / 2.0, true]
       end
 
       # The cubic curve of a quadratic one: each control point two thirds of the way from an end to its control.
       def append_quadratic(path, from, control, to)
-        first = [from[0] + ((control[0] - from[0]) * 2).quo(3), from[1] + ((control[1] - from[1]) * 2).quo(3)]
-        second = [to[0] + ((control[0] - to[0]) * 2).quo(3), to[1] + ((control[1] - to[1]) * 2).quo(3)]
+        first = [from[0] + ((control[0] - from[0]) * 2) / 3.0, from[1] + ((control[1] - from[1]) * 2) / 3.0]
+        second = [to[0] + ((control[0] - to[0]) * 2) / 3.0, to[1] + ((control[1] - to[1]) * 2) / 3.0]
         path << [*first, *second, to[0], to[1]].map { coordinate(_1) }.join(" ") << " c\n"
       end
 
