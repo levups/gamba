@@ -18,6 +18,9 @@ module Gamba
       SHAPING_FEATURES = ["liga", "kern"].freeze
       # Glyph indices are 16-bit: a coverage table naming more glyphs than that repeats or overlaps its ranges.
       MAXIMUM_COVERED_GLYPHS = 0x10000
+      # The glyphs all the coverage tables a font's features read may name together: a crafted table pointing many
+      # lookups or subtables at one large coverage would otherwise take hours to read.
+      COVERED_GLYPHS_BUDGET = 0x100000
 
       # Each character's glyph, single substitutions applied: the font's own map without them.
       attr_reader :glyph_by_code
@@ -25,6 +28,7 @@ module Gamba
       def initialize(file, features)
         @file = file
         @features = features.map(&:to_s)
+        @covered_glyphs_left = COVERED_GLYPHS_BUDGET
         @glyph_by_code = substituted_glyph_by_code
         @ligatures_by_first_glyph = read_ligatures
         @pair_lookups = read_pair_lookups
@@ -113,6 +117,8 @@ module Gamba
         end
         lookup_indices.uniq!
         lookup_indices.sort!
+        # Lookup records naming the same lookup table, or a lookup naming one subtable twice, are read once.
+        lookup_indices.uniq! { |index| lookup_offset(table, index) }
         substitutions = lookup_indices.filter_map { |index| single_substitutions(table, index).then { _1 unless _1.empty? } }
         return glyph_by_code if substitutions.empty?
 
@@ -160,7 +166,9 @@ module Gamba
           set_count = table.unpack1("@#{subtable + 4} n")
           table.unpack("@#{subtable + 6} n#{set_count}").each_with_index do |set_offset, index|
             set = subtable + set_offset
-            table.unpack("@#{set + 2} n#{table.unpack1("@#{set} n")}").each do |ligature_offset|
+            ligature_count = table.unpack1("@#{set} n")
+            spend(ligature_count)
+            table.unpack("@#{set + 2} n#{ligature_count}").each do |ligature_offset|
               ligature = set + ligature_offset
               glyph, component_count = table.unpack("@#{ligature} n2")
               ligatures[coverage[index]] << [table.unpack("@#{ligature + 4} n#{component_count - 1}"), glyph]
@@ -211,7 +219,7 @@ module Gamba
 
       # Subtables of the lookups a feature uses for the preferred script's default language, of the given type.
       def lookups(table, feature_tag, type, extension_type)
-        feature_lookup_indices(table, feature_tag).flat_map { |index| lookup_subtables(table, index, type, extension_type) }
+        feature_lookup_indices(table, feature_tag).flat_map { |index| lookup_subtables(table, index, type, extension_type) }.uniq
       end
 
       # Indices of the lookups a feature uses for the preferred script's default language, without repeats.
@@ -258,7 +266,7 @@ module Gamba
           elsif lookup_type == type
             subtable
           end
-        end
+        end.uniq
       end
 
       def default_language_features(table, script_list)
@@ -285,16 +293,25 @@ module Gamba
         raise Error, "Malformed font: a coverage table lies outside its table" if values.include?(nil)
 
         if format == 1
+          spend(count)
           values.each_with_index.to_h
         else
           ranges = values.each_slice(3).to_a
           covered = ranges.sum { |first, last, _start_index| [last - first + 1, 0].max }
           raise Error, "Malformed font: a coverage table names #{covered} glyphs" if covered > MAXIMUM_COVERED_GLYPHS
 
+          spend(covered)
+
           ranges.each_with_object({}) do |(first, last, start_index), index|
             (first..last).each { |glyph| index[glyph] = start_index + (glyph - first) }
           end
         end
+      end
+
+      # Counts glyphs read against the font's budget, raising once it is spent.
+      def spend(glyphs)
+        @covered_glyphs_left -= glyphs
+        raise Error, "Malformed font: its layout tables name more than #{COVERED_GLYPHS_BUDGET} glyphs" if @covered_glyphs_left.negative?
       end
 
       def class_definition(table, offset)
@@ -305,7 +322,9 @@ module Gamba
           table.unpack("@#{offset + 6} n#{count}").each_with_index { |glyph_class, index| classes[start + index] = glyph_class }
         else
           count = table.unpack1("@#{offset + 2} n")
-          table.unpack("@#{offset + 4} n#{count * 3}").each_slice(3) { |first, last, value| (first..last).each { classes[_1] = value } }
+          ranges = table.unpack("@#{offset + 4} n#{count * 3}").each_slice(3).to_a
+          spend(ranges.sum { |first, last, _value| [last - first + 1, 0].max })
+          ranges.each { |first, last, value| (first..last).each { classes[_1] = value } }
         end
         classes
       end

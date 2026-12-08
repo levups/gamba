@@ -36,6 +36,20 @@ class OpenTypeSubstitutionTest < Minitest::Test
     end
   end
 
+  # A CFF font's character identifiers are its glyph indices: when a feature sends two characters to one glyph
+  # (c2sc turns M into the small capital smcp makes of m), ToUnicode names the first one drawn. TrueType fonts
+  # give a code to each character.
+  def test_characters_sharing_a_substituted_glyph_extract_as_the_first_one_in_cff_fonts
+    texts = FONTS.transform_values do |font|
+      extracted_text(Prawn::Document.new {
+        font font, features: %i[c2sc]
+        text "Mail mail"
+      }.render)
+    end
+
+    assert_equal({"otf" => "Mail Mail", "ttf" => "Mail mail"}, texts)
+  end
+
   def test_a_registered_font_takes_single_substitution_features
     width = ->(features) { Gamba.document { |document| document.register_font("Inter", normal: FONTS["ttf"], features:) }.text_width("1111", font: "Inter") }
 
@@ -89,6 +103,17 @@ class OpenTypeSubstitutionTest < Minitest::Test
     layout = layout_for(gsub({"smcp" => [0]}, [[1, [single_format1(delta: 1000, glyphs: [1])]]]), %i[smcp])
 
     assert_equal 0, layout.glyph_by_code[65]
+  end
+
+  def test_tables_reading_one_large_coverage_over_and_over_raise_at_once
+    whole_font = [2, 1, 0, 0xFFFF, 0].pack("n*")
+    single = Array.new(40) { [1, 6, 1].pack("n3") + whole_font }
+    ligature = Array.new(40) { [1, 6, 0].pack("n3") + whole_font }
+    repeated_lookup = Array.new(10, 0)
+
+    [[gsub({"smcp" => repeated_lookup}, [[1, single]]), %i[smcp]], [gsub({"liga" => repeated_lookup}, [[4, ligature]]), %i[liga]]].each do |table, features|
+      assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, features) } }
+    end
   end
 
   def test_malformed_tables_raise
