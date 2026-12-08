@@ -95,6 +95,18 @@ class SvgXmlParserTest < Minitest::Test
     end
   end
 
+  # Only what the parser leaves to REXML falls back: another error, such as a timeout raised from another thread,
+  # propagates. REXML's tree parser would wrap this one in a ParseException.
+  def test_an_error_in_the_parser_propagates
+    interruption = Class.new(StandardError)
+    REXML::Comment.singleton_class.alias_method(:original_new, :new)
+    REXML::Comment.define_singleton_method(:new) { |*| raise interruption }
+    assert_raises(interruption) { Parser.parse("#{SVG}<!-- a --></svg>") }
+  ensure
+    REXML::Comment.singleton_class.alias_method(:new, :original_new)
+    REXML::Comment.singleton_class.remove_method(:original_new)
+  end
+
   def test_an_io_parses_as_rexml_parses_it
     data = "#{SVG}<rect/></svg>"
     assert_equal RexmlTrees.outcome { REXML::Document.new(StringIO.new(data)) }, RexmlTrees.outcome { Parser.parse(StringIO.new(data)) }

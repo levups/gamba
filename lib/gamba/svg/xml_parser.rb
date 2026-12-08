@@ -28,9 +28,9 @@ module Gamba
 
     def self.parse(data)
       new(data).parse
-    rescue
-      # A document this parser does not take, or one REXML may refuse (Text.new checks characters, as REXML's tree
-      # parser does): REXML reads it again and decides, with its own error.
+    rescue Unsupported
+      # A document this parser does not take: REXML reads it again and decides, with its own tree or error. Any
+      # other error, such as a timeout raised from another thread, propagates.
       REXML::Document.new(data)
     end
 
@@ -124,7 +124,7 @@ module Gamba
       @root = true
       element = @context.add_element(name)
       attributes = element.attributes
-      value_by_name.each { |attribute, value| attributes[attribute] = REXML::Attribute.new(attribute, value) }
+      checked { value_by_name.each { |attribute, value| attributes[attribute] = REXML::Attribute.new(attribute, value) } }
       return if closed
 
       @names << name
@@ -201,12 +201,23 @@ module Gamba
         raise Unsupported unless BLANK.match?(text)
 
         # REXML keeps the blanks before the root, but drops those after a DOCTYPE or the root.
-        @document.add(REXML::Text.new(text, @document.whitespace, nil, true)) unless @root || @document.doctype
+        @document.add(checked { REXML::Text.new(text, @document.whitespace, nil, true) }) unless @root || @document.doctype
       elsif (last = @context[-1]).instance_of?(REXML::Text)
         last << text
       else
-        @context.add(REXML::Text.new(text, @context.whitespace, nil, true))
+        @context.add(checked { REXML::Text.new(text, @context.whitespace, nil, true) })
       end
+    end
+
+    # REXML's nodes check their raw text, and raise a bare RuntimeError on an illegal character or reference, which its
+    # tree parser turns into a ParseException: left to REXML, which raises that. Subclasses, such as Timeout::Error,
+    # propagate.
+    def checked
+      yield
+    rescue RuntimeError => exception
+      raise unless exception.instance_of?(RuntimeError)
+
+      raise Unsupported
     end
   end
 end
