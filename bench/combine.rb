@@ -77,7 +77,7 @@ def write_labels(directory)
 end
 
 def run(directory, jit, merge)
-  command = [*(TIME_COMMAND if TIMED), RbConfig.ruby, *jit, "-I", LIB_DIRECTORY, __FILE__, merge ? "--merge" : "--read", directory]
+  command = [*(TIME_COMMAND if TIMED), RbConfig.ruby, *jit, "-I", LIB_DIRECTORY, __FILE__, merge ? "--merge" : "--read", directory, *jit]
   output, report, status = Open3.capture3(*command)
   abort "#{command.join(" ")} failed (#{status}):\n#{report.scrub}" unless status.success?
 
@@ -91,6 +91,10 @@ def median(values)
 end
 
 if (mode = ARGV.first&.delete_prefix("--")) && %w[merge read].include?(mode)
+  # A Ruby built without YJIT only warns on --yjit and runs the interpreter: its numbers would pass for YJIT's.
+  if ARGV[2] == "--yjit" && !(defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled?)
+    abort "#{RUBY_DESCRIPTION} was built without YJIT: build Ruby with YJIT to measure it"
+  end
   measure(ARGV.fetch(1), mode == "merge")
   exit
 end
