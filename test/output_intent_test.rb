@@ -67,6 +67,22 @@ class OutputIntentTest < Minitest::Test
     assert_equal "%PDF-1.6", Prawn::Document.new(output_intent: StringIO.new(CmykProfile.bytes(version: 0x04100000))).render[0, 8]
   end
 
+  def test_a_description_pointing_past_its_tag_or_the_file_is_left_unread
+    profile = CmykProfile.bytes(version: 0x04200000)
+    entry = 132 + (12 * profile.unpack1("N", offset: 128).times.find { profile.byteslice(132 + (12 * _1), 4) == "desc" })
+    offset = profile.unpack1("N", offset: entry + 4)
+    past_the_file = profile.dup.tap do |bytes|
+      bytes[entry + 8, 4] = [0x7FFFFFFF].pack("N")
+      bytes[offset + 24, 4] = [0x10000000].pack("N")
+    end
+    past_the_tag = profile.dup.tap { _1[offset + 24, 4] = [0x10000].pack("N") }
+
+    [past_the_file, past_the_tag].each do |bytes|
+      objects = PdfObjects.new(Prawn::Document.new(output_intent: StringIO.new(bytes)).render)
+      assert_equal "u:Custom", objects.value(objects.catalog.fetch("/OutputIntents").first)["/OutputConditionIdentifier"]
+    end
+  end
+
   def test_a_document_without_one_writes_none
     pdf = Prawn::Document.new { text "alice" }.render
 
@@ -80,6 +96,7 @@ class OutputIntentTest < Minitest::Test
       CmykProfile.bytes(device_class: "scnr") => /class "scnr"/,
       CmykProfile.bytes(color_space: "Lab ") => /space "Lab "/,
       CmykProfile.bytes(version: 0x05000000) => /ICC version 5/,
+      CmykProfile.bytes(version: 0x04300000) => /ICC 4.3: PDF 1.7 reads ICC up to 4.2/,
       "" => /empty/
     }.each do |bytes, message|
       error = assert_raises(ArgumentError) { Prawn::Document.new(output_intent: StringIO.new(bytes)) }

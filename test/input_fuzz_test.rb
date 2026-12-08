@@ -65,7 +65,8 @@ class InputFuzzTest < Minitest::Test
       CASES.times do |index|
         sample = samples.sample(random: picker)
         path = File.join(directory, "case_#{index}#{File.extname(sample)}")
-        File.binwrite(path, corrupter.corrupt(File.binread(sample)))
+        bytes = File.binread(sample)
+        File.binwrite(path, (sample.end_with?(".icc") && picker.rand(2).zero?) ? corrupter.corrupt_words(bytes) : corrupter.corrupt(bytes))
         failure = unclean_failure(path)
         failures << "case #{index} from #{File.basename(sample)}: #{failure}" if failure
       end
