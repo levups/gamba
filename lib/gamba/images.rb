@@ -66,12 +66,15 @@ module Gamba
         @image_profiles
       end
 
-      # The ICCBased colour space of an image's Gamba::IccProfile, its stream written once per document however many
-      # images carry the same profile.
+      # The ICCBased colour space of an image's Gamba::IccProfile.
       def icc_based_color_space(profile)
         min_version(profile.pdf_version)
-        stream = (@icc_profile_streams ||= {})[Digest::SHA1.hexdigest(profile.bytes)] ||= ref!({N: profile.components}, profile.bytes)
-        [:ICCBased, stream]
+        [:ICCBased, icc_profile_stream(profile.bytes, profile.components)]
+      end
+
+      # An ICC profile's stream, written once per document however many images and output intents carry it.
+      def icc_profile_stream(bytes, components)
+        (@icc_profile_streams ||= {})[Digest::SHA1.hexdigest(bytes)] ||= ref!({N: components}, bytes)
       end
 
       # A page of another PDF, placed and sized as an image is, written once however many times it is drawn: a

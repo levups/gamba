@@ -290,11 +290,12 @@ module Gamba
         tag_artifact { save_graphics_state { add_content("/CSAll CS 1 SCN 0.25 w 0 J\n#{paths.join("\n")}\nS") } }
       end
 
-      # The printing condition, its profile written once however many times the document renders.
+      # The printing condition, its profile written once however many times the document renders, and shared with the
+      # images that carry the same one.
       def finalize_output_intent
         min_version(@output_intent.pdf_version)
-        @output_intent_profile ||= ref!({N: @output_intent.components}, @output_intent.profile)
-        @root.data[:OutputIntents] = [@output_intent.dictionary(@output_intent_profile)]
+        profile = icc_profile_stream(@output_intent.profile, @output_intent.components)
+        @root.data[:OutputIntents] = [@output_intent.dictionary(profile)]
       end
 
       # The colour space of all the plates at once (ISO 32000-1 §8.6.6.4), shown black where there are none.

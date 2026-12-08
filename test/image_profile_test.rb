@@ -57,6 +57,17 @@ class ImageProfileTest < Minitest::Test
     assert_equal "/DeviceGray", objects.value(images(objects)[2]["/SMask"])["/ColorSpace"]
   end
 
+  def test_an_image_carrying_the_output_intents_profile_shares_its_stream
+    profile = CmykProfile.bytes
+    cmyk = jpeg("cmyk.jpg", profile)
+    pdf = Prawn::Document.new(output_intent: StringIO.new(profile), image_profiles: true) { image StringIO.new(cmyk), width: 20 }.render
+    objects = PdfObjects.new(pdf)
+    intent = objects.value(objects.catalog.fetch("/OutputIntents").first)
+
+    assert_equal intent["/DestOutputProfile"], images(objects).first["/ColorSpace"].last
+    assert_equal 1, pdf.scan("<</N 4\n").size, "one profile stream"
+  end
+
   def test_an_icc_4_profile_raises_the_pdf_version_it_needs
     assert_equal "%PDF-1.5", render(jpeg("cmyk.jpg", CmykProfile.bytes))[0, 8]
     assert_equal "%PDF-1.7", render(jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x04200000)))[0, 8]
