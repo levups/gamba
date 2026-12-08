@@ -25,12 +25,14 @@ module Gamba
           FIT_MARGIN_POINTS = 0.0001
 
           # Where a line may end: after `offset` characters of the paragraph, `end_width` into it, the next line starting
-          # `start_width` into it; the spaces stretching before the break and after the next line's start.
-          Break = Struct.new(:offset, :end_width, :start_width, :space_width_before, :space_width_after, :penalty)
+          # `start_width` into it; the width and number of the spaces before the break and before the next line's start.
+          Break = Struct.new(:offset, :end_width, :start_width, :space_width_before, :space_width_after, :spaces_before, :spaces_after, :penalty)
 
           # For each line but the last, how many characters of the paragraph it ends after and the width to wrap it at,
-          # its spaces unshrunk; nil when one of its words is wider than a line: it is wrapped line by line, which breaks
-          # that word. Measuring stops at such a word, which the wrapper would measure again with each of its syllables.
+          # its spaces shrunk as far as they may: the wrapper measures a word broken at a soft hyphen afresh on the next
+          # line, without the kerning across the break, so a line can come out a little wider than planned. nil when one
+          # of its words is wider than a line: it is wrapped line by line, which breaks that word. Measuring stops at
+          # such a word, which the wrapper would measure again with each of its syllables.
           def self.lines(document:, fragments:, width:, kerning:, hyphenated:)
             arranger = Arranger.new(document, kerning:)
             arranger.format_array = fragments
@@ -43,17 +45,25 @@ module Gamba
           end
 
           def initialize(segments)
-            @breaks = [Break.new(0, 0, 0, 0, 0, 0)]
+            @breaks = [Break.new(0, 0, 0, 0, 0, 0, 0, 0)]
             space_width = 0
+            spaces = 0
+            # Every space of a justified line widens or narrows by as much: none may shrink below nothing, the narrowest
+            # of a paragraph set in several sizes included.
+            @narrowest_space_width = Float::INFINITY
             previous_width = 0
             last_word = nil
             segments.each do |text, offset, fit_width, width|
               breaks = LineWrap::BREAKS_BY_ENCODING[text.encoding]
               if text.match?(breaks.white_space_pattern)
-                space_width += width - previous_width if text.include?(" ")
-                add_space_break(last_word, width, space_width) if last_word
+                if (count = text.count(" ")).positive?
+                  space_width += width - previous_width
+                  spaces += count
+                  @narrowest_space_width = [@narrowest_space_width, (width - previous_width) / count].min
+                end
+                add_space_break(last_word, width, space_width, spaces) if last_word
               else
-                last_word = Break.new(offset, width, width, space_width, space_width, 0)
+                last_word = Break.new(offset, width, width, space_width, space_width, spaces, spaces, 0)
                 if breaks.soft_hyphen && text.end_with?(breaks.soft_hyphen)
                   @breaks << last_word.tap { _1.end_width = fit_width }
                   last_word.penalty = HYPHEN_PENALTY
@@ -63,6 +73,7 @@ module Gamba
               end
               previous_width = width
             end
+            @narrowest_space_width = 0 if @narrowest_space_width.infinite?
             @breaks.pop if last_word && @breaks.last.equal?(last_word)
             @breaks << (last_word || @breaks.first)
           end
@@ -94,7 +105,7 @@ module Gamba
             start = 0
             while (index = next_break[start]) != last
               line_end = @breaks[index]
-              lines << [line_end.offset, [width, line_end.end_width - @breaks[start].start_width + FIT_MARGIN_POINTS].max]
+              lines << [line_end.offset, width + shrink(@breaks[start], line_end) + FIT_MARGIN_POINTS]
               start = index
             end
             lines
@@ -104,16 +115,21 @@ module Gamba
 
           # A space after a word is where its line may end, unless the word ends at a hyphen, already one: the next line
           # starts past the space either way.
-          def add_space_break(last_word, width, space_width)
+          def add_space_break(last_word, width, space_width, spaces)
             @breaks << last_word unless @breaks.last.equal?(last_word)
             last_word.start_width = width
             last_word.space_width_after = space_width
+            last_word.spaces_after = spaces
+          end
+
+          def shrink(start, line_end)
+            (line_end.spaces_before - start.spaces_after) * @narrowest_space_width * SHRINK_PER_SPACE_WIDTH
           end
 
           # Whether a line from start to line_end fits, its spaces shrunk, or before them its trailing ones.
           def reaches?(start, line_end, width)
             reach = (line_end.end_width < line_end.start_width) ? line_end.end_width : line_end.start_width
-            reach - start.start_width - (line_end.space_width_before - start.space_width_after) * SHRINK_PER_SPACE_WIDTH <= width
+            reach - start.start_width - shrink(start, line_end) <= width
           end
 
           # How far its spaces stretch or shrink, as TeX's badness, 0 for the last line, which is not justified; nil
@@ -122,14 +138,13 @@ module Gamba
             slack = width - (line_end.end_width - start.start_width)
             return (slack < FIT_MARGIN_POINTS) ? nil : 0 if last_line
 
-            space_width = line_end.space_width_before - start.space_width_after
             if slack.negative?
-              shrink = space_width * SHRINK_PER_SPACE_WIDTH
+              shrink = shrink(start, line_end)
               return if -slack > shrink - FIT_MARGIN_POINTS
 
               100 * (-slack / shrink)**3
             else
-              stretch = space_width * STRETCH_PER_SPACE_WIDTH
+              stretch = (line_end.space_width_before - start.space_width_after) * STRETCH_PER_SPACE_WIDTH
               stretch.positive? ? 100 * (slack / stretch)**3 : slack * UNSTRETCHABLE_BADNESS_PER_POINT
             end
           end

@@ -79,7 +79,7 @@ module Gamba
               @planned_lines = (kept_lines.dup if kept_key == paragraph_plan_key(paragraph)) ||
                 Paragraph.lines(document: @document, fragments: paragraph, width: available_width, kerning: @kerning, hyphenated: !@hyphenation.nil?) || []
               @paragraph_consumed = 0
-              @paragraph_length = paragraph.sum { _1[:text].length }
+              @paragraph_length = paragraph.sum { LineWrap.visible_length(_1[:text]) }
             end
             line_end, width = @planned_lines.first
             [line_end - @paragraph_consumed, width] if line_end
@@ -99,7 +99,7 @@ module Gamba
             return if @planned_lines.nil? || @planned_lines.empty? || @arranger.finished?
 
             paragraph = unconsumed_paragraph
-            rest_start = @paragraph_length - paragraph.sum { _1[:text].length }
+            rest_start = @paragraph_length - paragraph.sum { LineWrap.visible_length(_1[:text]) }
             lines = @planned_lines.map { |line_end, width| [line_end - rest_start, width] }
             @document.send(:kept_paragraph_plan=, [paragraph_plan_key(paragraph), lines])
           end
@@ -108,9 +108,14 @@ module Gamba
             @arranger.unconsumed.take_while { _1[:text] != "\n" }
           end
 
-          # What the widths of a paragraph's words depend on, its text and the formats of its fragments aside.
+          # What the widths of a paragraph's words depend on, besides the text and formats of its fragments, which are
+          # compared without their soft hyphens: the next box hyphenates again the line this one gave back whole.
           def paragraph_plan_key(paragraph)
-            [available_width, @kerning, @hyphenation, @document.font, @document.font_size, @document.character_spacing, paragraph]
+            fragments = paragraph.map do |fragment|
+              soft_hyphen = LineWrap::BREAKS_BY_ENCODING[fragment[:text].encoding].soft_hyphen
+              fragment.except(:normalized_soft_hyphen).merge(text: soft_hyphen ? fragment[:text].delete(soft_hyphen) : fragment[:text])
+            end
+            [available_width, @kerning, @hyphenation, @document.font, @document.font_size, @document.character_spacing, fragments]
           end
 
           NEXT_LINE_AFTER_A_WORD_BREAK = /\A[ \t\n]/
@@ -139,7 +144,7 @@ module Gamba
             line_extent = @baseline_y.zero? ? @ascender + @descender : @descender + @line_height + @leading
             return true if @baseline_y.abs + line_extent <= @height + HEIGHT_TOLERANCE
 
-            @arranger.repack_unretrieved
+            @arranger.repack_unretrieved(keep_breaks: @paragraph_justified)
             false
           end
 

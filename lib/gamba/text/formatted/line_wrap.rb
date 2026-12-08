@@ -46,8 +46,14 @@ module Gamba
           # and kerning between words set apart from the width of the whole line.
           attr_reader :space_count, :wrapped_width
 
-          # How many characters of its paragraph the line took, the white space it dropped at its start included.
+          # How many characters of its paragraph the line took, the white space it dropped at its start included, its
+          # soft hyphens not: a box hyphenates again the words of a line it could not hold, which it gave back whole.
           attr_reader :consumed_length
+
+          def self.visible_length(text)
+            soft_hyphen = BREAKS_BY_ENCODING[text.encoding].soft_hyphen
+            soft_hyphen ? text.length - text.count(soft_hyphen) : text.length
+          end
 
           def width
             @accumulated_width || 0
@@ -68,8 +74,8 @@ module Gamba
               if first_fragment_on_this_line?(fragment)
                 length = fragment.length
                 fragment.lstrip!
-                drop_leading_soft_hyphens(fragment) if @hyphenated
                 @consumed_length += length - fragment.length
+                drop_leading_soft_hyphens(fragment) if @hyphenated
               end
               next if empty_line?(fragment)
               break unless apply_font_settings_and_add_fragment_to_line(fragment)
@@ -137,7 +143,7 @@ module Gamba
               end
               if fits
                 @fragment_output << segment
-                @consumed_length += segment.length
+                @consumed_length += LineWrap.visible_length(segment)
                 @segments&.push([segment, @consumed_length, @fit_width, @accumulated_width])
               else
                 @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
@@ -182,7 +188,7 @@ module Gamba
           # A line of a paragraph broken as a whole ends where it was planned to: no word starts past that many
           # characters, though the white space after it may still trail.
           def past_planned_break?(segment, breaks)
-            @planned_length && @consumed_length + segment.length > @planned_length && !segment.match?(breaks.white_space_pattern)
+            @planned_length && @consumed_length + LineWrap.visible_length(segment) > @planned_length && !segment.match?(breaks.white_space_pattern)
           end
 
           def line_empty?

@@ -8,7 +8,7 @@ module Gamba
         class Fragment
           TRAILING_WHITE_SPACE = /[ \t]\z/
 
-          attr_reader :format_state, :text
+          attr_reader :format_state, :text, :original_text
           attr_writer :width, :word_break_after
           attr_accessor :line_height, :descender, :ascender, :word_spacing, :left, :baseline
 

@@ -162,11 +162,13 @@ module Gamba
             @fragments.shift
           end
 
-          def repack_unretrieved
+          # keep_breaks: a line given back keeps its soft hyphens and zero width spaces, which Prawn drops: the next
+          # box must find the breaks a paragraph broken as a whole was planned with.
+          def repack_unretrieved(keep_breaks: false)
             new_unconsumed = []
             while (fragment = retrieve_fragment)
               fragment.include_trailing_white_space!
-              new_unconsumed << fragment.format_state.merge(text: fragment.text)
+              new_unconsumed << fragment.format_state.merge(text: keep_breaks ? fragment.original_text : fragment.text)
             end
             @unconsumed = new_unconsumed.concat(@unconsumed)
           end

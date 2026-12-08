@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "benchmark"
 require "timeout"
 require "gamba/prawn"
 
@@ -49,12 +50,26 @@ class ParagraphJustificationTest < Minitest::Test
   end
 
   def test_a_paragraph_breaks_as_well_across_pages_as_on_one
-    paragraphs = Array.new(3) { ALICE }.join("\n")
-    tall = lines_of(Prawn::Document.new(page_size: [300, 5000], margin: 50) { text paragraphs, align: :justify, justify: :paragraph }.render)
-    paged = lines_of(Prawn::Document.new(page_size: [300, 300], margin: 50) { text paragraphs, align: :justify, justify: :paragraph }.render)
+    paragraphs = Array.new(3) { ALICE * 3 }.join("\n")
+    [{}, {hyphenate: "en"}, {hyphenate: "en", inline_format: true}].each do |options|
+      text = options[:inline_format] ? paragraphs.gsub("sister", "<b>sister</b>") : paragraphs
+      tall = lines_of(Prawn::Document.new(page_size: [300, 8000], margin: 50) { text text, align: :justify, justify: :paragraph, **options }.render)
+      paged = lines_of(Prawn::Document.new(page_size: [300, 300], margin: 50) { text text, align: :justify, justify: :paragraph, **options }.render)
 
-    assert_operator paged.size, :>, 2
-    assert_equal tall.flatten, paged.flatten
+      assert_operator paged.size, :>, 5, options
+      assert_equal tall.flatten, paged.flatten, options
+    end
+  end
+
+  def test_no_space_shrinks_below_nothing_on_a_line_in_several_sizes
+    spans = Array.new(40) { |index| (index % 6 == 0) ? "word<font size='150'> </font>" : "<font size='3'>ab cd</font> " }.join
+    smallest_space = Prawn::Document.new.font.compute_width_of(" ", size: 3)
+    (80..400).step(40).each do |width|
+      pdf = Prawn::Document.new(page_size: [500, 5000])
+      pdf.bounding_box([0, pdf.cursor], width:) { pdf.text spans, align: :justify, justify: :paragraph, inline_format: true }
+
+      assert_operator pdf_word_spacings(pdf.render).min, :>, -smallest_space, width
+    end
   end
 
   def test_a_word_wider_than_the_line_leaves_its_paragraph_wrapped_line_by_line
@@ -108,7 +123,18 @@ class ParagraphJustificationTest < Minitest::Test
     Timeout.timeout(SECONDS) do
       Prawn::Document.new { text "a " * 40_000, align: :justify, justify: :paragraph }.render
       Prawn::Document.new { text "hyphenation" * 2_000, align: :justify, justify: :paragraph, hyphenate: "en" }.render
+      Prawn::Document.new { text "hyphenation " * 5_000, align: :justify, justify: :paragraph, hyphenate: "en" }.render
     end
+  end
+
+  # Four times the paragraph takes about four times as long, not sixteen: the bound leaves room for a busy machine.
+  def test_a_hyphenated_paragraph_four_times_longer_takes_far_less_than_sixteen_times_as_long
+    seconds = [1, 4].map do |times|
+      text = ALICE * 25 * times
+      Array.new(2) { Benchmark.realtime { Prawn::Document.new { text text, align: :justify, justify: :paragraph, hyphenate: "en" }.render } }.min
+    end
+
+    assert_operator seconds.last, :<, seconds.first * 10, seconds.inspect
   end
 
   private
