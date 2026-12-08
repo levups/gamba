@@ -11,7 +11,8 @@ module Gamba
     DEVICE_CLASSES = %w[prtr mntr].freeze
     HEADER_SIZE = 128
     # The PDF version that reads each minor version of ICC 4 (ISO 32000-1 Table 67); output intents need PDF 1.4.
-    PDF_VERSION_BY_ICC_4_MINOR = {0 => 1.5, 1 => 1.6}.freeze
+    # ICC 4.3 and 4.4 are read from PDF 2.0 only, which Gamba does not write.
+    PDF_VERSION_BY_ICC_4_MINOR = {0 => 1.5, 1 => 1.6, 2 => 1.7}.freeze
     OUTPUT_INTENTS_PDF_VERSION = 1.4
 
     attr_reader :profile, :components, :pdf_version
@@ -56,25 +57,38 @@ module Gamba
     end
 
     # The profile's own name: its desc tag, in ICC 2's textDescriptionType or ICC 4's multiLocalizedUnicodeType
-    # (first record), nil when it has none that reads.
+    # (first record), nil when it has none that reads. Every offset and length is the file's word: each read is
+    # bounded by the tag, and the tag by the file.
     def self.description(profile)
       count = profile.unpack1("N", offset: HEADER_SIZE)
+      return nil if HEADER_SIZE + 4 + (12 * count) > profile.bytesize
+
       tag = count.times.lazy.map { profile.unpack("a4NN", offset: HEADER_SIZE + 4 + (12 * _1)) }.find { _1.first == "desc" }
       return nil unless tag
 
       _signature, offset, size = tag
-      text = case profile.byteslice(offset, 4)
+      return nil if size < 12 || offset + size > profile.bytesize
+
+      description_text(profile.byteslice(offset, size))&.strip&.then { _1 unless _1.empty? }
+    end
+
+    def self.description_text(tag)
+      case tag.byteslice(0, 4)
       when "desc"
-        length = profile.unpack1("N", offset: offset + 8)
-        profile.byteslice(offset + 12, length).to_s.delete_suffix("\x00").force_encoding(Encoding::ASCII_8BIT).then { _1.ascii_only? ? _1.encode(Encoding::UTF_8) : nil }
+        length = tag.unpack1("N", offset: 8)
+        ascii = tag.byteslice(12, length) if 12 + length <= tag.bytesize
+        ascii&.delete_suffix("\x00")&.then { _1.ascii_only? ? _1.encode(Encoding::UTF_8) : nil }
       when "mluc"
-        length, start = profile.unpack("NN", offset: offset + 20)
-        profile.byteslice(offset + start, length).to_s.force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if start + length <= size
+        return nil if tag.bytesize < 28
+
+        length, start = tag.unpack("NN", offset: 20)
+        utf16 = tag.byteslice(start, length) if start + length <= tag.bytesize && length.even?
+        utf16 && String.new(utf16, encoding: Encoding::UTF_16BE).encode(Encoding::UTF_8)
       end
-      text&.strip&.then { _1 unless _1.empty? }
-    rescue ArgumentError, TypeError, EncodingError
+    rescue EncodingError
       nil
     end
+    private_class_method :description_text
 
     private
 
@@ -113,7 +127,10 @@ module Gamba
     def pdf_version_for(major, minor)
       case major
       when 2 then OUTPUT_INTENTS_PDF_VERSION
-      when 4 then PDF_VERSION_BY_ICC_4_MINOR.fetch(minor, 1.7)
+      when 4
+        PDF_VERSION_BY_ICC_4_MINOR.fetch(minor) do
+          raise ArgumentError, "output_intent's profile is ICC 4.#{minor}: PDF 1.7 reads ICC up to 4.2, and Gamba writes PDF 1.7 at most"
+        end
       else raise ArgumentError, "output_intent's profile is ICC version #{major}: PDF reads versions 2 and 4"
       end
     end
