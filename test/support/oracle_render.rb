@@ -59,6 +59,7 @@ module PrawnSwitch
   DEFAULT_TEXT_STATE = {text_rendering_mode: :fill, character_spacing: 0, word_spacing: 0, horizontal_text_scaling: 100, rise: 0}.freeze
 
   class << self
+    # The switches that changed what Prawn draws for the example being rendered.
     attr_accessor :taken
   end
 end
@@ -188,7 +189,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
       super
       closed = nil
       while (state = renderer.graphic_stack.current_state)&.save&.restored_to
-        PrawnSwitch.taken = true
+        PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
         closed = state
         renderer.restore_graphics_state
       end
@@ -208,7 +209,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
       reopen_ext_gstate_blocks
       return if header_blend_mode || renderer.graphic_stack.current_state&.blend_mode == @last_blend_mode
 
-      PrawnSwitch.taken = true
+      PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
       write_blend_mode(@last_blend_mode)
     end
 
@@ -236,7 +237,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
       renderer.graphic_stack.current_state.save = outermost
       return if open_saves.none?(&:ext_gstate)
 
-      PrawnSwitch.taken = true
+      PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
       write_ext_gstate(outermost.ext_gstate.call) if outermost.ext_gstate
       inner.each { reopen_graphics_state(_1) }
     end
@@ -248,7 +249,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
       saved_elsewhere = open_saves.reject { |open_save| saves_on_page.any? { _1.equal?(open_save) } }
       return if saved_elsewhere.none?(&:ext_gstate)
 
-      PrawnSwitch.taken = true
+      PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
       renderer.graphic_state
       saved_elsewhere.each { reopen_graphics_state(_1) }
     end
@@ -284,7 +285,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
     end
 
     def write_pattern(type, name)
-      PrawnSwitch.taken = true
+      PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
       (page.resources[:Pattern] ||= {})[name] ||= pattern_references.fetch(name)
       set_color(type, name, pattern: true)
     end
@@ -295,7 +296,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
       differing = PrawnSwitch::GRAPHIC_SETTING_WRITERS.reject { |setting, _writer| paint(current, setting) == paint(previous, setting) }
       return if differing.empty?
 
-      PrawnSwitch.taken = true
+      PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
       state = graphic_state
       PrawnSwitch::RESUMED_STATE.each { |setting| state.public_send(:"#{setting}=", previous.public_send(setting).dup) }
       differing.each_value { |writer| send(writer) }
@@ -315,7 +316,7 @@ if ENV["ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"]
         value = public_send(setting)
         next if value == written || value == :unknown
 
-        PrawnSwitch.taken = true
+        PrawnSwitch.taken << "ORACLE_KEEP_STATE_ACROSS_PAGE_BREAK"
         send(:"update_#{setting}_state")
       end
     end
@@ -338,13 +339,14 @@ if ENV["ORACLE_SKIP_UNKNOWN_TEXT_RENDERING_MODE"]
     def update_text_rendering_mode_state
       return super unless text_rendering_mode == :unknown
 
-      PrawnSwitch.taken = true
+      PrawnSwitch.taken << "ORACLE_SKIP_UNKNOWN_TEXT_RENDERING_MODE"
     end
   end)
 end
 
 # ORACLE_CHARACTER_SPACING_BETWEEN_WORDS: like Gamba, a line being wrapped counts the character spacing after the
-# last glyph of each word it measures before the next one, and none after a soft hyphen dropped within the line.
+# last glyph of each word it measures before the next one, and none after a soft hyphen dropped within the line or
+# a zero-width space, which is never drawn. Prawn's own width runs alongside, to tell where a line breaks elsewhere.
 if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
   Prawn::Text::Formatted::LineWrap.prepend(Module.new do
     private
@@ -352,24 +354,33 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
     def initialize_line(options)
       super
       @spacing_after_line = 0
+      @unspaced_width = 0
     end
 
     def add_fragment_to_line(fragment)
       return super if fragment == "" || fragment == "\n"
 
       character_spacing = @document.character_spacing
-      PrawnSwitch.taken = true unless character_spacing.zero?
       tokenize(fragment).each do |segment|
         shy = soft_hyphen(segment.encoding)
-        if segment == zero_width_space(segment.encoding)
+        zwsp = zero_width_space(segment.encoding)
+        measured = (zwsp && !character_spacing.zero? && segment.include?(zwsp)) ? segment.delete(zwsp) : segment
+        unspaced_width = (segment == zwsp) ? 0 : @document.width_of(segment, kerning: @kerning)
+        unspaced_fits = @unspaced_width + unspaced_width <= @width
+        if segment == zwsp || measured.empty?
           fits = @accumulated_width <= @width
         else
-          segment_width = @document.width_of(segment, kerning: @kerning) + @spacing_after_line
+          segment_width = @document.width_of(measured, kerning: @kerning) + @spacing_after_line
           if (fits = @accumulated_width + segment_width <= @width)
             @accumulated_width += segment_width
             @accumulated_width -= @document.width_of(shy, kerning: @kerning) + character_spacing if segment[-1] == shy
             @spacing_after_line = character_spacing
           end
+        end
+        PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS" unless fits == unspaced_fits
+        if unspaced_fits
+          @unspaced_width += unspaced_width
+          @unspaced_width -= @document.width_of(shy, kerning: @kerning) if segment[-1] == shy
         end
         if fits
           @fragment_output += segment
@@ -385,8 +396,13 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
     end
 
     def append_char(char)
-      char_width = @document.width_of(char) + @spacing_after_line
-      return false unless @accumulated_width + char_width <= @width
+      unspaced_width = @document.width_of(char)
+      char_width = unspaced_width + @spacing_after_line
+      fits = @accumulated_width + char_width <= @width
+      unspaced_fits = @unspaced_width + unspaced_width <= @width
+      PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS" unless fits == unspaced_fits
+      @unspaced_width += unspaced_width if unspaced_fits
+      return false unless fits
 
       @accumulated_width += char_width
       @fragment_output << char
@@ -470,7 +486,7 @@ end
 
 def render(example, output_directory)
   output = File.join(output_directory, example.name.tr("/#", "--"))
-  PrawnSwitch.taken = false
+  PrawnSwitch.taken = []
   if example.options[:standalone]
     Dir.mktmpdir do |directory|
       Dir.chdir(directory) { example.block.call }
@@ -485,7 +501,9 @@ def render(example, output_directory)
 rescue StandardError, ScriptError => exception
   File.write("#{output}.error", "#{exception.class}: #{exception.message}\n#{exception.backtrace.first(5).join("\n")}")
 ensure
-  FileUtils.touch("#{output}.switched") if PrawnSwitch.taken
+  # <name>.switched for any switch, and <name>.switched-<SWITCH> for each one taken.
+  FileUtils.touch("#{output}.switched") unless PrawnSwitch.taken.empty?
+  PrawnSwitch.taken.uniq.each { FileUtils.touch("#{output}.switched-#{_1}") }
 end
 
 output_directory, *paths = ARGV

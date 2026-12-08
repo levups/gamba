@@ -107,6 +107,9 @@ module Gamba
 
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
             character_spacing = @document.character_spacing
+            zero_width_space = breaks.zero_width_space
+            # A zero-width space is never drawn, so no spacing follows it: white space holding one is measured without it.
+            without_zero_width_spaces = zero_width_space && !character_spacing.zero?
             if @hyphenated
               @word_start_width = @accumulated_width + @spacing_after_line
               @word_prefix = +""
@@ -116,10 +119,10 @@ module Gamba
             while (segment = scanner.scan(breaks.scan_pattern))
               if @hyphenated
                 fits = syllable_fits?(segment, breaks, character_spacing)
-              elsif segment == breaks.zero_width_space
+              elsif segment == zero_width_space || (without_zero_width_spaces && (measured = segment.delete(zero_width_space)).empty?)
                 fits = @accumulated_width <= @width
               else
-                segment_width = @document.width_of(segment, @width_options) + @spacing_after_line
+                segment_width = @document.width_of(without_zero_width_spaces ? measured : segment, @width_options) + @spacing_after_line
                 if (fits = @accumulated_width + segment_width <= @width)
                   @accumulated_width += segment_width
                   # A soft hyphen is dropped within a line, and the spacing after it.

@@ -139,3 +139,5 @@
   examples:
     - character_spacing_wrapped_lines
     - text-kerning_and_character_spacing-1
+    - text_state_across_page_break
+    - text_state_page_numbers
