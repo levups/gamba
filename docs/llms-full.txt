@@ -1001,7 +1001,7 @@ choice_field "country", at: [0, 610], width: 120, height: 20, options: %w[France
 
 Each field draws its value with an appearance of its own, in Helvetica, its check marks and dots as paths, so every viewer shows it the same way without regenerating it. A value Helvetica cannot draw raises `Prawn::Errors::IncompatibleStringEncoding` rather than leave the box empty. PDF/A and tagged documents refuse fields for now, with a named violation.
 
-A native document places fields as boxes, where the layout puts them: `text_field` and `choice_field` take the width of their box unless told, one line high, three for a multiline text field, as many as its options for a list box; `check_box` and `radio_button` are as wide as their `size`, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them, so each can sit beside its label. A field that does not fit goes to the next page, like an image.
+A native document places fields as boxes, where the layout puts them: `text_field` and `choice_field` take the width of their box unless told, one line high, three for a multiline text field, as many as its options for a list box; `check_box` and `radio_button` are as wide as their `size`, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them, so each can sit beside its label. A field named like one already written is that field again, with the same settings and value, or raises: a field in a footer is one field with a box on every page, initials filled in once. A field that does not fit goes to the next page, like an image.
 
 ```ruby
 document.row(gap: 6) do |row|

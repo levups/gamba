@@ -1164,7 +1164,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.text_field(@name, at: corner, width:, height: @height, **@options)
+        prawn.send(:joining_fields) { prawn.text_field(@name, at: corner, width:, height: @height, **@options) }
       end
     end
 
@@ -1184,12 +1184,14 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.choice_field(@name, at: corner, width:, height: @height, **@options)
+        prawn.send(:joining_fields) { prawn.choice_field(@name, at: corner, width:, height: @height, **@options) }
       end
     end
 
     # A square field as wide and high as its size, drawn at the left of its box.
     class SquareField < Field
+      # As wide as its size: it does not grow.
+      OPTIONS = (Field::OPTIONS - %i[grow] + %i[size]).freeze
       DEFAULT_SIZE = 12
 
       def initialize(name, size: DEFAULT_SIZE, **)
@@ -1205,9 +1207,11 @@ module Gamba
     end
 
     class CheckBox < SquareField
-      OPTIONS = (Field::OPTIONS + %i[size checked]).freeze
+      OPTIONS = (SquareField::OPTIONS + %i[checked]).freeze
 
       def initialize(name, checked: false, **)
+        raise ArgumentError, "checked is #{checked.inspect}: give true or false" unless [true, false].include?(checked)
+
         super(name, **)
         @checked = checked
       end
@@ -1215,16 +1219,18 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.check_box(@name, at: corner, size: @height, checked: @checked)
+        prawn.send(:joining_fields) { prawn.check_box(@name, at: corner, size: @height, checked: @checked) }
       end
     end
 
     # One button of the radio buttons named name: those of a name form one field, whatever boxes hold them.
     class RadioButton < SquareField
-      OPTIONS = (Field::OPTIONS + %i[size selected]).freeze
+      OPTIONS = (SquareField::OPTIONS + %i[selected]).freeze
 
       def initialize(name, value:, selected: false, **)
         raise ArgumentError, "value is #{value.inspect}: give the non-empty String the button sends" unless value.is_a?(String) && !value.empty?
+        raise ArgumentError, "value is \"Off\": it names the state of a button turned off, give another" if value == "Off"
+        raise ArgumentError, "selected is #{selected.inspect}: give true or false" unless [true, false].include?(selected)
 
         super(name, **)
         @value = value

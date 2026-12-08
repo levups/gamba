@@ -12,8 +12,12 @@ module Gamba
     COMB = 1 << 24
     NO_TOGGLE_TO_OFF = 1 << 14
     RADIO = 1 << 15
+    RADIOS_IN_UNISON = 1 << 25
     COMBO = 1 << 17
     EDIT = 1 << 18
+    # What a field holds for all its widgets; the rest of a field written with its widget in one dictionary is the
+    # widget's (ISO 32000-1 §12.7.3.1).
+    FIELD_KEYS = %i[FT Ff T V MaxLen Opt].freeze
     # Annotation flag 3, Print.
     PRINT = 4
     PADDING = 2
@@ -69,7 +73,7 @@ module Gamba
       parent = radio_group(name)
       parent.data[:V] = selected.to_s.to_sym if selected
       buttons.each { |value, corner| radio_widget(parent, value.to_s.to_sym, corner, size, value == selected) }
-      parent
+      add_to_form(name, parent)
     end
 
     # A list of options to choose one from: a dropdown, or a list box with list: true. value is the option chosen.
@@ -84,22 +88,58 @@ module Gamba
 
     private
 
-    # One radio button of the group name, which its first button starts: the native layout places them one by one.
-    def add_radio_button(name, value, corner, size, selected)
-      group = (@radio_groups ||= {})[name] ||= radio_group(name)
-      state = value.to_sym
-      raise ArgumentError, "the radio buttons #{name.inspect} already have a button #{value.inspect}: give each its own value" if group.data[:Kids].any? { _1.data[:AP][:N].key?(state) }
-      raise ArgumentError, "the radio buttons #{name.inspect} already have a button selected, #{group.data[:V].to_s.inspect}: select one" if selected && group.data[:V] != :Off
+    # What the native layout writes its fields within: a field named like one already written is that field, given
+    # one more widget, so a footer's field is one field across the pages; a different kind of field raises.
+    def joining_fields
+      @joining_fields = true
+      yield
+    ensure
+      @joining_fields = false
+    end
 
+    # One radio button of the group name, which its first button starts: the native layout places them one by one.
+    # A value already in the group raises on the same page; on another, a footer's for instance, it turns on and off
+    # with the first.
+    def add_radio_button(name, value, corner, size, selected)
+      check_forms_allowed
+      state = value.to_sym
+      group = form_fields[name]
+      raise ArgumentError, "a field named #{name.inspect} is already written, and it is not radio buttons: give each field its own name" if group && !radio_group?(group)
+
+      group ||= radio_group(name)
+      same_value = group.data[:Kids].select { _1.data[:AP][:N].key?(state) }
+      drawn = drawn_here(same_value, widget_rectangle(corner, size, size))
+      return drawn if drawn
+      raise ArgumentError, "the radio buttons #{name.inspect} already have a button #{value.inspect} on this page: give each its own value" if same_value.any? { _1.data[:P] == page.dictionary }
+      if selected && ![:Off, state].include?(group.data[:V])
+        raise ArgumentError, "the radio buttons #{name.inspect} already have a button selected, #{group.data[:V].to_s.inspect}: select one"
+      end
+
+      group.data[:Ff] |= RADIOS_IN_UNISON unless same_value.empty?
       group.data[:V] = state if selected
-      radio_widget(group, state, corner, size, selected)
+      widget = radio_widget(group, state, corner, size, group.data[:V] == state)
+      add_to_form(name, group) unless form_fields.key?(name)
+      widget
+    end
+
+    def radio_group?(field)
+      field.data[:FT] == :Btn && field.data[:Ff].to_i.anybits?(RADIO)
     end
 
     def radio_group(name)
       check_forms_allowed
-      parent = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
-      acro_form[:Fields] << parent
-      parent
+      ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
+    end
+
+    # The fields of the document by name, the first of a name where Prawn's calls wrote two.
+    def form_fields
+      @form_fields ||= {}
+    end
+
+    def add_to_form(name, field)
+      acro_form[:Fields] << field
+      form_fields[name] ||= field
+      field
     end
 
     def radio_widget(parent, state, corner, size, on)
@@ -115,21 +155,61 @@ module Gamba
     end
 
     # The field and its widget in one dictionary, its appearance the block's: a form, or forms by state.
-    def add_field(name, corner, width, height, field)
+    def add_field(name, corner, width, height, field, &)
       Forms.check_name(name)
       check_forms_allowed
-      widget = form_widget(corner, width, height, T: field_text(name), **field.compact)
+      field = {T: field_text(name), **field.compact}
+      existing = form_fields[name] if @joining_fields
+      return join_field(name, existing, corner, width, height, field, &) if existing
+
+      widget = form_widget(corner, width, height, **field)
       appearance = yield(width, height)
       widget.data[:AP] = {N: appearance}
-      acro_form[:Fields] << widget
+      add_to_form(name, widget)
+    end
+
+    # One more widget for the field name, unless one is already drawn here.
+    def join_field(name, existing, corner, width, height, field)
+      kept = existing.data.slice(*FIELD_KEYS)
+      given = field.slice(*FIELD_KEYS)
+      unless PDF::Core.pdf_object(kept.except(:T)) == PDF::Core.pdf_object(given.except(:T))
+        raise ArgumentError, "a field named #{name.inspect} is already written, of another kind or with other settings or value: give each field its own name, or the same settings"
+      end
+
+      drawn = drawn_here(existing.data[:Kids] || [existing], widget_rectangle(corner, width, height))
+      return drawn if drawn
+
+      parent = existing.data[:Kids] ? existing : split_field(name, existing)
+      widget = form_widget(corner, width, height, Parent: parent, **field.except(*FIELD_KEYS))
+      widget.data[:AP] = {N: yield(width, height)}
+      parent.data[:Kids] << widget
       widget
     end
 
-    def form_widget(corner, width, height, **entries)
+    # A field written with its widget in one dictionary becomes a field with its widgets as kids.
+    def split_field(name, merged)
+      parent = ref!(merged.data.slice(*FIELD_KEYS).merge(Kids: [merged]))
+      FIELD_KEYS.each { merged.data.delete(_1) }
+      merged.data[:Parent] = parent
+      fields = acro_form[:Fields]
+      fields[fields.index { _1.equal?(merged) }] = parent
+      form_fields[name] = parent
+    end
+
+    # The widget already at rectangle on this page, as when a footer is drawn again for a document rendered twice.
+    def drawn_here(widgets, rectangle)
+      widgets.find { _1.data[:P] == page.dictionary && _1.data[:Rect] == rectangle }
+    end
+
+    def widget_rectangle(corner, width, height)
       x, y = corner
       left = x + bounds.absolute_left
       top = y + bounds.absolute_bottom
-      widget = ref!(Type: :Annot, Subtype: :Widget, Rect: [left, top - height, left + width, top], F: PRINT, P: page.dictionary, **entries)
+      [left, top - height, left + width, top]
+    end
+
+    def form_widget(corner, width, height, **entries)
+      widget = ref!(Type: :Annot, Subtype: :Widget, Rect: widget_rectangle(corner, width, height), F: PRINT, P: page.dictionary, **entries)
       (page.dictionary.data[:Annots] ||= []) << widget
       widget
     end

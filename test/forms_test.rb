@@ -160,11 +160,65 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.radio_button "size", value: "" }
     assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], value: "Spain" }
     assert_raises(ArgumentError) { document.text_field "name", role: :figure }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "Off" }
+    assert_raises(ArgumentError) { document.check_box "agree", grow: 1 }
+    assert_raises(ArgumentError) { document.check_box "agree", checked: "yes" }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "s", selected: 1 }
 
     document.radio_button "size", value: "s", selected: true
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
     assert_raises(ArgumentError) { document.radio_button "size", value: "m", selected: true }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name" }
+  end
+
+  def test_a_field_in_a_footer_is_one_field_with_a_widget_on_each_page
+    document = Gamba.document do |yielded|
+      yielded.footer do |stack, _page|
+        stack.row(gap: 4) do |row|
+          row.text_field "initials", width: 60
+          row.radio_button "read", value: "yes"
+        end
+      end
+      yielded.text "Terms"
+      yielded.page_break
+      yielded.text "Signature"
+    end
+    document.to_s
+    pdf = document.to_s
+    fields = acro_form_fields(pdf)
+
+    assert_equal [["initials", 1], ["initials", 2], ["read", 1], ["read", 2]], fields.map { _1.values_at("fullname", "pageposfrom1") }.sort
+    assert_equal 1, fields.select { _1["fullname"] == "initials" }.map { _1["parent"] }.compact.uniq.size
+    assert_equal 4, qpdf_objects(pdf).values.count { _1.dig("value", "/Subtype") == "/Widget" }
+    filled = Gamba.fill(pdf, "initials" => "AM", "read" => "yes")
+    assert_equal 2, Open3.capture2("pdftotext", write(filled), "-").first.scan("AM").size
+    assert_equal ["/yes"] * 2, acro_form_fields(filled).select { _1["fullname"] == "read" }.map { _1["value"] }
+  end
+
+  def test_prawns_radio_buttons_first_keep_their_place_in_the_file
+    pdf = Prawn::Document.new do
+      radio_buttons "size", buttons: {"s" => [0, 700], "m" => [20, 700]}, selected: "m"
+      text_field "name", at: [0, 600], width: 100, height: 20
+    end.render
+    objects = qpdf_objects(pdf).filter_map { |key, object| [key[/\d+/].to_i, object["value"]] if object["value"].is_a?(Hash) }
+    acro_form = objects.find { _2.key?("/Fields") }.first
+
+    assert(objects.select { _2["/Subtype"] == "/Widget" && _2.key?("/Parent") }.all? { _1.first < acro_form })
+  end
+
+  def test_native_fields_join_a_field_of_their_name_and_kind
+    document = Gamba.document
+    document.prawn.radio_buttons "size", buttons: {"s" => [0, 700]}
+    document.radio_button "size", value: "m", selected: true
+    document.text_field "name", value: "Alice"
+    document.text_field "name", value: "Alice"
+
+    fields = acro_form_fields(document.to_s)
+    assert_equal [["name", "u:Alice"], ["name", "u:Alice"], ["size", "/m"], ["size", "/m"]], fields.map { _1.values_at("fullname", "value") }.sort
+    assert_raises(ArgumentError) { document.check_box "name" }
+    assert_raises(ArgumentError) { document.text_field "name", value: "Bob" }
+    assert_raises(ArgumentError) { document.radio_button "name", value: "a" }
+    assert_raises(ArgumentError) { document.text_field "size" }
   end
 
   private
