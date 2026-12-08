@@ -76,11 +76,11 @@ class TrueTypeTest < Minitest::Test
 
   # Prawn's encoding, through TTFunk: every subset holds a space, which stays in the subset of the character before it.
   def test_a_space_stays_in_the_subset_of_the_character_before_it
-    font = Prawn::Document.new.font(FONT)
+    font = Gamba::Prawn::Document.new.font(FONT)
 
     assert_equal [[1, "! "], [0, "tea "], [1, "!"]], font.encode_text("€ tea €")
     assert_equal [[0, " "], [1, "! "]], font.encode_text(" € ", kerning: true)
-    assert_equal [[1, "! "], [0, "tea "], [1, "!"]], Prawn::Document.new.font(FONT, features: [:liga]).encode_text("€ tea €")
+    assert_equal [[1, "! "], [0, "tea "], [1, "!"]], Gamba::Prawn::Document.new.font(FONT, features: [:liga]).encode_text("€ tea €")
   end
 
   # As in Prawn, each kerned run is encoded on its own: one starting with a space starts from the first subset.
@@ -92,7 +92,7 @@ class TrueTypeTest < Minitest::Test
       file.write(font_with_table("kern", kern))
       file.close
 
-      assert_equal [[0, "a"], [1, ["!", 48.828125]], [0, " tea"]], Prawn::Document.new.font(file.path).encode_text("a€ tea", kerning: true)
+      assert_equal [[0, "a"], [1, ["!", 48.828125]], [0, " tea"]], Gamba::Prawn::Document.new.font(file.path).encode_text("a€ tea", kerning: true)
     end
   end
 
@@ -140,7 +140,7 @@ class TrueTypeTest < Minitest::Test
     Dir.mktmpdir do |directory|
       woff = File.join(directory, "DejaVuSans.woff")
       File.binwrite(woff, woff_bytes(File.binread(FONT)))
-      draw = ->(font) { Prawn::Document.new { font(font) && text("Hello alice Ελένη café") }.render }
+      draw = ->(font) { Gamba::Prawn::Document.new { font(font) && text("Hello alice Ελένη café") }.render }
 
       assert_equal draw.call(FONT), draw.call(woff)
     end
