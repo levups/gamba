@@ -14,6 +14,11 @@ module Gamba
       CPAL_HEADER_SIZE = 12
       COLOR_RECORD_SIZE = 4
       OPAQUE = 255
+      # Points and components drawn for one colour glyph, all its layers together, and for every glyph of the font:
+      # components repeat the glyphs they name, so a crafted font nesting wide composites would multiply its work at
+      # every level. Twemoji Mozilla's largest emoji draws 2,032, and all of its 3,689 emoji 809,913.
+      MAXIMUM_POINTS_PER_GLYPH = 20_000
+      MAXIMUM_POINTS = 2_000_000
 
       Layer = Data.define(:glyph, :color)
 
@@ -32,6 +37,7 @@ module Gamba
         colors = read_palette(file.table("CPAL"), palette)
         @layers, @layer_range_by_glyph = read_layers(file.table("COLR"), colors)
         @procedure_by_glyph = {}
+        @points_left = MAXIMUM_POINTS
       rescue *File::MALFORMED_FONT_ERRORS => exception
         raise Error, "Malformed font: its COLR or CPAL table: #{exception.message}"
       end
@@ -47,7 +53,7 @@ module Gamba
         @procedure_by_glyph[glyph] ||= begin
           operators = +""
           alphas = []
-          glyph_path = GlyphPath.new(@file)
+          glyph_path = GlyphPath.new(@file, [MAXIMUM_POINTS_PER_GLYPH, @points_left].min)
           first_layer, count = @layer_range_by_glyph.fetch(glyph)
           @layers[first_layer, count].each do |layer|
             path = glyph_path.operators(layer.glyph)
@@ -68,6 +74,7 @@ module Gamba
               operators << path << "f\nQ\n"
             end
           end
+          @points_left -= glyph_path.points_drawn
           [operators.freeze, alphas.uniq.freeze]
         end
       rescue *File::MALFORMED_FONT_ERRORS => exception
@@ -124,14 +131,13 @@ module Gamba
     # A glyph's TrueType outline as PDF path operators, in font units: its quadratic curves turned into the cubic
     # ones PDF draws, its components placed by their offsets and transforms.
     class GlyphPath
-      # Points and components drawn for one colour glyph, all its layers together: components repeat the glyphs they
-      # name, so a crafted font nesting wide composites would multiply its work at every level. Large emoji draw a few
-      # thousand.
-      MAXIMUM_POINTS = 200_000
+      attr_reader :points_drawn
 
-      def initialize(file)
+      # Past budget points, glyphs and components counting one each, drawing raises.
+      def initialize(file, budget)
         @file = file
-        @points_left = MAXIMUM_POINTS
+        @budget = budget
+        @points_drawn = 0
       end
 
       def operators(glyph)
@@ -145,11 +151,12 @@ module Gamba
       def append(path, glyph, matrix, depth)
         raise Error, "Malformed font: its composite glyphs nest more than #{Instance::MAXIMUM_COMPONENT_DEPTH} deep" if depth > Instance::MAXIMUM_COMPONENT_DEPTH
 
+        # Before the empty glyph returns: components naming one would otherwise multiply for free.
+        spend(1)
         data = @file.glyph_data(glyph)
         return if data.bytesize < 10
 
         contour_count = data.unpack1("s>")
-        spend(1)
         if contour_count.negative?
           append_components(path, data, matrix, depth)
         else
@@ -158,8 +165,8 @@ module Gamba
       end
 
       def spend(points)
-        @points_left -= points
-        raise Error, "Malformed font: a colour glyph draws more than #{MAXIMUM_POINTS} points" if @points_left.negative?
+        @points_drawn += points
+        raise Error, "Malformed font: its colour glyphs draw more than #{ColorGlyphs::MAXIMUM_POINTS_PER_GLYPH} points each, or #{ColorGlyphs::MAXIMUM_POINTS} in all" if @points_drawn > @budget
       end
 
       def append_contours(path, data, contour_count, matrix)

@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require "gamba/prawn"
 require "open3"
+require "timeout"
 
 # Emoji from a COLR font drawn in colour: each layer a glyph of the font filled with its palette's colour. The
 # fixture is a subset of Twemoji Mozilla (Apache 2.0, art CC BY 4.0, in Twemoji-LICENSE.txt), cut with fontTools'
@@ -143,7 +144,44 @@ class ColorFontTest < Minitest::Test
     end
   end
 
+  # The heart's layer made a composite of 10,000 components naming a second composite of 10,000 components, each
+  # naming an empty glyph: 100,000,000 glyphs to visit, refused before the budget's 20,000.
+  def test_composites_fanning_out_to_empty_glyphs_are_refused_quickly
+    font = font_with_fan_out(10_000)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = Timeout.timeout(30) { assert_raises(Gamba::TrueType::Error) { heart_page { font font, palette: 0 } } }
+
+    assert_match "points each", error.message
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
   private
+
+  # A copy of the fixture whose heart layer's glyph lists `count` times a composite that lists `count` times an empty
+  # glyph, the glyf table rewritten with long offsets.
+  def font_with_fan_out(count)
+    bytes = File.binread(EMOJI)
+    tables = Array.new(bytes.unpack1("@4 n")) { bytes.unpack("@#{12 + (_1 * 16)} a4 x4 N2") }.to_h { |tag, offset, length| [tag, bytes.byteslice(offset, length)] }
+    glyph_count = tables["maxp"].unpack1("@4 n")
+    short = tables["head"].unpack1("@50 s>").zero?
+    offsets = short ? tables["loca"].unpack("n*").map { _1 * 2 } : tables["loca"].unpack("N*")
+    glyphs = Array.new(glyph_count) { |glyph| tables["glyf"].byteslice(offsets[glyph], offsets[glyph + 1] - offsets[glyph]) }
+    colr = tables["COLR"]
+    heart = Gamba::TrueType::File.new(bytes).glyph_by_code[HEART.ord]
+    base_count, base_offset, layer_offset = colr.unpack("@2 n N2")
+    first_layer = Array.new(base_count) { colr.unpack("@#{base_offset + (_1 * 6)} n2") }.assoc(heart).last
+    layer = colr.unpack1("@#{layer_offset + (first_layer * 4)} n")
+    composite, empty = ((1...glyph_count).to_a - [layer, heart]).last(2)
+    fan_out = ->(component) { [-1, 0, 0, 512, 512].pack("s>5") + Array.new(count) { |index| [(index < count - 1) ? 0x22 : 0x02, component, 0, 0].pack("n2 c2") }.join }
+    glyphs[layer] = fan_out.call(composite)
+    glyphs[composite] = fan_out.call(empty)
+    glyphs[empty] = "".b
+    glyf = glyphs.map { _1 + ("\x00".b * (_1.bytesize % 2)) }
+    tables["loca"] = glyf.each_with_object([0]) { |glyph, locations| locations << (locations.last + glyph.bytesize) }.pack("N*")
+    tables["glyf"] = glyf.join
+    tables["head"] = tables["head"].dup.tap { _1[50, 2] = [1].pack("s>") }
+    write_font(Gamba::TrueType::Subset.assemble(tables))
+  end
 
   def heart_page(&)
     Prawn::Document.new(page_size: [100, 100], margin: 0) do
