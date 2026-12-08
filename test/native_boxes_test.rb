@@ -167,6 +167,51 @@ class NativeBoxesTest < Minitest::Test
     assert_match(/\Aa table: its row 1 is [\d.]+ pt high under a [\d.]+ pt header, the page has 228\.0 pt\z/, error.message)
   end
 
+  def test_a_table_too_narrow_for_its_columns_names_the_widest_and_how_to_narrow_them
+    told = table_error([{name: "alice"}], columns: {name: {width: 900}})
+    mixed = table_error([{name: "alice", city: "Paris", sku: "A-1"}], columns: {name: {width: 300}, city: {width: 250}, sku: {}})
+    fit = table_error([{name: "alice", city: "Paris", sku: "A-1"}], columns: {name: {width: 300}, city: {}, sku: {width: :fit, min_width: 300}})
+    many = table_error([(1..60).to_h { |index| [:"c#{index}", "x"] }])
+    role = table_error([{name: "alice"}], columns: {name: {width: 900}}, role: :artifact)
+    in_row = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.row do |row|
+          row.text "bob", width: 400
+          row.table([{name: "alice"}], columns: {name: {width: 200}})
+        end
+      end
+    end
+
+    assert_equal "a table needs 900.0 pt, its box has 540.0 pt: :name is told 900.0 pt; give :name a narrower width", told.message
+    assert_equal "a table needs 570.0 pt, its box has 540.0 pt: :name is told 300.0 pt, :city is told 250.0 pt, :sku takes 20.0 pt at least; " \
+      "give :name and :city narrower widths, or give the cells a smaller size or less padding", mixed.message
+    assert_equal "a table needs 620.0 pt, its box has 540.0 pt: :name is told 300.0 pt, :sku takes 300.0 pt with width: :fit, :city takes 20.0 pt at least; " \
+      "give :name a narrower width, or drop width: :fit and min_width from :sku so its cells wrap, or give the cells a smaller size or less padding", fit.message
+    assert_equal "a table needs 1199.8 pt for its 60 columns, its box has 540.0 pt: :c1 takes 20.0 pt at least, :c2 takes 20.0 pt at least, " \
+      ":c3 takes 20.0 pt at least; give the cells a smaller size or less padding, or the table fewer columns", many.message
+    assert_equal "a table (role :artifact) needs 900.0 pt, its box has 540.0 pt: :name is told 900.0 pt; give :name a narrower width", role.message
+    assert_equal "a table needs 200.0 pt, its box has 140.0 pt: :name is told 200.0 pt; give :name a narrower width", in_row.message
+  end
+
+  def test_prawns_table_keeps_its_own_message_about_a_width_too_small
+    error = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.prawn.table([["alice"]], column_widths: [900]) } }
+
+    assert_equal "Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", error.message
+  end
+
+  # As every box in a stack or on the page, a table told a width wider than its box is drawn as wide as its box:
+  # nothing runs past the margin. In a row, children wider than the row raise.
+  def test_a_table_told_wider_than_its_box_is_drawn_as_wide_as_its_box
+    rows = LINES.first(3)
+    fitting = Gamba.document { |document| document.table(rows, columns: COLUMNS) }
+    wide = Gamba.document { |document| document.table(rows, columns: COLUMNS, width: 800) }
+    stacked = Gamba.document { |document| document.stack(width: 300) { |stack| stack.table(rows, columns: COLUMNS, width: 800) } }
+    narrow = Gamba.document { |document| document.stack(width: 300) { |stack| stack.table(rows, columns: COLUMNS) } }
+
+    assert_equal pages(fitting.to_s), pages(wide.to_s)
+    assert_equal pages(narrow.to_s), pages(stacked.to_s)
+  end
+
   def test_rows_as_arrays_missing_columns_and_unknown_options_raise
     document = Gamba.document
 
@@ -258,6 +303,10 @@ class NativeBoxesTest < Minitest::Test
   end
 
   private
+
+  def table_error(rows, **options)
+    assert_raises(Prawn::Errors::CannotFit) { Gamba.document { |document| document.table(rows, **options) } }
+  end
 
   # Where Prawn's own table draws the same cell: its right alignment is what the native table must match.
   def prawn_right_aligned_bold_x

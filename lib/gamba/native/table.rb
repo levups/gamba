@@ -18,6 +18,8 @@ module Gamba
       # Prawn starts a new page unless a row is strictly shorter than what is left of the page: a table that
       # fills the page to the point would be cut. Measured a hair higher, it fits with room to spare or moves.
       PAGE_BREAK_SLACK_POINTS = 0.001
+      # The columns a table too narrow for them names, widest first.
+      NARROWEST_COLUMNS_NAMED = 3
 
       def initialize(rows, styling, styles, **options)
         Styles.check_options(options, OPTIONS)
@@ -170,10 +172,47 @@ module Gamba
 
         @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
+        @made = nil
         @table
       rescue Prawn::Errors::CannotFit, Prawn::Errors::IncompatibleStringEncoding => exception
-        message = (exception.message == exception.class.name) ? " has a glyph wider than its cell" : ": #{exception.message}"
+        message = if exception.message == exception.class.name then " has a glyph wider than its cell"
+        else (too_narrow(width) if exception.is_a?(Prawn::Errors::CannotFit)) || ": #{exception.message}"
+        end
         raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
+      end
+
+      # Prawn's table refuses a width below the sum of its columns' minimums: what that sum is, the widest columns
+      # and what would narrow them. nil unless that is what failed.
+      def too_narrow(width)
+        needed = @made&.cells&.min_width
+        return unless needed && needed - width > Prawn::FLOAT_PRECISION
+
+        widest = @columns.each_with_index.map { |(name, options), index| [name, options[:width], @made.column(index).min_width, index] }
+          .min_by(NARROWEST_COLUMNS_NAMED) { |*, minimum, index| [-minimum, index] }
+        takes = widest.map { |name, told, minimum| "#{name.inspect} #{column_need(told, minimum)}" }
+        more = @columns.size > widest.size
+        fixes = widest.group_by { |_, told| told.is_a?(Numeric) ? :told : told }.map { |kind, named| column_fix(kind, named.map(&:first), more) }
+        " needs #{needed.to_f.round(1)} pt#{" for its #{@columns.size} columns" if more}, its box has #{width.to_f.round(1)} pt: " \
+          "#{takes.join(", ")}; #{fixes.join(", or ")}"
+      end
+
+      def column_need(told, minimum)
+        case told
+        when :fit then "takes #{minimum.to_f.round(1)} pt with width: :fit"
+        when nil then "takes #{minimum.to_f.round(1)} pt at least"
+        else "is told #{minimum.to_f.round(1)} pt"
+        end
+      end
+
+      def column_fix(kind, names, more)
+        listed = names.map(&:inspect).join(" and ")
+        case kind
+        when :told then "give #{listed} #{(names.size > 1) ? "narrower widths" : "a narrower width"}"
+        when :fit
+          bounded = names.any? { @columns[_1][:min_width] }
+          "drop width: :fit#{" and min_width" if bounded} from #{listed} so #{(names.size > 1) ? "their" : "its"} cells wrap"
+        else "give the cells a smaller size or less padding#{", or the table fewer columns" if more}"
+        end
       end
 
       # Unless filling its width, the table keeps its columns at their natural widths.
@@ -183,6 +222,7 @@ module Gamba
         within(prawn, prawn.bounds.absolute_left, width) do
           @styles.with_default_font_size do
             prawn.make_table(data, options) do |table|
+              @made = table
               table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
               style_columns(table)
               mark_row_headers(table)

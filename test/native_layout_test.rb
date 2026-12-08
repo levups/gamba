@@ -366,7 +366,7 @@ class NativeLayoutTest < Minitest::Test
     assert_equal 'the text "W" has a glyph wider than its box', wide.message
     assert_match(/\Athe text "Ελλάδα": "Ε" \(U\+0395\) is in none of the fonts tried: /, glyph.message)
     assert_equal "an image (role :artifact): image file is an unrecognised format", image.message
-    assert_equal "a table: Table's width was set too small to contain its contents (min width 900.0, requested 540.0)", table.message
+    assert_equal "a table needs 900.0 pt, its box has 540.0 pt: :name is told 900.0 pt; give :name a narrower width", table.message
   end
 
   def test_errors_name_a_box_whatever_its_content
