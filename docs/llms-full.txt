@@ -203,11 +203,12 @@ Prawn::Document.new(watermark: {text: "Courtesy translation", opacity: 0.2})
 ```
 
 Form fields a reader fills in: text, check boxes, radio buttons and choices, each drawn by an appearance of its own,
-so every viewer shows it the same way:
+so every viewer shows it the same way, and named by its `tooltip` for screen readers, which tagged documents let
+read each field where it stands:
 
 ```ruby
 text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice Martin"
-check_box "terms", at: [0, 670], checked: true
+check_box "terms", at: [0, 670], checked: true, tooltip: "I accept the terms of sale"
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
@@ -999,7 +1000,7 @@ radio_buttons "size", buttons: {"s" => [0, 640], "m" => [20, 640]}, selected: "m
 choice_field "country", at: [0, 610], width: 120, height: 20, options: %w[France Belgique], value: "France"
 ```
 
-Each field draws its value with an appearance of its own, in Helvetica, its check marks and dots as paths, so every viewer shows it the same way without regenerating it. A value Helvetica cannot draw raises `Prawn::Errors::IncompatibleStringEncoding` rather than leave the box empty. PDF/A and tagged documents refuse fields for now, with a named violation.
+Each field draws its value with an appearance of its own, in Helvetica, its check marks and dots as paths, so every viewer shows it the same way without regenerating it. A value Helvetica cannot draw raises `Prawn::Errors::IncompatibleStringEncoding` rather than leave the box empty. Every field takes a `tooltip`, the name viewers show on hover and screen readers speak; radio buttons share their group’s. A [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf) reads each field where it is placed among the content, and PDF/UA asks every field for its tooltip; a field in a header or a footer, which readers skip, raises there. PDF/A refuses fields for now, and so does PDF/UA a value or a list box, which draw in Helvetica, with a named violation.
 
 A native document places fields as boxes, where the layout puts them: `text_field` and `choice_field` take the width of their box unless told, one line high, three for a multiline text field, as many as its options for a list box; `check_box` and `radio_button` are as wide as their `size`, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them, so each can sit beside its label. A field named like one already written is that field again, with the same settings and value, or raises: a field in a footer is one field with a box on every page, initials filled in once. A field that does not fit goes to the next page, like an image.
 
@@ -1025,7 +1026,7 @@ Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true,
 
 #### Signatures
 
-`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PAdES baseline B-B signature (`ETSI.CAdES.detached`, ETSI EN 319 142-1) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A and with `encrypt_document`, RC4 or AES-256, whose signature stays in clear as the standard has it; tagged documents refuse it for now. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A.
+`sign` signs the document when it is written, with a certificate and its private key from OpenSSL, and the intermediate certificates to include as `chain`. The signature covers every byte of the file but its own, as a PAdES baseline B-B signature (`ETSI.CAdES.detached`, ETSI EN 319 142-1) in an invisible field of the first page; viewers show its `reason`, `location` and `contact`. It works under PDF/A and with `encrypt_document`, RC4 or AES-256, whose signature stays in clear as the standard has it. A tagged document reads its field last, named “Signature of” the certificate’s holder unless `tooltip:` says otherwise. `appearance: {page:, at: [x, y], width:, height:}` also shows it in a box, `at:` its top left corner in points from the page’s lower left one: the signer, the time, the reason and the location, in Helvetica, so not under PDF/A or PDF/UA.
 
 A key kept elsewhere, in an HSM or a cloud service, signs through `signer:`, a callable that receives the SHA-256 digest to sign and returns the signature: PKCS#1 v1.5 for RSA, DER for ECDSA. `timestamp: "https://tsa.example.com"` adds an RFC 3161 timestamp of the signature from that authority, which makes it PAdES B-T and proves it existed at that time. A callable in place of the URL receives the request’s DER and returns the response’s, for an authority behind a proxy or a client of your own; Gamba sends nothing out of the process without `timestamp:`.
 
@@ -1104,7 +1105,7 @@ Each profile writes the part of the invoice its schema holds: `:minimum` the par
 
 #### Tagged PDF and PDF/UA
 
-A screen reader reads an untagged PDF glyph by glyph, in drawing order. `pdf: :ua` writes a PDF/UA-1 document (ISO 14289-1), and `pdf_a: :a` a PDF/A-3a one; they combine. Both tag the boxes of Gamba’s own API from their [roles](https://levups.github.io/gamba/guide.html#native): headings, paragraphs, lists, figures with their alternative text, and tables with their header cells, those of a column’s titles and those of a `header: true` column’s rows, in the order the boxes are placed. A span’s `link` is read where its words are, as a link holding them and the annotation that opens it, which its words describe; wrapped over several lines, it is still one link. A paragraph or a table across pages stays one; the copy of a table’s header atop each later page, headers and footers, backgrounds and borders are artifacts, which readers skip. Pages look the same as untagged ones with the same default font.
+A screen reader reads an untagged PDF glyph by glyph, in drawing order. `pdf: :ua` writes a PDF/UA-1 document (ISO 14289-1), and `pdf_a: :a` a PDF/A-3a one; they combine. Both tag the boxes of Gamba’s own API from their [roles](https://levups.github.io/gamba/guide.html#native): headings, paragraphs, lists, figures with their alternative text, and tables with their header cells, those of a column’s titles and those of a `header: true` column’s rows, in the order the boxes are placed. A span’s `link` is read where its words are, as a link holding them and the annotation that opens it, which its words describe; wrapped over several lines, it is still one link. A [form field](https://levups.github.io/gamba/guide.html#forms) is read where it is placed, as a form element holding its widget, which its tooltip names, and a signature last. A paragraph or a table across pages stays one; the copy of a table’s header atop each later page, headers and footers, backgrounds and borders are artifacts, which readers skip. Pages look the same as untagged ones with the same default font.
 
 ```ruby
 Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"}) do |document|
@@ -1116,7 +1117,7 @@ Gamba.document(pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"
 end
 ```
 
-What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link in a header, a footer or a figure, which readers skip, an annotation other than a span’s link, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file, though not one that claims PDF/UA. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
+What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing: a document without `lang` or a title, a font that is not embedded, a figure without `alt`, a list item outside a list or other boxes in one, a heading that skips a level, a link or a form field in a header, a footer or a figure, which readers skip, a form field without a tooltip, an annotation other than a span’s link or a field, and anything drawn through `document.prawn`, which no reader would see: lines and rectangles go on `document.canvas`, as artifacts. Under `pdf_a: :a` alone, which asks for no language, title or heading order, the others raise `Prawn::Errors::PdfAViolation`. In both, the default style’s font is also the document’s, looked up when first used. [`Gamba.combine`](https://levups.github.io/gamba/guide.html#combining) keeps the tags of tagged sources, so tagged files merge into a tagged file, though not one that claims PDF/UA. Drawing with Prawn’s own calls in a tagged document, and `ActualText` for ligatures, are still to come.
 
 ### Output
 

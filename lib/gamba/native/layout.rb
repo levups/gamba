@@ -1099,19 +1099,21 @@ module Gamba
     end
 
     # A form field (Gamba::Forms) as a box: placed by the layout like any other, the field written where it lands.
-    # Fields have no role: a tagged document refuses them, as Prawn's do.
+    # Fields take no role: a tagged document reads each in a Form element of its own, as Prawn's.
     class Field < Node
-      OPTIONS = %i[width grow keep_with_next].freeze
+      OPTIONS = %i[width grow keep_with_next tooltip].freeze
       ROLES = [].freeze
       KIND = "a form field"
       DEFAULT_SIZE = 10
       # A line of Helvetica as the field's appearance spaces it.
       LEADING = 1.15
 
-      def initialize(name, **)
+      def initialize(name, tooltip: nil, **)
         Gamba::Forms.check_name(name)
+        Gamba::Forms.check_tooltip(tooltip)
         super(**)
         @name = name
+        @tooltip = tooltip
       end
 
       def paint(prawn, left, top, width)
@@ -1164,7 +1166,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.send(:joining_fields) { prawn.text_field(@name, at: corner, width:, height: @height, **@options) }
+        prawn.send(:joining_fields) { prawn.text_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options) }
       end
     end
 
@@ -1184,7 +1186,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.send(:joining_fields) { prawn.choice_field(@name, at: corner, width:, height: @height, **@options) }
+        prawn.send(:joining_fields) { prawn.choice_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options) }
       end
     end
 
@@ -1219,7 +1221,7 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.send(:joining_fields) { prawn.check_box(@name, at: corner, size: @height, checked: @checked) }
+        prawn.send(:joining_fields) { prawn.check_box(@name, at: corner, size: @height, checked: @checked, tooltip: @tooltip) }
       end
     end
 
@@ -1240,7 +1242,7 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.send(:add_radio_button, @name, @value, corner, @height, @selected)
+        prawn.send(:add_radio_button, @name, @value, corner, @height, @selected, @tooltip)
       end
 
       def description

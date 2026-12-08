@@ -4,6 +4,8 @@ require_relative "test_helper"
 require "json"
 require "open3"
 require "gamba/prawn"
+require_relative "support/pdf_objects"
+require_relative "../bench/native_bench"
 
 # Form fields a reader fills in: read back by qpdf as a viewer's form would see them, and drawn by their own
 # appearances, which MuPDF and Poppler both show.
@@ -51,6 +53,70 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700] }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
+    assert_raises(ArgumentError) { document.check_box "agree", at: [0, 700], tooltip: 42 }
+  end
+
+  def test_a_tagged_form_reads_each_widget_in_a_form_element_named_by_its_tooltip
+    pdf = tagged_form.to_s
+    objects = PdfObjects.new(pdf)
+    widgets = objects.of_type("/Annot")
+    forms = objects.of_type("/StructElem").select { _1["/S"] == "/Form" }
+
+    assert_equal 5, widgets.size
+    assert_equal widgets, forms.map { |form| objects.value(form["/K"].fetch(0).then { objects.value(_1) }["/Obj"]) }
+    assert_equal forms, widgets.map { objects.value(objects.parent_tree.fetch(_1["/StructParent"])) }
+    assert_equal({"name" => "Your name", "agree" => "I agree to the terms", "size" => "Size", "country" => "Country"}, tooltips(pdf))
+    assert_equal "/S", objects.value(objects.pages.first)["/Tabs"]
+    assert_nil objects.marked_content_problem
+    assert_valid_pdf_ua pdf
+  end
+
+  def test_the_form_element_sits_where_the_field_is_placed_among_the_content
+    structure = PdfObjects.new(tagged_form.to_s).then do |objects|
+      document = objects.value(objects.value(objects.catalog["/StructTreeRoot"])["/K"].first)
+      document["/K"].map { objects.value(_1)["/S"] }
+    end
+
+    assert_equal %w[/H1 /P /Form /Form /P /Form /Form /Form], structure
+  end
+
+  def test_prawns_calls_tag_their_fields_too
+    document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"})
+    dejavu(document)
+    document.text "Order", role: :h1
+    document.prawn.text_field "name", at: [0, 600], width: 200, height: 20, tooltip: "Your name"
+    document.prawn.radio_buttons "size", buttons: {"s" => [0, 560], "m" => [20, 560]}, tooltip: "Size"
+    pdf = document.to_s
+
+    assert_equal 3, PdfObjects.new(pdf).of_type("/StructElem").count { _1["/S"] == "/Form" }
+    assert_equal({"name" => "Your name", "size" => "Size"}, tooltips(pdf))
+    assert_valid_pdf_ua pdf
+  end
+
+  def test_a_tagged_field_needs_a_tooltip_and_a_place_among_the_content
+    ua = -> { dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"})) }
+
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /tooltip/) { ua.call.text_field "name" }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /tooltip/) { ua.call.prawn.radio_buttons "size", buttons: {"s" => [0, 500]}, tooltip: " " }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /tooltip/) { ua.call.radio_button "size", value: "s" }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.stack(role: :artifact) { _1.check_box "agree", tooltip: "Agree" } }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.tap { |d| d.footer { _1.text_field "initials", tooltip: "Initials" } }.to_s }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /list items/) { ua.call.stack(role: :list) { _1.check_box "agree", tooltip: "Agree" } }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { ua.call.text_field "name", tooltip: "Name", value: "Alice" }
+    assert_raises(Prawn::Errors::PdfAViolation) { Gamba.document(pdf_a: :a, lang: "en").prawn.check_box "agree", at: [0, 700], tooltip: "Agree" }
+
+    document = ua.call
+    document.radio_button "size", value: "s", tooltip: "Size"
+    assert_raises_with(ArgumentError, /already have a tooltip/) { document.radio_button "size", value: "m", tooltip: "Colour" }
+  end
+
+  def test_an_untagged_field_given_a_tooltip_gets_only_its_tu
+    plain = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20 }.render
+    named = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, tooltip: "Your name" }.render
+
+    assert_equal({"name" => "Your name"}, tooltips(named))
+    refute_includes plain, "/TU"
+    refute_includes plain, "/StructParent"
   end
 
   def test_fill_sets_values_and_draws_them_with_new_appearances
@@ -181,7 +247,6 @@ class FormsTest < Minitest::Test
     document.radio_button "size", value: "s", selected: true
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
     assert_raises(ArgumentError) { document.radio_button "size", value: "m", selected: true }
-    assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name" }
   end
 
   def test_a_field_in_a_footer_is_one_field_with_a_widget_on_each_page
@@ -259,6 +324,46 @@ class FormsTest < Minitest::Test
 
   private
 
+  def tagged_form
+    document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"})
+    dejavu(document)
+    document.text "Order", role: :h1
+    document.row(gap: 6) do |row|
+      row.text "Name", width: 80
+      row.text_field "name", tooltip: "Your name"
+    end
+    document.row(gap: 4) do |row|
+      row.check_box "agree", tooltip: "I agree to the terms"
+      row.text "I agree to the terms"
+    end
+    document.row(gap: 4) do |row|
+      row.radio_button "size", value: "s", tooltip: "Size"
+      row.radio_button "size", value: "m", selected: true
+    end
+    document.choice_field "country", options: %w[France Belgique], tooltip: "Country"
+    document
+  end
+
+  def dejavu(document)
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    fonts = File.join(NativeBench::DATA_DIRECTORY, "fonts")
+    document.register_font "DejaVu", normal: File.join(fonts, "DejaVuSans.ttf")
+    document.style :default, font: "DejaVu"
+    document.prawn.font("DejaVu")
+    document
+  end
+
+  def assert_valid_pdf_ua(pdf)
+    require_verapdf
+
+    assert_nil Gamba::PdfCheck.pdf_a_failure(pdf, flavour: "ua1")
+  end
+
+  def assert_raises_with(error, message, &)
+    raised = assert_raises(error, &)
+    assert_match message, raised.message
+  end
+
   def native_order_form
     Gamba.document(margin: 36) do |document|
       document.row(gap: 6) do |row|
@@ -324,6 +429,11 @@ class FormsTest < Minitest::Test
 
   def acro_form_fields(pdf)
     JSON.parse(Open3.capture2("qpdf", "--json=2", "--json-key=acroform", write(pdf)).first).fetch("acroform").fetch("fields")
+  end
+
+  # Each field's tooltip by its name: a radio group's on the group, the parent of its buttons.
+  def tooltips(pdf)
+    qpdf_objects(pdf).values.filter_map { _1["value"] }.grep(Hash).select { _1.key?("/TU") }.to_h { [_1["/T"].delete_prefix("u:"), _1["/TU"].delete_prefix("u:")] }
   end
 
   def qpdf_objects(pdf)

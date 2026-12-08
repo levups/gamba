@@ -21,7 +21,7 @@ Gamba::Document:
   "#draw": [req component]
   "#factur_x": [req invoice, key profile, key rules, key filename, key description]
   "#fallback_fonts": [rest families]
-  "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance]
+  "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance, key tooltip]
   "#spot_color": [req name, key cmyk, key rgb, key tint]
   "#page_break": []
   "#prawn": []
@@ -69,12 +69,12 @@ Gamba::Layout::Canvas:
   "#rectangle": [req top_left, req width, req height, keyrest stroke]
 Prawn::Document:
   "#gamba": []
-  "#check_box": [req name, keyreq at, key size, key checked]
-  "#choice_field": [req name, keyreq at, keyreq width, keyreq height, keyreq options, key value, key size, key list]
+  "#check_box": [req name, keyreq at, key size, key checked, key tooltip]
+  "#choice_field": [req name, keyreq at, keyreq width, keyreq height, keyreq options, key value, key size, key list, key tooltip]
   "#factur_x": [req invoice, key profile, key rules, key filename, key description]
-  "#radio_buttons": [req name, keyreq buttons, key size, key selected]
-  "#text_field": [req name, keyreq at, keyreq width, keyreq height, key value, key size, key multiline, key password, key comb, key max_length]
-  "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance]
+  "#radio_buttons": [req name, keyreq buttons, key size, key selected, key tooltip]
+  "#text_field": [req name, keyreq at, keyreq width, keyreq height, key value, key size, key multiline, key password, key comb, key max_length, key tooltip]
+  "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance, key tooltip]
   "#spot_color": [req name, key cmyk, key rgb, key tint]
 # An invoice as data, for Factur-X: what it computes, and its XML.
 Gamba::Invoice:

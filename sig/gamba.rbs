@@ -49,7 +49,7 @@ class Gamba::Document
   def radio_button: (untyped name, value: untyped, **untyped options) -> untyped
   def register_font: (untyped family, normal: untyped, ?bold: untyped, ?italic: untyped, ?bold_italic: untyped, ?features: untyped) -> untyped
   def row: (**untyped options) -> untyped
-  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
+  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped, ?tooltip: untyped) -> untyped
   def spot_color: (untyped name, ?cmyk: untyped, ?rgb: untyped, ?tint: untyped) -> untyped
   def stack: (**untyped options) -> untyped
   def style: (untyped name, **untyped attributes) -> untyped
@@ -121,8 +121,8 @@ class Prawn::Document
   def cap_style=: (?untyped style) -> untyped
   def cell: (?untyped options) -> untyped
   def character_spacing: (?untyped amount) ?{ (*untyped) -> untyped } -> untyped
-  def check_box: (untyped name, at: untyped, ?size: untyped, ?checked: untyped) -> untyped
-  def choice_field: (untyped name, at: untyped, width: untyped, height: untyped, options: untyped, ?value: untyped, ?size: untyped, ?list: untyped) -> untyped
+  def check_box: (untyped name, at: untyped, ?size: untyped, ?checked: untyped, ?tooltip: untyped) -> untyped
+  def choice_field: (untyped name, at: untyped, width: untyped, height: untyped, options: untyped, ?value: untyped, ?size: untyped, ?list: untyped, ?tooltip: untyped) -> untyped
   def circle: (untyped center, untyped radius) -> untyped
   def close_and_stroke: () -> untyped
   def close_path: () -> untyped
@@ -251,7 +251,7 @@ class Prawn::Document
   def page_number=: (untyped) -> untyped
   def polygon: (*untyped points) -> untyped
   def process_text_options: (untyped options) -> untyped
-  def radio_buttons: (untyped name, buttons: untyped, ?size: untyped, ?selected: untyped) -> untyped
+  def radio_buttons: (untyped name, buttons: untyped, ?size: untyped, ?selected: untyped, ?tooltip: untyped) -> untyped
   def rectangle: (untyped point, untyped width, untyped height) -> untyped
   def ref: (untyped data) -> untyped
   def ref!: (untyped data) -> untyped
@@ -273,7 +273,7 @@ class Prawn::Document
   def save_transformation_stack: () -> untyped
   def scale: (untyped factor, ?untyped options) ?{ (*untyped) -> untyped } -> untyped
   def set_font: (untyped font, ?untyped size) -> untyped
-  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
+  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped, ?tooltip: untyped) -> untyped
   def skip_encoding: () -> untyped
   def soft_mask: () ?{ (*untyped) -> untyped } -> untyped
   def span: (untyped width, ?untyped options) -> untyped
@@ -310,7 +310,7 @@ class Prawn::Document
   def text_box: (untyped string, ?untyped options) -> untyped
   def text_direction: (?untyped direction) -> untyped
   def text_direction=: (?untyped direction) -> untyped
-  def text_field: (untyped name, at: untyped, width: untyped, height: untyped, ?value: untyped, ?size: untyped, ?multiline: untyped, ?password: untyped, ?comb: untyped, ?max_length: untyped) -> untyped
+  def text_field: (untyped name, at: untyped, width: untyped, height: untyped, ?value: untyped, ?size: untyped, ?multiline: untyped, ?password: untyped, ?comb: untyped, ?max_length: untyped, ?tooltip: untyped) -> untyped
   def text_formatter: () -> untyped
   def text_formatter=: (untyped) -> untyped
   def text_rendering_mode: (?untyped mode) ?{ (*untyped) -> untyped } -> untyped
