@@ -4,6 +4,9 @@ require_relative "test_helper"
 require "open3"
 require "gamba/prawn"
 require "pathname"
+require "rbconfig"
+require "stringio"
+require "tempfile"
 
 # Gamba::Document#write and Prawn::Document#render_file write the file in pieces, each stream once compressed, never
 # the whole file at once: the same bytes as to_s and render, for every kind of document. Rendering draws the footers,
@@ -98,6 +101,38 @@ class StreamedOutputTest < Minitest::Test
 
       assert_equal Prawn::Document.new { text "Hello" }.render, File.binread(File.join(directory, "prawn.pdf"))
       assert_equal Gamba.document { |document| document.text "Hello" }.to_s, File.binread(File.join(directory, "native.pdf"))
+    end
+  end
+
+  # Every IO answers to_path from Ruby 3.2, and a Tempfile does too: each is written to, never taken for a file name.
+  def test_an_io_is_written_to_whatever_its_path
+    hello = Gamba.document { |document| document.text "Hello" }.to_s
+    Dir.mktmpdir do |directory|
+      Tempfile.create("hello", directory) do |tempfile|
+        tempfile.binmode
+        Gamba.document { |document| document.text "Hello" }.write(tempfile)
+        tempfile.flush
+
+        assert_equal hello, File.binread(tempfile.path)
+      end
+      File.open(File.join(directory, "file.pdf"), "wb") { |file| Gamba.document { |document| document.text "Hello" }.write(file) }
+      assert_equal hello, File.binread(File.join(directory, "file.pdf"))
+
+      reader, writer = IO.pipe
+      reading = Thread.new { reader.binmode.read }
+      Gamba.document { |document| document.text "Hello" }.write(writer.binmode)
+      writer.close
+      assert_equal hello, reading.value
+
+      string = StringIO.new(+"".b)
+      Gamba.document { |document| document.text "Hello" }.write(string)
+      assert_equal hello, string.string
+
+      script = 'require "gamba"; Gamba.document { |document| document.text "Hello" }.write($stdout.binmode)'
+      output, status = Open3.capture2(RbConfig.ruby, "-I", File.join(Oracle::ROOT, "lib"), "-e", script, chdir: directory, binmode: true)
+      assert status.success?
+      assert_equal hello, output
+      assert_equal ["file.pdf"], Dir.children(directory)
     end
   end
 
