@@ -15,7 +15,8 @@ module Gamba
       REQUIRED_FEATURE = "required"
       REQUIRED_FEATURES = [REQUIRED_FEATURE, "isol", "fina", "medi", "init", "rlig"].freeze
       SCRIPT = "arab"
-      FALLBACK_SCRIPT = "DFLT"
+      # The scripts HarfBuzz falls back to, the second a misspelling some fonts have.
+      FALLBACK_SCRIPTS = %w[DFLT dflt].freeze
       NONSPACING_MARK = /\A\p{Mn}\z/
       SINGLE_SUBSTITUTION = 1
       LIGATURE_SUBSTITUTION = 4
@@ -365,7 +366,7 @@ module Gamba
           record = script_list + 2 + (index * 6)
           [read(@table, record, 4, "a4"), u16(@table, record + 4)]
         end.to_h
-        script_offset = offset_by_tag[SCRIPT] || offset_by_tag[FALLBACK_SCRIPT]
+        script_offset = offset_by_tag[[SCRIPT, *FALLBACK_SCRIPTS].find { offset_by_tag.key?(_1) }]
         return unless script_offset
 
         script = script_list + script_offset

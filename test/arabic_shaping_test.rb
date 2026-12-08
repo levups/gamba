@@ -187,9 +187,11 @@ class ArabicShapingTest < Minitest::Test
   end
 
   def test_a_font_without_an_arab_script_uses_its_default_one
-    file = Gamba::TrueType::File.new(rename_script(File.binread(FONT), "arab", "DFLT"))
+    %w[DFLT dflt].each do |tag|
+      file = Gamba::TrueType::File.new(rename_script(File.binread(FONT), "arab", tag))
 
-    assert_equal @shaping.shape("بيت".codepoints), Gamba::TrueType::ArabicShaping.for(file).shape("بيت".codepoints)
+      assert_equal @shaping.shape("بيت".codepoints), Gamba::TrueType::ArabicShaping.for(file).shape("بيت".codepoints), tag
+    end
   end
 
   def test_a_corrupt_gsub_or_gdef_never_raises
