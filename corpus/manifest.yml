@@ -16,3 +16,13 @@ prawn-svg:
   repository: mogest/prawn-svg
   commit: db5455bd5714320ab4355c882a43dc9bd63eea26 # v0.40.4
   keep: [spec]
+# Unicode 15.0.0, the version Ruby 3.3 and 3.4 use: the bidirectional algorithm's conformance tests, and the data
+# script/build_bidi_data.rb writes data/unicode/bidi.txt from. Each file is checked against its SHA-256.
+unicode:
+  url: https://www.unicode.org/Public/15.0.0/ucd/
+  files:
+    BidiTest.txt: 72a7a509dba0e147322c17997fb5159431042ff4a49fa08c7c25ccc1e291bbfe
+    BidiCharacterTest.txt: 3c423c301f7b8dc41b879062cbf01fd1b4ec2ea4826e20d276c44b52129a01b6
+    BidiBrackets.txt: 333ae1e99db0504ca8a046a07dc45b5e7aa91869c685e6bf955ebe674804827a
+    BidiMirroring.txt: b4b9e1d87d8ea273613880de9d2b2f0b0b696244b42152bfa0a3106e7d983a20
+    extracted/DerivedBidiClass.txt: 4841f2090c2dbc592d3ce43bb74c2191b3da50fb9a0d00274f1448c202851b02

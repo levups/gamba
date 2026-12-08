@@ -51,8 +51,13 @@ module Gamba
             accumulated_width = 0
             drawn_fragments = []
             word_break = @document.tagged? && line_ends_between_words?(fragments_this_line.last, newline)
-            fragments_this_line.reverse! if @direction == :rtl
-            fragments_this_line.last.word_break_after = true if word_break
+            if @direction == :auto
+              fragments_this_line = bidi_fragments(fragments_this_line, word_break)
+              @paragraph_level = nil if newline
+            else
+              fragments_this_line.reverse! if @direction == :rtl
+              fragments_this_line.last.word_break_after = true if word_break
+            end
             fragments_this_line.each do |fragment|
               fragment.default_direction = @direction
               drawn_fragment = [fragment, accumulated_width, @line_wrap.width, word_spacing]
@@ -60,11 +65,59 @@ module Gamba
               drawn_fragments << drawn_fragment if @laid_out_lines
               accumulated_width += fragment.width
             end
-            @laid_out_lines << [@baseline_y, drawn_fragments, @descender, @line_wrap.wrapped_width] if @laid_out_lines
+            @laid_out_lines << [@baseline_y, drawn_fragments, @descender, @line_wrap.wrapped_width, @align, @line_direction] if @laid_out_lines
             @printed_lines << printed_fragments.map { _1.dup.force_encoding(::Encoding::UTF_8) }.join
           end
 
           NEXT_LINE_AFTER_A_WORD_BREAK = /\A[ \t\n]/
+
+          # direction: :auto draws a line in the order of the Unicode Bidirectional Algorithm, in a paragraph whose
+          # direction is that of its first letter, aligned on that side unless told otherwise. Each fragment is cut
+          # where its level changes, and the pieces run from right to left are drawn reversed, brackets mirrored.
+          def bidi_fragments(fragments, word_break)
+            fragments.last.word_break_after = true if word_break
+            @paragraph_level ||= bidi_paragraph_level(fragments)
+            @line_direction = @paragraph_level.odd? ? :rtl : :ltr
+            @align = (@line_direction == :rtl) ? :right : :left if @auto_align
+            texts = fragments.map(&:text)
+            return fragments unless texts.all? { _1.encoding == ::Encoding::UTF_8 }
+
+            line = texts.join
+            return fragments if @paragraph_level.zero? && !Bidi.reorders?(line)
+
+            levels = Bidi.text_levels(line, @paragraph_level)
+            pieces = []
+            offset = 0
+            fragments.each_with_index do |fragment, fragment_index|
+              length = texts[fragment_index].length
+              levels[offset, length].each_with_index.chunk_while { |(level, _), (next_level, _)| level == next_level }.each do |run|
+                pieces << [fragment, offset + run.first[1], run.size, run.first[0]]
+              end
+              offset += length
+            end
+            Bidi.visual_order(pieces.map(&:last)).map do |index|
+              fragment, start, length, level = pieces[index]
+              next fragment if level.even? && length == fragment.text.length
+
+              piece = Fragment.new(level.odd? ? Bidi.mirror(line[start, length].reverse) : line[start, length],
+                fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
+              piece.word_break_after = word_break && index == pieces.size - 1
+              @arranger.measure(piece)
+              piece
+            end
+          end
+
+          # Rules P2 and P3 over the rest of the paragraph: its first strong letter, on this line or the next ones.
+          def bidi_paragraph_level(fragments)
+            texts = fragments.map(&:text) + @arranger.unconsumed.map { _1[:text] }.take_while { _1 != "\n" }
+            texts.each do |text|
+              next unless text.encoding == ::Encoding::UTF_8
+
+              level = Bidi.paragraph_level(text)
+              return level if level
+            end
+            0
+          end
 
           # A line breaks between two words on a newline or on the white space wrapping dropped, its own or the
           # next line's; not within a word, at a hyphen or a long word's character, nor when the text ends.
@@ -103,6 +156,7 @@ module Gamba
             @baseline_y = 0
             @printed_lines = []
             @laid_out_lines&.clear
+            @paragraph_level = nil
             @nothing_printed = true
             @everything_printed = false
           end

@@ -44,6 +44,8 @@ module Gamba
             @width = options[:width] || (@document.bounds.right - @at[0])
             @height = options[:height] || default_height
             @align = options[:align] || ((@direction == :rtl) ? :right : :left)
+            @auto_align = options[:align].nil? && @direction == :auto
+            @line_direction = @direction
             @vertical_align = options[:valign] || :top
             @leading = options[:leading] || @document.default_leading
             @character_spacing = options[:character_spacing] || @document.character_spacing
@@ -118,8 +120,10 @@ module Gamba
             @at = at.dup
             with_text_settings do
               @inked = true
-              @laid_out_lines.each do |baseline_y, drawn_fragments|
+              @laid_out_lines.each do |baseline_y, drawn_fragments, _descender, _wrapped_width, align, line_direction|
                 @baseline_y = baseline_y
+                @align = align
+                @line_direction = line_direction
                 drawn_fragments.each { format_and_draw_fragment(*_1) }
               end
               @inked = false
@@ -142,7 +146,7 @@ module Gamba
               when :left then @at[0]
               when :center then @at[0] + (@width * 0.5) - (line_width * 0.5)
               when :right then @at[0] + @width - line_width
-              when :justify then (@direction == :ltr) ? @at[0] : @at[0] + @width - line_width
+              when :justify then (@line_direction == :ltr) ? @at[0] : @at[0] + @width - line_width
               else raise ArgumentError, "align must be one of :left, :right, :center or :justify symbols"
               end
             x += accumulated_width

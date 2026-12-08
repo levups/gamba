@@ -140,6 +140,14 @@ table's):
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
 ```
 
+Right-to-left text in the order of the Unicode Bidirectional Algorithm, where Prawn's `text_direction: :rtl`
+reverses each line: Hebrew or Arabic mixed with digits and Latin words reads as written, each paragraph aligned on
+the side of its first letter:
+
+```ruby
+text "שלום (עולם) 123 ok!", direction: :auto
+```
+
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
 data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
 which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your
@@ -484,9 +492,10 @@ What would move pixels away from Prawn’s stays off unless asked for:
 
 - OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
 - hyphenation, per call: `text "…", hyphenate: "en"`, or per table: `table data, cell_style: {hyphenate: "en"}`;
+- right-to-left text in the order of the Unicode Bidirectional Algorithm, per call: `text "…", direction: :auto`, or per document: `text_direction :auto`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
-[OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
+[OpenType features](https://levups.github.io/gamba/guide.html#features) · [Hyphenation](https://levups.github.io/gamba/guide.html#hyphenation) · [Right-to-left text](https://levups.github.io/gamba/guide.html#bidi) · [PDF/A and Factur-X](https://levups.github.io/gamba/guide.html#pdf-a)
 
 ### Loading and versions
 
@@ -869,6 +878,21 @@ end
 Patterns ship for English (`"en"`, American spelling), French, German (reformed spelling), Spanish, Italian and Dutch, and load when a text first needs them; a tag such as `"fr-CA"` takes its language’s. A break leaves on each side at least the letters the patterns ask for (two, and three after it in English), and none falls inside a number, an address or a word with a hyphen or a soft hyphen already. `text`, `formatted_text`, `text_box`, `formatted_text_box` and `height_of` take it, and a table’s cells through `cell_style: {hyphenate: "en"}` or the cell’s own `hyphenate`. A word broken at the end of a line ends with a soft hyphen, drawn as a hyphen: text copied or extracted from the page gives back the whole word, standard fonts included. A text that breaks no word is written byte for byte as without the option.
 
 Gamba’s own API hyphenates every text in its language when patterns ship for it: its `lang:` (a named style’s included), or else that of the nearest stack, row or grid around it that has one, the `:default` style’s, or the document’s: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text’s own `lang:` has no patterns, or when it has no language at all; a language it takes from around it without patterns leaves it whole. A table hyphenates its cells the same way, in its `lang:` or else its containers’, the `:default` style’s or the document’s, and so does `cells.hyphenate = true` in its block; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
+
+#### Right-to-left text
+
+Prawn’s `text_direction: :rtl` reverses the characters of each line, which scrambles a sentence that mixes Hebrew or Arabic with digits or Latin words; it keeps doing so, as Prawn does. `direction: :auto` draws each line in the order of the Unicode Bidirectional Algorithm instead, per call or for the whole document:
+
+```ruby
+Prawn::Document.generate("hello.pdf") do
+  font "DejaVuSans.ttf"
+  text "שלום (עולם) 123 ok!", direction: :auto
+  text_direction :auto
+  text "Hello, שלום"
+end
+```
+
+Each paragraph takes the direction of its first letter, and is aligned on that side unless told `align:`; `indent_paragraphs` indents it on that side too. Digits and Latin words in a right-to-left paragraph read from left to right, and brackets drawn from right to left are mirrored. Formatted fragments keep their format wherever their pieces land. Text without right-to-left letters is written byte for byte as without the option. Gamba follows Unicode 15.0, checked against Unicode’s conformance files (`BidiTest.txt` and `BidiCharacterTest.txt`) in CI. Arabic letters are not joined yet, each drawn in its isolated form, and text extracted or copied from such a line comes in the order it is drawn.
 
 ### Images
 

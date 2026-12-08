@@ -140,6 +140,14 @@ table's):
 text "Typographers have long known that hyphenation evens the spacing of justified paragraphs.", align: :justify, hyphenate: "en"
 ```
 
+Right-to-left text in the order of the Unicode Bidirectional Algorithm, where Prawn's `text_direction: :rtl`
+reverses each line: Hebrew or Arabic mixed with digits and Latin words reads as written, each paragraph aligned on
+the side of its first letter:
+
+```ruby
+text "שלום (עולם) 123 ok!", direction: :auto
+```
+
 PDF/A-3b archival files, and Factur-X electronic invoices (the French and German standard that embeds the invoice
 data as XML inside the PDF). Gamba writes the XML of every profile, from minimum to extended, from a `Gamba::Invoice`,
 which computes the totals and the VAT breakdown with EN 16931's rounding, in exact decimals; or it embeds the XML your

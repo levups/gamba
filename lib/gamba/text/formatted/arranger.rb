@@ -182,6 +182,15 @@ module Gamba
             end
           end
 
+          def measure(fragment)
+            apply_font_settings(fragment) do
+              fragment.width = @document.width_of(fragment.text, kerning: @kerning)
+              fragment.line_height = @document.font.height
+              fragment.descender = @document.font.descender
+              fragment.ascender = @document.font.ascender
+            end
+          end
+
           private
 
           def load_previous_format_state
@@ -201,15 +210,6 @@ module Gamba
 
               hash[:exclude_trailing_white_space] = true
               break unless hash[:text].strip.empty? && @consumed.length > 1
-            end
-          end
-
-          def measure(fragment)
-            apply_font_settings(fragment) do
-              fragment.width = @document.width_of(fragment.text, kerning: @kerning)
-              fragment.line_height = @document.font.height
-              fragment.descender = @document.font.descender
-              fragment.ascender = @document.font.ascender
             end
           end
         end

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
 require "net/http"
 require "tmpdir"
@@ -14,8 +15,28 @@ def download(url, destination)
   File.binwrite(destination, response.body)
 end
 
+# Files downloaded one by one, each checked against its SHA-256, into one directory.
+def fetch_files(name, source, directory)
+  stamp = File.join(directory, ".files")
+  digests = source.fetch("files").to_a.join("\n")
+  return puts("#{name}: up to date") if File.exist?(stamp) && File.read(stamp) == digests
+
+  FileUtils.rm_rf(directory)
+  FileUtils.mkdir_p(directory)
+  source.fetch("files").each do |path, sha256|
+    destination = File.join(directory, File.basename(path))
+    download(URI.join(source.fetch("url"), path).to_s, destination)
+    actual = Digest::SHA256.file(destination).hexdigest
+    abort "#{name}: #{path} has SHA-256 #{actual}, the manifest says #{sha256}" unless actual == sha256
+  end
+  File.write(stamp, digests)
+  puts "#{name}: #{source.fetch("url")}"
+end
+
 YAML.load_file(File.expand_path("../corpus/manifest.yml", __dir__)).each do |name, source|
   directory = File.join(CACHE_DIRECTORY, name)
+  next fetch_files(name, source, directory) if source.key?("files")
+
   stamp = File.join(directory, ".commit")
   next puts("#{name}: up to date") if File.exist?(stamp) && File.read(stamp) == source.fetch("commit")
 

@@ -227,7 +227,9 @@ module Gamba
       end
 
       def draw_indented_formatted_line(string, options)
-        gap = (options.fetch(:direction, text_direction) == :ltr) ? [@indent_paragraphs, 0] : [0, @indent_paragraphs]
+        direction = options.fetch(:direction, text_direction)
+        direction = (Bidi.paragraph_level(string.map { _1[:text] }.join) == 1) ? :rtl : :ltr if direction == :auto
+        gap = (direction == :ltr) ? [@indent_paragraphs, 0] : [0, @indent_paragraphs]
         indent(*gap) { fill_formatted_text_box(string, options.merge(single_line: true)) }
       end
 
