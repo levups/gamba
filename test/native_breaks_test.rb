@@ -33,6 +33,15 @@ class NativeBreaksTest < Minitest::Test
     assert_equal ((PAGE_POINTS - FIRST_LINE_POINTS) / LINE_ADVANCE).floor + 1, pages.first
   end
 
+  # Ten lines fit each page. The rest of this paragraph is ten lines as wrapped on the first page, but the line cut
+  # there comes back without its soft hyphen and wraps in three: the next page breaks it again.
+  def test_a_paragraph_whose_rest_wraps_longer_on_the_next_page_stays_within_its_margins
+    lines = [*(1..10).map { "line #{_1}" }, "sit amet\u00ADconsectetur elit", *(13..20).map { "line #{_1}" }]
+    pdf = Gamba.document(page_size: [300, 200], margin: 27.5) { |document| document.stack { _1.text lines.join("\n"), width: 90 } }.to_s
+
+    assert_equal [10, 10, 1], pages(pdf).map { |page| page.map(&:last).uniq.size }
+  end
+
   def test_rules_apply_to_text_in_stacks_and_can_come_from_a_style
     assert_equal [[], 5], lines_by_page { |document| room_for(document, 1).stack { |stack| stack.text paragraph(5) } }
     pages = lines_by_page do |document|
