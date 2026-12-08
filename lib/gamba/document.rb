@@ -23,7 +23,7 @@ module Gamba
       VALID_OPTIONS = %i[
         page_size page_layout margin left_margin right_margin top_margin bottom_margin skip_page_creation compress
         background info text_formatter print_scaling pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks
-        output_intent
+        output_intent image_profiles
       ].freeze
       # Room for crop marks beyond the bleed, and the gap that keeps them off it.
       CROP_MARK_SLUG = 18
@@ -65,6 +65,7 @@ module Gamba
         @bleed = options.fetch(:bleed, 0)
         raise ArgumentError, "bleed is #{@bleed.inspect}: give it in points, such as 9 (3 mm)" unless @bleed.is_a?(Numeric) && @bleed >= 0
         @crop_marks = options[:crop_marks] ? true : false
+        @image_profiles = options[:image_profiles] ? true : false
         @output_intent = Gamba::OutputIntent.from_option(options[:output_intent])
         raise ArgumentError, "pdf_a writes its own sRGB output intent: a document takes pdf_a: or output_intent:, not both" if @output_intent && pdf_a?
         @font_size = 12

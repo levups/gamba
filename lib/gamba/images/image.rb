@@ -6,6 +6,22 @@ module Gamba
       class Image
         attr_accessor :scaled_width, :scaled_height
 
+        private
+
+        # The ICC profile the image carries, when the document keeps them and the profile is one a PDF reader can
+        # use with this many colour components; nil otherwise, and the image is painted in device colour.
+        def kept_profile(document, components)
+          return nil unless document.image_profiles?
+
+          bytes = icc_profile_bytes
+          profile = bytes && IccProfile.new(bytes)
+          profile if profile&.components == components
+        rescue IccProfile::Invalid
+          nil
+        end
+
+        public
+
         def calc_image_dimensions(options)
           w = options[:width] || width
           h = options[:height] || height
@@ -42,6 +58,10 @@ module Gamba
 
         START_OF_FRAME_MARKERS = [0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF].freeze
         MARKER_PREFIX = 0xFF
+        APP2 = 0xE2
+        # An ICC profile is cut into APP2 segments, each opening with this, its number from 1 and their count (ICC.1:2010 Annex B.4).
+        ICC_SIGNATURE = "ICC_PROFILE\x00".b
+        ICC_HEADER_SIZE = ICC_SIGNATURE.bytesize + 2
         COLOR_SPACE_BY_CHANNELS = {1 => :DeviceGray, 3 => :DeviceRGB, 4 => :DeviceCMYK}.freeze
         # Adobe's CMYK JPEGs store inverted values.
         INVERTED_CMYK_DECODE = [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].freeze
@@ -55,11 +75,14 @@ module Gamba
         def initialize(data)
           super()
           @data = data
+          @icc_segments = []
           position = 2
           loop do
             marker, code, length = data.byteslice(position, 4)&.unpack("CCn")
             raise FormatError, "JPEG marker not found!" if marker != MARKER_PREFIX
             raise FormatError, "Truncated JPEG" if length.nil?
+
+            @icc_segments << position if code == APP2 && length >= 2 + ICC_HEADER_SIZE && data.byteslice(position + 4, ICC_SIGNATURE.bytesize) == ICC_SIGNATURE
 
             if START_OF_FRAME_MARKERS.include?(code)
               raise FormatError, "Truncated JPEG frame header" if position + 10 > data.bytesize
@@ -75,11 +98,34 @@ module Gamba
 
         def build_pdf_object(document)
           color_space = COLOR_SPACE_BY_CHANNELS.fetch(channels) { raise ArgumentError, "JPG uses an unsupported number of channels" }
-          raise Prawn::Errors::PdfAViolation, "is CMYK, and PDF/A paints in the sRGB of its output intent: convert it to RGB" if color_space == :DeviceCMYK && document.pdf_a?
+          profile = kept_profile(document, channels)
+          if color_space == :DeviceCMYK && !profile && document.pdf_a?
+            raise Prawn::Errors::PdfAViolation, "is CMYK, and PDF/A paints in the sRGB of its output intent: convert it to RGB, or embed its ICC profile with image_profiles: true"
+          end
 
+          color_space = document.icc_based_color_space(profile) if profile
           dictionary = {Type: :XObject, Subtype: :Image, ColorSpace: color_space, BitsPerComponent: bits, Width: width, Height: height, Filter: :DCTDecode}
-          dictionary[:Decode] = INVERTED_CMYK_DECODE if color_space == :DeviceCMYK
+          dictionary[:Decode] = INVERTED_CMYK_DECODE if channels == 4
           document.ref!(dictionary, @data)
+        end
+
+        private
+
+        # The profile's segments put back together in the order of their numbers, nil unless each of 1 to their
+        # count is there once.
+        def icc_profile_bytes
+          return nil if @icc_segments.empty?
+
+          segments = @icc_segments.map do |position|
+            length = @data.unpack1("n", offset: position + 2)
+            number, count = @data.unpack("CC", offset: position + 4 + ICC_SIGNATURE.bytesize)
+            [number, count, @data.byteslice(position + 4 + ICC_HEADER_SIZE, length - 2 - ICC_HEADER_SIZE)]
+          end
+          count = segments.first[1]
+          segments.sort_by!(&:first)
+          return nil unless segments.size == count && segments.each_with_index.all? { |(number, total), index| number == index + 1 && total == count }
+
+          segments.sum("".b) { _1.last.to_s }
         end
       end
 
@@ -94,6 +140,8 @@ module Gamba
         # Compressed input fed at a time: at zlib's highest ratio, 4 KB inflate to about 4 MB before the size check.
         INFLATE_CHUNK_BYTES = 4096
         MAXIMUM_IMAGE_BYTES = 1 << 30
+        # Larger than any press profile (a few megabytes at most): an iCCP chunk inflating beyond is ignored.
+        MAXIMUM_PROFILE_BYTES = 1 << 24
         # Pixels split at a time: the unpack layout and its integers stay a few kilobytes, whatever the width.
         ALPHA_SPLIT_CHUNK_PIXELS = 1024
         # The bit depths the PNG specification allows for each color type.
@@ -125,6 +173,7 @@ module Gamba
               @width, @height, @bits, @color_type, @compression_method, @filter_method, @interlace_method = chunk.unpack("NNCCCCC")
             when "PLTE" then @palette << chunk
             when "IDAT" then compressed << chunk
+            when "iCCP" then @icc_chunk = chunk
             when "tRNS"
               @transparency =
                 case @color_type
@@ -208,10 +257,13 @@ module Gamba
           else
             image = document.ref!(dictionary.merge(DecodeParms: predictors(colors)), img_data)
           end
-          image.data[:ColorSpace] = if palette.empty?
-            (colors == 1) ? :DeviceGray : :DeviceRGB
-          else
-            [:Indexed, :DeviceRGB, (palette.bytesize / 3) - 1, document.ref!({}, palette)]
+          profile = kept_profile(document, palette.empty? ? colors : 3)
+          base = profile ? document.icc_based_color_space(profile) : :DeviceRGB
+          image.data[:ColorSpace] = if !palette.empty?
+            [:Indexed, base, (palette.bytesize / 3) - 1, document.ref!({}, palette)]
+          elsif profile then base
+          elsif colors == 1 then :DeviceGray
+          else :DeviceRGB
           end
           # Data too short for one row still makes an image XObject, which must be a stream: viewers pad it.
           image.empty_stream = true
@@ -225,6 +277,28 @@ module Gamba
         end
 
         private
+
+        # An iCCP chunk: the profile's name (1 to 79 bytes), a zero, compression method 0, then the profile deflated
+        # (PNG specification §11.3.3.3). Inflated a piece at a time, so that a crafted chunk stops at
+        # MAXIMUM_PROFILE_BYTES.
+        def icc_profile_bytes
+          name_end = @icc_chunk&.index("\x00".b)
+          return nil unless name_end && (1..79).cover?(name_end) && @icc_chunk.getbyte(name_end + 1) == 0
+
+          compressed = @icc_chunk.byteslice(name_end + 2..)
+          inflater = Zlib::Inflate.new
+          inflated = +"".b
+          (0...compressed.bytesize).step(INFLATE_CHUNK_BYTES) do |offset|
+            inflated << inflater.inflate(compressed.byteslice(offset, INFLATE_CHUNK_BYTES))
+            return nil if inflated.bytesize > MAXIMUM_PROFILE_BYTES
+          end
+          inflated << inflater.finish
+        rescue Zlib::Error
+          nil
+        ensure
+          inflater&.reset
+          inflater&.close
+        end
 
         # The reader undoes the PNG filters itself; the stream gets compressed again when the document is written.
         def predictors(color_count)

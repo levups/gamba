@@ -60,6 +60,20 @@ module Gamba
         raise exception.class, "the image #{name || "given without a path"} #{exception.message}"
       end
 
+      # Whether images keep the ICC profile they carry, written as their ICCBased colour space instead of device
+      # colour: Prawn::Document.new(image_profiles: true), and Gamba.document unless told image_profiles: false.
+      def image_profiles?
+        @image_profiles
+      end
+
+      # The ICCBased colour space of an image's Gamba::IccProfile, its stream written once per document however many
+      # images carry the same profile.
+      def icc_based_color_space(profile)
+        min_version(profile.pdf_version)
+        stream = (@icc_profile_streams ||= {})[Digest::SHA1.hexdigest(profile.bytes)] ||= ref!({N: profile.components}, profile.bytes)
+        [:ICCBased, stream]
+      end
+
       # A page of another PDF, placed and sized as an image is, written once however many times it is drawn: a
       # letterhead, a form to fill in. source: a path, an IO, or the bytes of a PDF; page: from 1.
       def pdf_page(source, options = {})
