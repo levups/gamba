@@ -104,9 +104,31 @@ class FormsTest < Minitest::Test
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list items/) { ua.call.stack(role: :list) { _1.check_box "agree", tooltip: "Agree" } }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name", tooltip: "Name", value: "Alice" }
 
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
+      ua.call.stack(header: true) do |stack|
+        stack.row { _1.check_box "all", tooltip: "Select all" }
+        stack.text "Alice"
+      end
+    end
+
     document = ua.call
     document.radio_button "size", value: "s", tooltip: "Size"
     assert_raises_with(ArgumentError, /already have a tooltip/) { document.radio_button "size", value: "m", tooltip: "Colour" }
+  end
+
+  def test_a_field_whose_value_cannot_be_drawn_leaves_neither_widget_nor_element_behind
+    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}))
+    document.text "Order", role: :h1
+    assert_raises(Prawn::Errors::PdfUaViolation) { document.prawn.text_field "name", at: [0, 600], width: 100, height: 20, value: "Alice", tooltip: "Name" }
+    document.check_box "agree", tooltip: "I agree"
+    pdf = document.to_s
+    objects = PdfObjects.new(pdf)
+    page = objects.value(objects.pages.first)
+
+    assert_equal 1, page["/Annots"].size
+    assert_equal 1, objects.of_type("/StructElem").count { _1["/S"] == "/Form" }
+    assert_equal({"agree" => "I agree"}, tooltips(pdf))
+    assert_valid_pdf_ua pdf
   end
 
   def test_an_untagged_field_given_a_tooltip_gets_only_its_tu

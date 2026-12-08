@@ -239,8 +239,9 @@ module Gamba
     end
 
     def radio_widget(name, parent, state, corner, size, on)
-      widget = form_widget("the radio button #{state.to_s.inspect} of #{name.inspect}", corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)})
-      widget.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
+      widget = form_widget("the radio button #{state.to_s.inspect} of #{name.inspect}", corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)}) do |button|
+        button.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
+      end
       parent.data[:Kids] << widget
       widget
     end
@@ -262,9 +263,7 @@ module Gamba
       existing = form_fields[name] if @joining_fields
       return join_field(name, existing, corner, width, height, field, &) if existing
 
-      widget = form_widget("the field #{name.inspect}", corner, width, height, **field)
-      appearance = yield(width, height)
-      widget.data[:AP] = {N: appearance}
+      widget = form_widget("the field #{name.inspect}", corner, width, height, **field) { _1.data[:AP] = {N: yield(width, height)} }
       add_to_form(name, widget)
     end
 
@@ -280,8 +279,7 @@ module Gamba
       return drawn if drawn
 
       parent = existing.data[:Kids] ? existing : split_field(name, existing)
-      widget = form_widget("the field #{name.inspect}", corner, width, height, Parent: parent, **field.except(*FIELD_KEYS))
-      widget.data[:AP] = {N: yield(width, height)}
+      widget = form_widget("the field #{name.inspect}", corner, width, height, Parent: parent, **field.except(*FIELD_KEYS)) { _1.data[:AP] = {N: yield(width, height)} }
       parent.data[:Kids] << widget
       widget
     end
@@ -308,11 +306,19 @@ module Gamba
       [left, top - height, left + width, top]
     end
 
-    # A widget annotation on the page, in its own Form element when the document is tagged.
+    # A widget annotation on the page, in its own Form element when the document is tagged. The block gives it its
+    # appearance before it joins the page: one whose value cannot be drawn raises, and leaves the page, the form
+    # and the structure as they were, its object emptied.
     def form_widget(description, corner, width, height, **entries)
       rectangle = widget_rectangle(corner, width, height)
       tag_widget(description) do
         widget = ref!(Type: :Annot, Subtype: :Widget, Rect: rectangle, F: PRINT, P: page.dictionary, **entries)
+        begin
+          yield widget
+        rescue
+          widget.data.clear
+          raise
+        end
         (page.dictionary.data[:Annots] ||= []) << widget
         widget
       end
