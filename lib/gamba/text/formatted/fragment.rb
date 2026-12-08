@@ -8,7 +8,7 @@ module Gamba
         class Fragment
           TRAILING_WHITE_SPACE = /[ \t]\z/
 
-          attr_reader :format_state, :text
+          attr_reader :format_state, :text, :bidi_text
           attr_writer :width, :word_break_after
           attr_accessor :line_height, :descender, :ascender, :word_spacing, :left, :baseline
 
@@ -17,7 +17,7 @@ module Gamba
             @document = document
             @word_spacing = 0
             @original_text = text
-            @text = process_text(@original_text)
+            update_text
           end
 
           def width
@@ -103,12 +103,12 @@ module Gamba
             return if @format_state[:direction]
 
             @format_state[:direction] = direction
-            @text = process_text(@original_text)
+            update_text
           end
 
           def include_trailing_white_space!
             @format_state.delete(:exclude_trailing_white_space)
-            @text = process_text(@original_text)
+            update_text
           end
 
           def space_count
@@ -196,6 +196,13 @@ module Gamba
           end
 
           private
+
+          # With direction: :auto, the text drawn leaves out the characters only the Unicode Bidirectional Algorithm
+          # reads, which #bidi_text keeps: rule X9 removes them, and a font without a glyph for them would draw boxes.
+          def update_text
+            @bidi_text = process_text(@original_text)
+            @text = (direction == :auto) ? Bidi.without_formatting_characters(@bidi_text) : @bidi_text
+          end
 
           def process_text(text)
             string = (text.encoding == ::Encoding::UTF_8) ? text.gsub(ZWSP, "") : text

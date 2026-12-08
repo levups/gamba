@@ -8,7 +8,7 @@ module Gamba
         module Wrap
           def initialize(_array, options)
             @line_wrap = LineWrap.new
-            @arranger = Arranger.new(@document, kerning: options[:kerning])
+            @arranger = Arranger.new(@document, kerning: options[:kerning], direction: @direction)
             @disable_wrap_by_char = options[:disable_wrap_by_char]
           end
 
@@ -16,7 +16,7 @@ module Gamba
             initialize_wrap(array)
             loop do
               @line_wrap.wrap_line(document: @document, kerning: @kerning, width: available_width, arranger: @arranger,
-                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?)
+                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, bidi: @direction == :auto)
               break unless enough_height_for_this_line?
 
               move_baseline_down
@@ -79,13 +79,20 @@ module Gamba
             @paragraph_level ||= bidi_paragraph_level(fragments, newline)
             @line_direction = @paragraph_level.odd? ? :rtl : :ltr
             @align = (@line_direction == :rtl) ? :right : :left if @auto_align
-            texts = fragments.map(&:text)
+            texts = fragments.map(&:bidi_text)
             return fragments unless texts.all? { _1.encoding == ::Encoding::UTF_8 }
 
             line = texts.join
             return fragments if @paragraph_level.zero? && !Bidi.reorders?(line)
 
             levels = Bidi.text_levels(line, @paragraph_level)
+            # The directional formatting characters set the levels, then leave the line: its fragments draw without.
+            visible_line = Bidi.without_formatting_characters(line)
+            unless visible_line.equal?(line)
+              levels = levels.zip(line.each_char).filter_map { |level, character| level unless Bidi::FORMATTING_CHARACTERS.match?(character) }
+              line = visible_line
+              texts = fragments.map(&:text)
+            end
             pieces = []
             offset = 0
             fragments.each_with_index do |fragment, fragment_index|
@@ -111,7 +118,7 @@ module Gamba
           # Rules P2 and P3 over the paragraph, from this line to its end, read once: isolates may span fragments.
           # A line ending on a newline ends its paragraph: what follows is the next one's.
           def bidi_paragraph_level(fragments, newline)
-            texts = fragments.map(&:text)
+            texts = fragments.map(&:bidi_text)
             (newline ? [] : @arranger.unconsumed).each do |hash|
               break if hash[:text] == "\n"
 

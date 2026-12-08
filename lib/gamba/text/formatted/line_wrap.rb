@@ -116,7 +116,7 @@ module Gamba
               if @hyphenated
                 fits = syllable_fits?(segment, breaks)
               else
-                segment_width = (segment == breaks.zero_width_space) ? 0 : @document.width_of(segment, @width_options)
+                segment_width = (segment == breaks.zero_width_space) ? 0 : width_of(segment, @width_options)
                 if (fits = @accumulated_width + segment_width <= @width)
                   @accumulated_width += segment_width
                   @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
@@ -141,13 +141,13 @@ module Gamba
             return @accumulated_width <= @width if segment == breaks.zero_width_space
 
             word = @word_prefix + segment
-            word_width = @document.width_of(word, @width_options)
+            word_width = width_of(word, @width_options)
             return false unless @word_start_width + word_width <= @width
 
             soft_hyphen = breaks.soft_hyphen
             if soft_hyphen && segment.end_with?(soft_hyphen)
               @word_prefix = word.delete_suffix(soft_hyphen)
-              @accumulated_width = @word_start_width + @document.width_of(@word_prefix, @width_options)
+              @accumulated_width = @word_start_width + width_of(@word_prefix, @width_options)
             else
               @accumulated_width = @word_start_width + word_width
               @word_start_width = @accumulated_width
@@ -167,6 +167,7 @@ module Gamba
             @width = options[:width]
             @disable_wrap_by_char = options[:disable_wrap_by_char]
             @hyphenated = options[:hyphenated]
+            @bidi = options[:bidi]
             @accumulated_width = 0
             @line_empty = true
             @line_contains_more_than_one_word = false
@@ -223,6 +224,11 @@ module Gamba
             @line_contains_more_than_one_word = true if @fragment_output&.match?(BREAKS_BY_ENCODING[@fragment_output.encoding].word_division_pattern)
           end
 
+          # With direction: :auto, a word is as wide as drawn: without its directional formatting characters.
+          def width_of(string, options = {})
+            @document.width_of(@bidi ? Bidi.without_formatting_characters(string) : string, options)
+          end
+
           def end_of_the_line_reached(segment)
             update_line_status_based_on_last_output
             wrap_by_char(segment) unless @disable_wrap_by_char || @line_contains_more_than_one_word
@@ -233,7 +239,7 @@ module Gamba
             return wrap_hyphenated_by_char(segment) if @hyphenated
 
             segment.each_char do |character|
-              character_width = @document.width_of(character)
+              character_width = width_of(character)
               break unless @accumulated_width + character_width <= @width
 
               @accumulated_width += character_width
@@ -249,7 +255,7 @@ module Gamba
             letters = (soft_hyphen && segment.end_with?(soft_hyphen)) ? segment.chomp(soft_hyphen) : segment
             added_widths = []
             letters.each_grapheme_cluster do |grapheme|
-              grapheme_width = grapheme.each_char.sum { @document.width_of(_1) }
+              grapheme_width = grapheme.each_char.sum { width_of(_1) }
               break unless @accumulated_width + grapheme_width <= @width
 
               @accumulated_width += grapheme_width
