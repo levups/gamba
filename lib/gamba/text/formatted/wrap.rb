@@ -34,10 +34,8 @@ module Gamba
             @nothing_printed = false
             printed_fragments = []
             fragments_this_line = []
-            word_spacing = word_spacing_for_this_line
             newline = false
             @arranger.fragments.each do |fragment|
-              fragment.word_spacing = word_spacing
               if fragment.text == "\n"
                 printed_fragments << "\n" if @printed_lines.last == ""
                 newline = true
@@ -59,6 +57,9 @@ module Gamba
               fragments_this_line.reverse! if @direction == :rtl
               fragments_this_line.last.word_break_after = true if word_break
             end
+            # From the line's width once its letters are joined, so a justified line spans the box.
+            word_spacing = word_spacing_for_this_line
+            fragments_this_line.each { _1.word_spacing = word_spacing }
             fragments_this_line.each do |fragment|
               fragment.default_direction = @direction
               drawn_fragment = [fragment, accumulated_width, @line_width, word_spacing]
@@ -161,7 +162,7 @@ module Gamba
           def word_spacing_for_this_line
             return 0 unless @align == :justify && @line_wrap.space_count.positive? && !@line_wrap.paragraph_finished?
 
-            (available_width - @line_wrap.width) / @line_wrap.space_count
+            (available_width - @line_width) / @line_wrap.space_count
           end
 
           # Slack in points, so floating point sums do not drop a line that fits exactly.

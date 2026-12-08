@@ -90,6 +90,22 @@ class ArabicShapingTest < Minitest::Test
     assert_equal plain, split
   end
 
+  def test_justified_joined_lines_span_the_box
+    text = [{text: "كتب الطالب الدرس في المكت"}, {text: "بة الكبيرة ", color: "FF0000"}, {text: "مع أصدقائه في المساء " * 4}]
+    [FONT, CFF_FONT].each do |font|
+      pdf = Prawn::Document.new(margin: 0)
+      pdf.font font
+      pdf.bounding_box([100, pdf.bounds.top], width: 300) { pdf.formatted_text text, direction: :auto, align: :justify }
+      lines = glyphs(pdf.render).group_by { _1[4] }.values
+
+      assert_operator lines.size, :>, 2
+      lines[0..-2].each do |line|
+        assert_in_delta 100, line.map { _1[2] }.min, 0.05, font
+        assert_in_delta 400, line.map { _1[2] + (_1[3] * 12) }.max, 0.05, font
+      end
+    end
+  end
+
   def test_a_joined_line_aligns_on_its_joined_width
     pdf = Prawn::Document.new(margin: 0)
     pdf.font FONT
