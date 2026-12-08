@@ -28,6 +28,7 @@ module Gamba
 end
 
 class Gamba::Document
+  def abandon: () -> untyped
   def barcode: (untyped data, **untyped options) -> untyped
   def canvas: () -> untyped
   def close: () -> untyped

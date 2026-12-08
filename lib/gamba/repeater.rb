@@ -55,6 +55,9 @@ module Gamba
       end
 
       attr_reader :name
+      # The font and size in effect where the repeater was declared, which a document written as it is built draws
+      # it in.
+      attr_reader :font_settings
 
       def initialize(document, page_filter, dynamic = false, &block)
         @document = document
@@ -64,6 +67,7 @@ module Gamba
         @document.create_stamp(@stamp_name, &block) unless dynamic
         @block = block if dynamic
         @graphic_state = document.page.graphic_state.dup
+        @font_settings = document.__send__(:font_settings)
         Repeater.count += 1
       end
 

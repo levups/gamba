@@ -66,7 +66,7 @@ module Gamba
         def write_page(number)
           go_to_page(number)
           close_open_blocks_on_page
-          repeaters.each { _1.run(number) }
+          run_repeaters_on(number)
           until page.stack.empty?
             page.content_stream << "Q\n"
             page.stack.pop
@@ -79,6 +79,23 @@ module Gamba
           page.stack = []
           @font_metric_cache&.trim(MEASURED_WORDS)
           pack_page_dictionaries if @stream.packed.size >= PACKED_PAGES
+        end
+
+        # Repeaters draw as render draws them, within the margin box from its top, whatever bounds the page broke in;
+        # render draws them in the font the document ends in, unknown here: each draws in the font in effect where it
+        # was declared.
+        def run_repeaters_on(number)
+          bounds = @bounding_box
+          @bounding_box = @margin_box
+          @y = @margin_box.absolute_top
+          repeaters.each do |repeater|
+            save_font do
+              set_font(*repeater.font_settings)
+              repeater.run(number)
+            end
+          end
+        ensure
+          @bounding_box = bounds
         end
 
         # Images are final once made: they go out with the first page drawing them.
@@ -161,7 +178,7 @@ module Gamba
           ((stream.written_pages + 1)..page_count).each do |number|
             go_to_page(number)
             close_restored_graphics_states
-            repeaters.each { _1.run(number) }
+            run_repeaters_on(number)
           end
           finalize_document(stream.written_pages)
           stream.writer.finish(version: @version)

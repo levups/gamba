@@ -148,14 +148,17 @@ module Gamba
   def self.document(**options)
     document = Document.new(**options)
     return document unless block_given?
+    return document.tap { yield _1 } unless options[:to]
 
+    # Leaving the block any way but its end (an error, break, throw, return) leaves no file behind.
+    closed = false
     begin
       yield document
-    rescue Exception # rubocop:disable Lint/RescueException -- any error leaves no file behind, then goes on
-      document.__send__(:abandon) if options[:to]
-      raise
+      document.close
+      closed = true
+    ensure
+      document.abandon unless closed
     end
-    document.close if options[:to]
     document
   end
 

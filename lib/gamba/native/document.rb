@@ -133,8 +133,24 @@ module Gamba
     # Writes what is left of a document given to: (Gamba.document(to:) does it after its block): the last page,
     # the fonts, the page tree and the outline. A file name gets its file only then.
     def close
-      place_kept
-      @prawn.__send__(:close_stream)
+      closed = false
+      begin
+        place_kept
+        @prawn.__send__(:close_stream)
+        closed = true
+      ensure
+        abandon unless closed || !@prawn.streaming?
+      end
+      self
+    end
+
+    # Stops writing a document given to: and leaves the rest out: a file name keeps the file it had, or gets none,
+    # and an IO keeps the incomplete file written to it so far. Gamba.document(to:) does it when its block raises or
+    # is left early; without a block, call it where close will not be reached. Nothing happens once closed.
+    def abandon
+      raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless @prawn.streaming?
+
+      @prawn.__send__(:abandon_stream)
       self
     end
 
@@ -146,11 +162,6 @@ module Gamba
     end
 
     private
-
-    # A document given to: that raised while being built: its temporary file goes.
-    def abandon
-      @prawn.__send__(:abandon_stream)
-    end
 
     def declare_band(name, gap, block)
       raise ArgumentError, "the #{name} takes a block, which receives a stack and the page" unless block

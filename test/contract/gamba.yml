@@ -12,6 +12,7 @@ Gamba:
   ".sign": [req pdf, keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance, key password]
   ".split": [req pdf, key every]
 Gamba::Document:
+  "#abandon": []
   "#barcode": [req data, keyrest options]
   "#canvas": []
   "#close": []

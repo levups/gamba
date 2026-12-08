@@ -92,6 +92,11 @@ module Gamba
 
       private
 
+      # The font set, nil until one is, and the size: what set_font takes back.
+      def font_settings
+        [@font, @font_size]
+      end
+
       def width_of_string(string, options = {})
         font_metric_cache.width_of(string, options)
       end

@@ -4,7 +4,9 @@ require_relative "test_helper"
 require "gamba/prawn"
 require "open3"
 require "pathname"
+require "rbconfig"
 require "stringio"
+require "tempfile"
 
 # Gamba.document(to:) writes each page once the next one starts: the file gives the pages the document gives when
 # built, then written, and what needs a written page again is refused, saying why.
@@ -145,6 +147,78 @@ class StreamingTest < Minitest::Test
         end
       end
       assert_includes error.message, "#{message}, which is written already", message
+    end
+  end
+
+  # Every IO answers to_path from Ruby 3.2, and a Tempfile does too: each is written to, never taken for a file name.
+  def test_an_io_is_written_to_whatever_its_path
+    expected = streamed { _1.text "Hello" }
+    Dir.mktmpdir do |directory|
+      Tempfile.create("hello", directory) do |tempfile|
+        Gamba.document(to: tempfile.binmode) { _1.text "Hello" }
+        tempfile.flush
+        assert_equal expected, File.binread(tempfile.path)
+      end
+      File.open(File.join(directory, "file.pdf"), "wb") { |file| Gamba.document(to: file) { _1.text "Hello" } }
+      assert_equal expected, File.binread(File.join(directory, "file.pdf"))
+      Gamba.document(to: Pathname(File.join(directory, "pathname.pdf"))) { _1.text "Hello" }
+      assert_equal expected, File.binread(File.join(directory, "pathname.pdf"))
+
+      reader, writer = IO.pipe
+      reading = Thread.new { reader.binmode.read }
+      Gamba.document(to: writer.binmode) { _1.text "Hello" }
+      writer.close
+      assert_equal expected, reading.value
+
+      script = 'require "gamba"; Gamba.document(to: $stdout.binmode) { _1.text "Hello" }'
+      output, status = Open3.capture2(RbConfig.ruby, "-I", File.join(Oracle::ROOT, "lib"), "-e", script, chdir: directory, binmode: true)
+      assert status.success?
+      assert_equal expected, output
+      assert_equal %w[file.pdf pathname.pdf], Dir.children(directory).sort
+    end
+  end
+
+  def test_a_block_left_early_or_a_close_that_raises_leaves_no_file
+    leaving = {
+      "an error at close" => ->(path) { Gamba.document(to: path) { |document| document.text "Alice" and document.stack(height: 5000, keep_with_next: true) { _1.text "Bob" } } },
+      "break" => ->(path) { [1].each { Gamba.document(to: path) { |document| document.text "Alice" and document.page_break and break } } },
+      "throw" => ->(path) { catch(:done) { Gamba.document(to: path) { |document| document.text "Alice" and document.page_break and throw :done } } },
+      "abandon" => ->(path) { Gamba.document(to: path).tap { _1.text "Alice" and _1.page_break }.abandon }
+    }
+    leaving.each do |how, leave|
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "statement.pdf")
+        File.write(path, "the previous statement")
+        begin
+          leave.call(path)
+        rescue Prawn::Errors::CannotFit
+          nil
+        end
+
+        assert_equal "the previous statement", File.read(path), how
+        assert_equal [File.basename(path)], Dir.children(directory), how
+      end
+    end
+    assert_includes refusal { Gamba.document.abandon }, "the document is not being written"
+  end
+
+  # Render draws repeaters within the margin box: a page that breaks within other bounds, or in another font, writes
+  # them where and as render does.
+  def test_repeaters_draw_as_render_draws_them_whatever_the_page_broke_in
+    long = "Alice writes to example.com about Post number one. " * 60
+    {
+      "a bounding box" => ->(prawn) { prawn.bounding_box([150, prawn.cursor], width: 200) { prawn.text long } },
+      "a column box" => ->(prawn) { prawn.column_box([0, prawn.cursor], columns: 2, width: prawn.bounds.width) { prawn.text long * 2 } },
+      "a font block" => ->(prawn) { prawn.font("Courier") { prawn.text long } }
+    }.each do |what, flow|
+      build = lambda do |document|
+        prawn = document.prawn
+        prawn.repeat(:all, dynamic: true) { prawn.draw_text "Page #{prawn.page_number}", at: [0, 0] }
+        document.text "Before"
+        flow.call(prawn)
+      end
+
+      assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) }), what
     end
   end
 
