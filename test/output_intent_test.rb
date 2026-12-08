@@ -1,0 +1,106 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require_relative "support/pdf_objects"
+require_relative "support/cmyk_profile"
+require "stringio"
+require "tempfile"
+require "gamba/prawn"
+
+# Print: the printing condition a document is made for, as an output intent carrying its ICC profile.
+class OutputIntentTest < Minitest::Test
+  def test_a_profile_file_becomes_the_documents_output_intent
+    pdf = with_profile_file(CmykProfile.bytes) do |path|
+      Prawn::Document.new(output_intent: path) do
+        fill_color 0, 91, 76, 0
+        fill_rectangle [0, 700], 100, 100
+      end.render
+    end
+    objects = PdfObjects.new(pdf)
+    intents = objects.catalog.fetch("/OutputIntents").map { objects.value(_1) }
+
+    assert_equal 1, intents.size
+    intent = intents.first
+    assert_equal ["/OutputIntent", "/GTS_PDFX", "u:Gamba test CMYK", "u:Gamba test CMYK"], intent.values_at("/Type", "/S", "/OutputConditionIdentifier", "/Info")
+    assert_equal 4, objects.value(intent["/DestOutputProfile"])["/N"]
+    assert_equal CmykProfile.bytes, objects.stream(intent["/DestOutputProfile"])
+    assert_equal Prawn::Document.new.render[0, 8], pdf[0, 8]
+    assert_nil Gamba::PdfCheck.invalidity(pdf)
+  end
+
+  def test_a_registered_condition_is_named_with_its_registry
+    pdf = Prawn::Document.new(output_intent: {profile: StringIO.new(CmykProfile.bytes), identifier: "FOGRA39", registry: "http://www.color.org",
+                                              condition: "Coated FOGRA39 (ISO 12647-2:2004)", info: "Offset, coated paper"}).render
+    objects = PdfObjects.new(pdf)
+    intent = objects.value(objects.catalog.fetch("/OutputIntents").first)
+
+    assert_equal ["u:FOGRA39", "u:http://www.color.org", "u:Coated FOGRA39 (ISO 12647-2:2004)", "u:Offset, coated paper"],
+      intent.values_at("/OutputConditionIdentifier", "/RegistryName", "/OutputCondition", "/Info")
+  end
+
+  def test_the_native_api_takes_the_same_option
+    document = Gamba.document(output_intent: StringIO.new(Gamba::PdfA::SrgbProfile.bytes))
+    document.text "alice"
+    objects = PdfObjects.new(document.to_s)
+    intent = objects.value(objects.catalog.fetch("/OutputIntents").first)
+
+    assert_equal "u:sRGB IEC61966-2.1", intent["/OutputConditionIdentifier"]
+    assert_equal 3, objects.value(intent["/DestOutputProfile"])["/N"]
+  end
+
+  def test_rendering_twice_writes_the_profile_once
+    document = Prawn::Document.new(output_intent: StringIO.new(CmykProfile.bytes))
+    once = document.render
+    twice = document.render
+
+    assert_equal once.bytesize, twice.bytesize
+    assert_equal 1, PdfObjects.new(twice).catalog.fetch("/OutputIntents").size
+  end
+
+  def test_an_icc_4_profile_names_itself_in_unicode_and_raises_the_pdf_version
+    profile = CmykProfile.bytes(description: "Presse coupée", version: 0x04200000)
+    pdf = Prawn::Document.new(output_intent: StringIO.new(profile)).render
+    objects = PdfObjects.new(pdf)
+
+    assert_equal "u:Presse coupée", objects.value(objects.catalog.fetch("/OutputIntents").first)["/Info"]
+    assert_equal "%PDF-1.7", pdf[0, 8]
+    assert_equal "%PDF-1.6", Prawn::Document.new(output_intent: StringIO.new(CmykProfile.bytes(version: 0x04100000))).render[0, 8]
+  end
+
+  def test_a_document_without_one_writes_none
+    pdf = Prawn::Document.new { text "alice" }.render
+
+    assert_nil PdfObjects.new(pdf).catalog["/OutputIntents"]
+  end
+
+  def test_what_cannot_be_an_output_intent_raises
+    {
+      "x" * 200 => /not an ICC profile/,
+      CmykProfile.bytes[0, 300] => /cut short/,
+      CmykProfile.bytes(device_class: "scnr") => /class "scnr"/,
+      CmykProfile.bytes(color_space: "Lab ") => /space "Lab "/,
+      CmykProfile.bytes(version: 0x05000000) => /ICC version 5/,
+      "" => /empty/
+    }.each do |bytes, message|
+      error = assert_raises(ArgumentError) { Prawn::Document.new(output_intent: StringIO.new(bytes)) }
+      assert_match message, error.message
+    end
+    profile = -> { StringIO.new(CmykProfile.bytes) }
+    assert_match(/not both/, assert_raises(ArgumentError) { Prawn::Document.new(pdf_a: true, output_intent: profile.call) }.message)
+    assert_match(/not colour/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: {profile: profile.call, colour: "FOGRA39"}) }.message)
+    assert_match(/needs profile/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: {identifier: "FOGRA39"}) }.message)
+    assert_match(/give a string/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: {profile: profile.call, identifier: :fogra39}) }.message)
+    assert_match(/path or an IO/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: 39) }.message)
+    assert_raises(ArgumentError) { Gamba.document(output_intents: profile.call) }
+  end
+
+  private
+
+  def with_profile_file(bytes)
+    Tempfile.create(["press", ".icc"], binmode: true) do |file|
+      file.write(bytes)
+      file.close
+      yield file.path
+    end
+  end
+end
