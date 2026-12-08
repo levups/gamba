@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# Prawn::Document#gamba checks its debug: option before Gamba::Document, which also requires it, may be loaded.
+require_relative "native/debug_overlay"
+
 module Gamba
   module Prawn
     class Document
