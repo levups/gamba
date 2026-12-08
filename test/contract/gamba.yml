@@ -71,6 +71,7 @@ Prawn::Document:
 # An invoice as data, for Factur-X: what it computes, and its XML.
 Gamba::Invoice:
   ".from_xml": [req xml]
+  "#initialize": [keyreq number, keyreq issued_on, keyreq seller, keyreq buyer, keyreq lines, key type, key currency, key allowances, key charges, key due_on, key delivered_on, key deliver_to, key period, key buyer_reference, key order_reference, key preceding_invoice, key notes, key payment, key payment_terms, key exemptions, key paid]
   "#allowance_total": []
   "#charge_total": []
   "#due": []

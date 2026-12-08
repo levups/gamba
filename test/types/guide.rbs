@@ -1,0 +1,29 @@
+# What the samples of docs/guide.html that script/guide_types.rb extracts find around them: the values
+# test/guide_page_test.rb gives them when it runs them.
+class GuideSamples
+  class Product
+    def name: () -> String
+    def price: () -> String
+    def brand: () -> String
+    def url: () -> String
+  end
+
+  # The document class the first native sample draws.
+  class InvoiceLines
+    def initialize: (untyped invoice) -> void
+    def call: (Gamba::Document document) -> Gamba::Document
+  end
+
+  def document: () -> Gamba::Document
+  def invoice: () -> untyped
+  def paragraphs: () -> Array[String]
+  def product: () -> Product
+  def products: () -> Array[Product]
+  def terms: () -> String
+  def lines: () -> Array[Hash[Symbol, String | Integer]]
+  def columns: () -> Hash[Symbol, Gamba::column]
+  def payslip_pdf: () -> String
+  def cover: () -> String
+  def report: () -> String
+  def appendix: () -> String
+end

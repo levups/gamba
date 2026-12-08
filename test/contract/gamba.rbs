@@ -1,0 +1,235 @@
+# The types of Gamba's own API, which script/signatures.rb writes into sig/gamba.rbs in place of untyped.
+#
+# A method is typed under the class or module that defines it in Ruby (Gamba::Layout::Builder for what a document
+# and its containers share), and must take the parameters test/contract/gamba.yml lists for it, with the same
+# kinds and keyword names: the script refuses a type that does not. Where the contract has **options, the type
+# lists the options one by one, which test/signatures_test.rb compares with the ones the code accepts. Aliases,
+# interfaces and classes outside the contracts are copied as they are.
+
+module Gamba
+  # An RGB hex such as "1a2b3c", [c, m, y, k] from 0 to 100, or what spot_color returns.
+  type color = String | [Numeric, Numeric, Numeric, Numeric] | Gamba::SpotColor
+
+  # One number for every side, [vertical, horizontal] or [top, right, bottom, left].
+  type edges = Numeric | [Numeric, Numeric] | [Numeric, Numeric, Numeric, Numeric]
+
+  # One number, or [between lines, between columns].
+  type gap = Numeric | [Numeric, Numeric]
+
+  type weight = :normal | :bold
+
+  type align = :left | :center | :right | :justify
+
+  type box_align = :left | :center | :right
+
+  type valign = :top | :center | :bottom | :stretch
+
+  type text_role = :p | :h1 | :h2 | :h3 | :h4 | :h5 | :h6 | :list_item | :list_label | :artifact
+
+  type container_role = :list | :list_item | :figure | :artifact
+
+  type numbering = :decimal | :upper_roman | :lower_roman | :upper_alpha | :lower_alpha | :disc | :circle | :square | :none
+
+  # A run of a text given as an Array: a String, or a Hash naming its own attributes.
+  type span = { text: String, ?font: String, ?size: Numeric, ?weight: weight, ?italic: bool, ?color: color, ?link: String, ?underline: bool }
+
+  type content = String | Array[String | span]
+
+  # A PDF or a font: its bytes in a String, or an IO.
+  type pdf = String | _Readable
+
+  # A file: its path, or its bytes in an IO.
+  type file = String | ::_ToPath | _Readable
+
+  type column = { ?title: String, ?width: Numeric, ?min_width: Numeric, ?align: align, ?weight: weight, ?italic: bool, ?size: Numeric, ?color: color, ?header: bool }
+
+  type header = { ?align: align, ?weight: weight, ?italic: bool, ?size: Numeric, ?color: color, ?background: color }
+
+  type cell = { ?padding: edges, ?size: Numeric, ?font: String, ?color: color, ?background: color, ?borders: Array[:top | :right | :bottom | :left], ?border_width: Numeric | Array[Numeric], ?border_color: color | Array[color], ?hyphenate: bool | String }
+
+  # Where a signature shows, in points from the page's lower left corner.
+  type appearance = { ?page: Integer, at: [Numeric, Numeric], width: Numeric, height: Numeric, ?size: Numeric }
+
+  # What Gamba.fill sets a field to: a text, a check box's state, or the option chosen.
+  type field_value = String | bool
+
+  type combined = pdf | { pdf: pdf, ?pages: Integer | Range[Integer] | Array[Integer], ?rotate: 90 | 180 | 270, ?outline: String }
+
+  interface _Readable
+    def read: () -> String?
+  end
+
+  # What draw takes: anything answering call, which receives the document or the container it is drawn in.
+  interface _Component
+    def call: (untyped builder) -> untyped
+  end
+
+  interface _Writer
+    def write: (String bytes) -> untyped
+  end
+
+  # A signer for a key kept elsewhere (an HSM, a cloud service): takes the SHA-256 digest, returns the signature.
+  # A timestamp authority reached by other means than HTTP: takes the request's DER, returns the response's.
+  interface _Callable
+    def call: (String bytes) -> String
+  end
+
+  # An Active Storage attachment, or anything else answering download, for svg.
+  interface _Downloadable
+    def download: () -> String
+  end
+
+  def self.combine: (Array[combined] sources, ?page_size: String | [Numeric, Numeric]?, ?orientation: (:portrait | :landscape)?) -> String
+
+  def self.document: (?page_size: String | [Numeric, Numeric], ?page_layout: :portrait | :landscape, ?margin: Numeric | Array[Numeric],
+                      ?left_margin: Numeric, ?right_margin: Numeric, ?top_margin: Numeric, ?bottom_margin: Numeric, ?background: String,
+                      ?info: Hash[Symbol, untyped], ?print_scaling: :none, ?pdf_a: bool | :a | :b | nil, ?pdf: :ua | false | nil, ?lang: String,
+                      ?background_pdf: String | false, ?background_pdf_page: Integer, ?watermark: Hash[Symbol, untyped], ?bleed: Numeric,
+                      ?crop_marks: bool, ?fallback_fonts: Array[String]) ?{ (Gamba::Document document) -> void } -> Gamba::Document
+
+  def self.eager_load!: () -> void
+
+  def self.fill: (pdf pdf, ?Hash[String, field_value] values, ?flatten: bool, **field_value named) -> String
+
+  def self.last_resort_font: () -> String?
+
+  def self.last_resort_font=: (String | ::_ToPath | nil file) -> (String | ::_ToPath | nil)
+
+  def self.page_count: (pdf pdf) -> Integer
+
+  def self.sign: (pdf pdf, certificate: ::OpenSSL::X509::Certificate, ?key: ::OpenSSL::PKey::PKey?, ?signer: _Callable?,
+                  ?chain: Array[::OpenSSL::X509::Certificate], ?timestamp: String | _Callable | nil, ?reason: String?,
+                  ?location: String?, ?contact: String?, ?signed_at: Time, ?appearance: appearance?, ?password: String) -> String
+
+  def self.split: (pdf pdf, ?every: Integer) -> Array[String]
+
+  # An ink: what spot_color returns, for color:, background: and border colours.
+  class SpotColor
+  end
+
+  class Document
+    def text: (content content, ?style: Symbol?, ?font: String, ?size: Numeric, ?weight: weight, ?italic: bool, ?color: color, ?align: align,
+               ?leading: Numeric, ?line_height: Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: Integer, ?orphans: Integer,
+               ?keep_with_next: bool, ?role: text_role, ?lang: String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: Numeric,
+               ?hyphenate: bool | String, ?trim: :cap) -> self
+
+    def text_width: (content content, ?style: Symbol?, ?font: String, ?size: Numeric, ?weight: weight, ?italic: bool, ?color: color, ?align: align,
+                     ?leading: Numeric, ?line_height: Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: Integer, ?orphans: Integer,
+                     ?keep_with_next: bool, ?role: text_role, ?lang: String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: Numeric,
+                     ?hyphenate: bool | String, ?trim: :cap) -> Numeric
+
+    def style: (Symbol name, ?font: String, ?size: Numeric, ?weight: weight, ?italic: bool, ?color: color, ?align: align,
+                ?leading: Numeric, ?line_height: Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: Integer, ?orphans: Integer,
+                ?keep_with_next: bool, ?role: text_role, ?lang: String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: Numeric,
+                ?hyphenate: bool | String, ?trim: :cap) -> self
+
+    def register_font: (String family, normal: file, ?bold: file?, ?italic: file?, ?bold_italic: file?, ?features: Array[Symbol]) -> self
+
+    def fallback_fonts: (*String families) -> self
+
+    def missing_glyphs: () { (String character) -> String } -> self
+
+    def header: (?gap: Numeric) { (Gamba::Layout::Container header, Gamba::Layout::Page page) -> void } -> self
+
+    def footer: (?gap: Numeric) { (Gamba::Layout::Container footer, Gamba::Layout::Page page) -> void } -> self
+
+    def canvas: () { (Gamba::Layout::Canvas canvas) -> void } -> self
+
+    def page_break: () -> self
+
+    def spot_color: (String name, ?cmyk: [Numeric, Numeric, Numeric, Numeric]?, ?rgb: String?, ?tint: Numeric) -> Gamba::SpotColor
+
+    def factur_x: (::Gamba::Invoice | String invoice, ?profile: Symbol, ?rules: Symbol, ?filename: String, ?description: String) -> self
+
+    def sign: (certificate: ::OpenSSL::X509::Certificate, ?key: ::OpenSSL::PKey::PKey?, ?signer: _Callable?, ?chain: Array[::OpenSSL::X509::Certificate],
+               ?timestamp: String | _Callable | nil, ?reason: String?, ?location: String?, ?contact: String?, ?signed_at: Time,
+               ?appearance: appearance?) -> self
+
+    def prawn: () -> ::Prawn::Document
+
+    def to_s: () -> String
+
+    def write: (String | ::_ToPath | _Writer destination) -> self
+  end
+
+  # An invoice as data. Its parts are Hashes of the keywords Gamba::Invoice's classes take, or those classes.
+  class Invoice
+    def initialize: (number: String, issued_on: ::Date, seller: Hash[Symbol, untyped], buyer: Hash[Symbol, untyped],
+                     lines: Array[Hash[Symbol, untyped] | Line], ?type: :invoice | :credit_note, ?currency: String,
+                     ?allowances: Array[Hash[Symbol, untyped]], ?charges: Array[Hash[Symbol, untyped]], ?due_on: ::Date?,
+                     ?delivered_on: ::Date?, ?deliver_to: Hash[Symbol, untyped]?, ?period: Range[::Date]?, ?buyer_reference: String?,
+                     ?order_reference: String?, ?preceding_invoice: String | Hash[Symbol, untyped] | nil,
+                     ?notes: Array[String | { text: String, ?subject: String }], ?payment: Hash[Symbol, untyped]?, ?payment_terms: String?,
+                     ?exemptions: Hash[Symbol, String | { ?reason: String, ?code: String }], ?paid: String | Numeric) -> void
+
+    class Line
+    end
+  end
+
+  module Layout
+    # What a header or a footer block knows of the page it is drawn on.
+    class Page
+      def number: () -> Integer
+      def total: () -> Integer
+    end
+
+    module Builder
+      def table: (Array[untyped] rows, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: String,
+                  ?lang: String, ?columns: Hash[Symbol, column], ?header: header | bool, ?stripes: Array[color], ?cell: cell) ?{ (untyped table) -> void } -> self
+
+      def image: (file source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String, ?lang: String,
+                  ?height: Numeric, ?align: box_align, ?fit: :contain | :fill) -> self
+
+      def pdf_page: (pdf | ::_ToPath source, ?page: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact,
+                     ?alt: String, ?lang: String, ?height: Numeric, ?align: box_align, ?fit: :contain | :fill) -> self
+
+      def svg: (String | ::_ToPath | _Readable | _Downloadable source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool,
+                ?role: :figure | :artifact, ?alt: String, ?lang: String, ?height: Numeric, ?align: box_align, ?fit: :contain | :fill,
+                ?warnings: :warn | :raise | :ignore, ?enable_web_requests: bool, ?enable_file_requests_with_root: String?, ?cache_images: bool,
+                ?fallback_font_name: String?, ?color_mode: :rgb | :cmyk, ?language: String) -> self
+
+      def barcode: (String data, type: :code128 | :ean13 | :ean8 | :code39 | :itf14, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool,
+                    ?role: :figure | :artifact, ?alt: String, ?lang: String, ?module_size: Numeric, ?height: Numeric, ?text: bool,
+                    ?text_size: Numeric, ?color: color, ?quiet_zone: bool, ?align: box_align) -> self
+
+      def qr_code: (String text, ?level: :l | :m | :q | :h, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact,
+                    ?alt: String, ?lang: String, ?size: Numeric, ?module_size: Numeric, ?quiet_zone: bool, ?color: color, ?align: box_align) -> self
+
+      def data_matrix: (String data, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String,
+                        ?lang: String, ?size: Numeric, ?module_size: Numeric, ?quiet_zone: bool, ?color: color, ?align: box_align) -> self
+
+      def stack: (?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String, ?height: Numeric,
+                  ?min_height: Numeric, ?valign: valign, ?gap: Numeric, ?padding: edges, ?background: color, ?border_width: Numeric,
+                  ?border_color: color, ?radius: Numeric, ?numbering: numbering, ?keep_together: bool, ?header: bool) { (Gamba::Layout::Container stack) -> void } -> self
+
+      def row: (?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String, ?height: Numeric,
+                ?min_height: Numeric, ?valign: valign, ?gap: Numeric, ?padding: edges, ?background: color, ?border_width: Numeric,
+                ?border_color: color, ?radius: Numeric, ?numbering: numbering) { (Gamba::Layout::Container row) -> void } -> self
+
+      def grid: (columns: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String,
+                 ?height: Numeric, ?min_height: Numeric, ?valign: valign, ?gap: gap, ?padding: edges, ?background: color, ?border_width: Numeric,
+                 ?border_color: color, ?radius: Numeric, ?numbering: numbering, ?keep_together: bool) { (Gamba::Layout::Container grid) -> void } -> self
+
+      def columns: (count: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String,
+                    ?height: Numeric, ?min_height: Numeric, ?valign: valign, ?gap: gap, ?padding: edges, ?background: color, ?border_width: Numeric,
+                    ?border_color: color, ?radius: Numeric, ?numbering: numbering) { (Gamba::Layout::Container columns) -> void } -> self
+
+      def draw: (_Component component) -> self
+    end
+
+    class Container
+      def text: (content content, ?style: Symbol?, ?width: Numeric | :fit | nil, ?grow: Numeric?, ?font: String, ?size: Numeric, ?weight: weight,
+                 ?italic: bool, ?color: color, ?align: align, ?leading: Numeric, ?line_height: Numeric, ?inline_format: bool, ?wrap: :balance,
+                 ?widows: Integer, ?orphans: Integer, ?keep_with_next: bool, ?role: text_role, ?lang: String,
+                 ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: Numeric, ?hyphenate: bool | String, ?trim: :cap) -> self
+    end
+
+    class Canvas
+      def line: ([Numeric, Numeric] from, [Numeric, Numeric] to, ?line_width: Numeric, ?color: color, ?dash: Numeric | [Numeric, Numeric],
+                 ?opacity: Numeric) -> self
+
+      def rectangle: ([Numeric, Numeric] top_left, Numeric width, Numeric height, ?line_width: Numeric, ?color: color,
+                      ?dash: Numeric | [Numeric, Numeric], ?opacity: Numeric) -> self
+    end
+  end
+end

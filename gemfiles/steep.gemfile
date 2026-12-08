@@ -1,0 +1,8 @@
+# frozen_string_literal: true
+
+# Steep checks the guide's examples against sig/ (bundle exec rake types). Kept out of the main bundle: it loads
+# nothing of Gamba, and the gem's Ruby floor does not bind it.
+source "https://rubygems.org"
+
+gem "rake"
+gem "steep", "~> 2.1"

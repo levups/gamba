@@ -37,7 +37,9 @@ Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require
 `pdf.table` and `pdf.svg` need nothing more. `gamba/prawn` refuses to load next to the prawn gem.
 
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
-and its parameters; nothing of them loads with `require "gamba"`.
+and its parameters; nothing of them loads with `require "gamba"`. Gamba's own API is typed, each option with the values
+it takes, so Steep flags `document.text "Total", wieght: :bold` before it runs. Its signatures name `openssl` and `date`
+from the standard library: `library "openssl", "date"` in a Steepfile.
 
 ## A first document
 

@@ -18,6 +18,8 @@ INPUT_FUZZ_SEED=42 INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_
 LAYOUT_FUZZ_SEED=42 LAYOUT_FUZZ_CASES=1000 bundle exec ruby -Itest test/layout_fuzz_test.rb
 bundle exec rubocop
 bundle exec rake bench                                          # Prawn against Gamba, and Gamba tagged, writes docs/benchmarks.json
+bundle exec rake sig                                            # sig/gamba.rbs from test/contract
+BUNDLE_GEMFILE=gemfiles/steep.gemfile bundle exec rake types    # Steep checks the guide's native samples against sig/
 ```
 
 CI also runs the oracle and the three fuzzers on a fresh seed.
@@ -31,6 +33,8 @@ CI also runs the oracle and the three fuzzers on a fresh seed.
 - Never reproduce a Prawn bug: a crash, an invalid PDF, or behaviour contradicting Prawn's documentation or the PDF
   specification. Each fix is a declared divergence: an entry with its proof in `test/divergences.yml`, a row in
   `docs/compatibility.html`, and a **Fixed** changelog entry at release.
+- `sig/gamba.rbs` is generated: a native method's types go in `test/contract/gamba.rbs`, its options exactly those the
+  code accepts (`test/signatures_test.rb`), and a guide sample Steep cannot type is a signature to fix.
 - `Prawn::VERSION` stays `2.5.0`, the API we reproduce; `Gamba::VERSION` is the gem's own.
 - Without `corpus/cache`, the oracle, fuzz and determinism tests skip: fetch it before trusting a green run.
 - An example in `test/oracle_passing.txt` must stay identical to Prawn's; one that becomes identical joins the list.

@@ -37,7 +37,9 @@ Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require
 `pdf.table` and `pdf.svg` need nothing more. `gamba/prawn` refuses to load next to the prawn gem.
 
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
-and its parameters; nothing of them loads with `require "gamba"`.
+and its parameters; nothing of them loads with `require "gamba"`. Gamba's own API is typed, each option with the values
+it takes, so Steep flags `document.text "Total", wieght: :bold` before it runs. Its signatures name `openssl` and `date`
+from the standard library: `library "openssl", "date"` in a Steepfile.
 
 ## A first document
 
@@ -1004,7 +1006,7 @@ Each field draws its value with an appearance of its own, in Helvetica, its chec
 `Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
 
 ```ruby
-Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true, flatten: true)
+Gamba.fill(File.binread("order.pdf"), {"name" => "Alice Martin", "terms" => true}, flatten: true)
 ```
 
 #### Signatures

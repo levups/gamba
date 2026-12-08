@@ -1,0 +1,4 @@
+# The standard libraries sig/gamba.rbs names, which rbs collection loads for the projects that use Gamba.
+dependencies:
+  - name: date
+  - name: openssl

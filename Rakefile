@@ -49,7 +49,13 @@ namespace :docs do
   end
 end
 
-desc "Write sig/gamba.rbs from the contracts in test/contract"
+desc "Write sig/gamba.rbs from the contracts and the types in test/contract"
 task :sig do
   ruby "script/signatures.rb"
+end
+
+desc "Check the guide's samples of Gamba's own API against sig/gamba.rbs, with Steep from gemfiles/steep.gemfile"
+task :types do
+  ruby "script/guide_types.rb"
+  sh "steep", "check"
 end
