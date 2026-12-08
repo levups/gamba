@@ -144,6 +144,14 @@ class ArabicShapingTest < Minitest::Test
     end
   end
 
+  def test_letters_do_not_join_across_an_override
+    isolated = ->(text) { glyph_names(CFF_FONT, text) }
+    beh = isolated.call("ب")
+
+    assert_equal beh * 2, isolated.call("ب\u202Dب\u202C")
+    assert_equal beh * 2, isolated.call("\u202Dب\u202Cب")
+  end
+
   def test_copied_text_from_a_cff_font_is_the_typed_text
     typed = ["لَا لًا لُا", "لأ لإ", "بَ لَا", "لَا إِلَٰهَ إِلَّا اللَّهُ", "السلام عليكم"]
     pdf = Prawn::Document.new
@@ -245,6 +253,14 @@ class ArabicShapingTest < Minitest::Test
         [unicode, Float(advance).round(4), Float(x).round(2), Float(advance), Float(y)]
       end
     end
+  end
+
+  # The glyphs drawn with direction: :auto, in drawing order.
+  def glyph_names(font, text)
+    pdf = Prawn::Document.new
+    pdf.font font
+    pdf.text text, direction: :auto
+    with_pdf(pdf.render) { Open3.capture2("mutool", "trace", _1).first.scan(/<g unicode="[^"]*" glyph="([^"]*)"/).flatten }
   end
 
   def pdftotext(pdf)

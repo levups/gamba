@@ -114,7 +114,7 @@ module Gamba
               piece = Fragment.new(level.odd? ? mirrored(fragment, line[start, length].reverse) : line[start, length],
                 fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
               piece.word_break_after = word_break && index == pieces.size - 1
-              piece.shaping = (level.odd? || overridden) ? reversed_shaping(line, start, length, overridden) : fragment.shaping
+              piece.shaping = (level.odd? || overridden) ? reversed_shaping(line, levels, start, length, overridden) : fragment.shaping
               piece.word_spacing = fragment.word_spacing
               @arranger.measure(piece)
               if Gamba::TrueType::ArabicShaping.joins?(fragment.text.codepoints)
@@ -134,11 +134,17 @@ module Gamba
             fragment.width - (fragment.word_spacing * fragment.space_count)
           end
 
-          # A right-to-left piece comes reversed, and its first and last letters join the letters around it, in other
-          # fragments too. Arabic an override keeps left to right is shaped as HarfBuzz shapes it: reversed, so the
-          # letters around it swap sides.
-          def reversed_shaping(line, start, length, overridden)
-            before, after = Gamba::TrueType::ArabicShaping.context(line, start, length)
+          # A right-to-left piece comes reversed, and its first and last letters join the letters around it at its
+          # level, in other fragments too: not across an override or embedding, whose characters have left the line.
+          # Arabic an override keeps left to right is shaped as HarfBuzz shapes it: reversed, so the letters around
+          # it swap sides.
+          def reversed_shaping(line, levels, start, length, overridden)
+            level = levels[start]
+            first = start
+            first -= 1 while first.positive? && levels[first - 1] == level
+            last = start + length
+            last += 1 while last < levels.size && levels[last] == level
+            before, after = Gamba::TrueType::ArabicShaping.context(line[first...last], start - first, length)
             before, after = after, before if overridden
             Gamba::TrueType::ArabicShaping::Run.new(reversed: true, before:, after:, overridden:)
           end
