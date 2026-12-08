@@ -67,7 +67,7 @@ module Gamba
           nil
         end
 
-        # The marks of the Arabic blocks, by the combining class HarfBuzz sorts them with.
+        # The marks, by the combining class HarfBuzz sorts them with.
         def combining_class_by_code_point
           load_data
           @combining_class_by_code_point
@@ -154,7 +154,8 @@ module Gamba
               if section == "joining"
                 (fields[0].hex..fields[1].hex).each { type_by_code_point[_1] = fields[2].freeze }
               else
-                combining_class_by_code_point[fields[0].hex] = modified_combining_class(Integer(fields[1]))
+                combining_class = modified_combining_class(Integer(fields[2]))
+                (fields[0].hex..fields[1].hex).each { combining_class_by_code_point[_1] = combining_class }
               end
             end
             @combining_class_by_code_point = combining_class_by_code_point
