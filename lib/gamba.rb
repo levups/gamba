@@ -188,9 +188,10 @@ module Gamba
 
   # A PDF form (bytes, or an IO) with its fields set: Gamba.fill(form, "name" => "Alice", "terms" => true). Fields go by
   # full name; a check box takes true or false, radio buttons and choices the value to choose. flatten: true draws the
-  # values into the pages and leaves no form.
-  def self.fill(pdf, values = {}, flatten: false, **named)
-    Fill.new(values.merge(named), flatten:).call([pdf])
+  # values into the pages and leaves no form. font: a TrueType or OpenType file the values are drawn in, its glyphs
+  # embedded, as PDF/A and PDF/UA ask, rather than in Helvetica; fields named "flatten" or "font" go in values.
+  def self.fill(pdf, values = {}, flatten: false, font: nil, **named)
+    Fill.new(values.merge(named), flatten:, font:).call([pdf])
   end
 
   # A PDF (bytes, or an IO) signed by an incremental update, its bytes kept as they are: a document signed already

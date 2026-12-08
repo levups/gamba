@@ -51,7 +51,7 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.text_field "", at: [0, 700], width: 100, height: 20 }
     assert_raises(ArgumentError) { document.radio_buttons "size", buttons: {"s" => [0, 0]}, selected: "xl" }
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
-    assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700] }
+    assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).text_field "name", at: [0, 700], width: 100, height: 20, value: "Alice" }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
     assert_raises(ArgumentError) { document.check_box "agree", at: [0, 700], tooltip: 42 }
   end
@@ -102,8 +102,7 @@ class FormsTest < Minitest::Test
     assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.stack(role: :artifact) { _1.check_box "agree", tooltip: "Agree" } }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.tap { |d| d.footer { _1.text_field "initials", tooltip: "Initials" } }.to_s }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list items/) { ua.call.stack(role: :list) { _1.check_box "agree", tooltip: "Agree" } }
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { ua.call.text_field "name", tooltip: "Name", value: "Alice" }
-    assert_raises(Prawn::Errors::PdfAViolation) { Gamba.document(pdf_a: :a, lang: "en").prawn.check_box "agree", at: [0, 700], tooltip: "Agree" }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name", tooltip: "Name", value: "Alice" }
 
     document = ua.call
     document.radio_button "size", value: "s", tooltip: "Size"

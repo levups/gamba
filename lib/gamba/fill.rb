@@ -18,13 +18,61 @@ module Gamba
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
     MAX_FONT_SIZE = 1000
 
+    # A document lending a font file its loading and subsetting: the objects the font embeds are written by the
+    # block, into the filled PDF, once every value is drawn. taken: font names the form uses already, which the
+    # font's skip.
+    class FontHost < Prawn::Document
+      def initialize(taken, &reference)
+        super(&nil)
+        taken.each { page.fonts[_1] = true }
+        @reference = reference
+        @embedding = []
+      end
+
+      def ref!(data, stream = nil)
+        @reference ? @reference.call(data, stream) : super
+      end
+
+      def before_render(&block)
+        @reference ? @embedding << block : super
+      end
+
+      def embed_fonts
+        @embedding.each(&:call)
+      end
+    end
+
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
+    # font: a TrueType or OpenType file drawn in and embedded instead of Helvetica; taken: the names of the form's
+    # fonts, which its own avoid.
     class Appearances
       include Gamba::Forms
 
-      def initialize(&reference)
+      attr_reader :font
+
+      def initialize(font: nil, taken: [], &reference)
         @reference = reference
         @fonts = {TEXT_FONT.to_sym => yield({Type: :Font, Subtype: :Type1, BaseFont: :Helvetica, Encoding: :WinAnsiEncoding}, nil)}
+        return unless font
+
+        @host = FontHost.new(taken.map(&:to_sym) + @fonts.keys, &reference)
+        @font = @host.find_font(font.to_s)
+        raise ArgumentError, "font is #{font.inspect}: give a TrueType or OpenType file, which the filled values embed" if @font.is_a?(Prawn::Fonts::AFM)
+      end
+
+      # The fonts the appearances drew in, embedded with the glyphs they used.
+      def finish
+        @host&.embed_fonts
+      end
+
+      # The default appearance of a field drawn in font, and the form's fonts it names, which hold every subset
+      # drawn in.
+      def setting(size)
+        text_appearance_setting(size, @font)
+      end
+
+      def form_fonts_used
+        @fonts.except(TEXT_FONT.to_sym)
       end
 
       def ref!(data, stream = nil)
@@ -40,11 +88,11 @@ module Gamba
       end
 
       def text(value, width, height, size, multiline:, cells:)
-        text_field_appearance(value, width, height, size, multiline:, cells:)
+        text_field_appearance(value, width, height, size, multiline:, cells:, font: @font)
       end
 
       def list(options, value, width, height, size)
-        list_appearance(options, value, width, height, size)
+        list_appearance(options, value, width, height, size, font: @font)
       end
 
       def string(text)
@@ -52,25 +100,45 @@ module Gamba
       end
     end
 
-    def initialize(values, flatten:)
+    def initialize(values, flatten:, font: nil)
       super()
       raise ArgumentError, "values is #{values.inspect}: give a Hash of field names and values" unless values.is_a?(Hash)
 
       @values = values.transform_keys(&:to_s)
       @flatten = flatten
+      @font = font
     end
 
     private
 
+    # Filled in an embedded font, the form keeps what the source claims and asks of viewers: its XMP metadata, where
+    # PDF/A and PDF/UA are declared, and its viewer preferences. In Helvetica, which is not embedded, those claims
+    # would be false, as they would be for flattened values, drawn outside the structure tree: the filled PDF goes
+    # without them, as a combined one.
+    def copy_source(pdf:, **)
+      version = super
+      return version unless @font && !@flatten
+
+      @kept_catalog = @reader.catalog.slice(:Metadata, :ViewerPreferences).transform_values { @copier.copy(_1) }
+      @copier.finish
+      version
+    end
+
     def finish_catalog(root)
+      root.data.merge!(@kept_catalog) if @kept_catalog
       @page_copies = @kids
       form = value_of(root.data[:AcroForm])
       fields = form.is_a?(Hash) ? terminal_fields(form[:Fields], "", {}, 0) : {}
       unknown = @values.keys - fields.keys
       raise ArgumentError, "this PDF has no field #{unknown.map(&:inspect).join(", ")}: its fields are #{fields.keys.inspect}" unless unknown.empty?
 
-      @appearances = Appearances.new { |data, stream| reference(data).tap { _1.stream = stream if stream } }
+      resources = form.is_a?(Hash) ? value_of(form[:DR]) : nil
+      form_fonts = resources.is_a?(Hash) ? value_of(resources[:Font]) : nil
+      taken = form_fonts.is_a?(Hash) ? form_fonts.keys : []
+      @appearances = Appearances.new(font: @font, taken:) { |data, stream| reference(data).tap { _1.stream = stream if stream } }
       @values.each { |name, value| fill(fields.fetch(name), value) }
+      @appearances.finish
+      add_form_fonts(form) unless @flatten
       fields.each_value { |field| strip_actions(field) }
       if @flatten
         root.data.delete(:AcroForm)
@@ -118,8 +186,8 @@ module Gamba
       field[:dictionary][:V] = @appearances.string(text)
       shown = flags.anybits?(Forms::PASSWORD) ? "*" * text.length : text
       cells = field[:MaxLen] if flags.anybits?(Forms::COMB)
-      each_widget(field) do |widget, width, height|
-        widget[:AP] = {N: @appearances.text(shown, width, height, font_size(field, widget), multiline: flags.anybits?(Forms::MULTILINE), cells:)}
+      each_widget(field) do |widget, width, height, size|
+        widget[:AP] = {N: @appearances.text(shown, width, height, size, multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end
     end
 
@@ -144,17 +212,36 @@ module Gamba
 
       field[:dictionary][:V] = @appearances.string(value.to_s)
       combo = field[:Ff].to_i.anybits?(Forms::COMBO)
-      each_widget(field) do |widget, width, height|
-        size = font_size(field, widget)
+      each_widget(field) do |widget, width, height, size|
         widget[:AP] = {N: combo ? @appearances.text(value.to_s, width, height, size, multiline: false, cells: nil) : @appearances.list(options, value.to_s, width, height, size)}
       end
     end
 
+    # Each widget, its size and font size; drawn in an embedded font, the widget's default appearance names it, and so
+    # does its field's where it has its own.
     def each_widget(field)
+      dictionary = field[:dictionary]
+      if @appearances.font && dictionary.key?(:DA) && !field[:widgets].any? { _1.equal?(dictionary) }
+        dictionary[:DA] = @appearances.setting(font_size(field, dictionary))
+      end
       field[:widgets].each do |widget|
         left, bottom, right, top = rectangle(widget)
-        yield widget, (right - left).abs, (top - bottom).abs
+        size = font_size(field, widget)
+        widget[:DA] = @appearances.setting(size) if @appearances.font
+        yield widget, (right - left).abs, (top - bottom).abs, size
       end
+    end
+
+    # The form's resources name the fonts the filled fields' default appearances point to.
+    def add_form_fonts(form)
+      fonts = @appearances.form_fonts_used
+      return if fonts.empty? || !form.is_a?(Hash)
+
+      resources = value_of(form[:DR])
+      form[:DR] = resources = {} unless resources.is_a?(Hash)
+      existing = value_of(resources[:Font])
+      resources[:Font] = existing = {} unless existing.is_a?(Hash)
+      existing.merge!(fonts)
     end
 
     def on_states(widget)

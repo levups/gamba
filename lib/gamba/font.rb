@@ -181,8 +181,12 @@ module Gamba
       end
 
       def add_to_current_page(subset)
+        @document.page.fonts[identifier_for(subset)] = reference_for(subset)
+      end
+
+      # The font object of a subset, written once per document: pages and form fields share it.
+      def reference_for(subset)
         @references[subset] ||= register(subset)
-        @document.page.fonts[identifier_for(subset)] = @references[subset]
       end
 
       def identifier_for(subset)

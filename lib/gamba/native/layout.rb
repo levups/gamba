@@ -1150,17 +1150,17 @@ module Gamba
 
     # A text field as wide as its box: one line, or three lines with multiline: true, unless given a height.
     class TextField < Field
-      OPTIONS = (Field::OPTIONS + %i[height value size multiline password comb max_length]).freeze
+      OPTIONS = (Field::OPTIONS + %i[height value size multiline password comb max_length font]).freeze
       MULTILINE_LINES = 3
 
-      def initialize(name, height: nil, value: nil, size: DEFAULT_SIZE, multiline: false, password: false, comb: false, max_length: nil, **)
+      def initialize(name, height: nil, value: nil, size: DEFAULT_SIZE, multiline: false, password: false, comb: false, max_length: nil, font: nil, **)
         super(name, **)
         raise ArgumentError, "value is #{value.inspect}: give a String" unless value.nil? || value.is_a?(String)
 
         Gamba::Forms.check_text(value, comb:, max_length:)
         check_size(size)
         @height = field_height(height, size, multiline ? MULTILINE_LINES : 1)
-        @options = {value:, size:, multiline:, password:, comb:, max_length:}
+        @options = {value:, size:, multiline:, password:, comb:, max_length:, font:}
       end
 
       private
@@ -1173,14 +1173,14 @@ module Gamba
     # A dropdown as wide as its box, one line high; a list box, list: true, as high as its options unless given a
     # height.
     class ChoiceField < Field
-      OPTIONS = (Field::OPTIONS + %i[height value size list]).freeze
+      OPTIONS = (Field::OPTIONS + %i[height value size list font]).freeze
 
-      def initialize(name, options:, height: nil, value: nil, size: DEFAULT_SIZE, list: false, **)
+      def initialize(name, options:, height: nil, value: nil, size: DEFAULT_SIZE, list: false, font: nil, **)
         super(name, **)
         Gamba::Forms.check_choice(options, value)
         check_size(size)
         @height = field_height(height, size, list ? options.size : 1)
-        @options = {options:, value:, size:, list:}
+        @options = {options:, value:, size:, list:, font:}
       end
 
       private

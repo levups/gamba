@@ -3,7 +3,9 @@
 module Gamba
   # Interactive form fields (ISO 32000-1 §12.7): text, check boxes, radio buttons and choices a reader fills in. Each
   # widget carries its own appearance, so every viewer shows the field the same way without regenerating it; text is
-  # in Helvetica, check marks in ZapfDingbats, both standard fonts. Positions are those of Prawn's boxes: at: is the
+  # in Helvetica, a standard font, unless font: names another, embedded as the document's text embeds it; check marks
+  # and radio dots are paths. A tagged or PDF/A document, whose fonts are embedded, draws text in its current font
+  # rather than Helvetica. Positions are those of Prawn's boxes: at: is the
   # top left corner, in the current bounding box. tooltip: names the field, as viewers show it on hover and screen
   # readers speak it; a tagged document puts each widget in a Form element where it is drawn, and PDF/UA asks for
   # the tooltip.
@@ -30,6 +32,58 @@ module Gamba
     CHECK = "4"
     BULLET = "l"
 
+    # The embedded font a field draws its text in: its subsets, as the font splits characters into them, named in
+    # the appearance's resources and in the form's, where the field's default appearance points to the first.
+    class EmbeddedFont
+      LINE_BREAKS = "\r\n"
+
+      attr_reader :resources
+
+      def initialize(font)
+        @font = font
+        @resources = {}
+        @current = nil
+      end
+
+      def setting(size)
+        "/#{use(0)} #{PDF::Core.real(size)} Tf"
+      end
+
+      # The value's text in the font: a character it has no glyph for raises rather than show nothing.
+      def text(value)
+        text = @font.normalize_encoding(value.to_s)
+        return text if @font.glyphs_present?(text.delete(LINE_BREAKS))
+
+        missing = text.each_char.reject { LINE_BREAKS.include?(_1) || @font.glyphs_present?(_1) }.tap(&:uniq!).join
+        raise Prawn::Errors::IncompatibleStringEncoding, "#{value.to_s.inspect} has characters #{@font.name}, the form field's font, has no glyph for: #{missing.inspect}"
+      end
+
+      def width_of(text, size)
+        @font.compute_width_of(text, size:)
+      end
+
+      # A text object starts in the first subset, the one setting selects.
+      def begin_text
+        @current = 0
+      end
+
+      def show(text, size)
+        @font.encode_text(text).map do |subset, bytes|
+          switch = (subset == @current) ? "" : "/#{use(subset)} #{PDF::Core.real(size)} Tf\n"
+          @current = subset
+          "#{switch}#{PDF::Core.serialize(PDF::Core::LiteralString.new(bytes.b))} Tj\n"
+        end.join
+      end
+
+      private
+
+      def use(subset)
+        name = @font.identifier_for(subset)
+        @resources[name] ||= @font.reference_for(subset)
+        name
+      end
+    end
+
     # Checks shared with the native layout's fields (Gamba::Layout::Field), which run them when a box is described.
     def self.check_name(name)
       raise ArgumentError, "name is #{name.inspect}: give a non-empty String" unless name.is_a?(String) && !name.empty?
@@ -52,15 +106,17 @@ module Gamba
     end
 
     # A text field: one line, or multiline: true; password: true shows asterisks; comb: true spreads max_length
-    # characters over as many cells. value is the text shown and sent.
-    def text_field(name, at:, width:, height:, value: nil, size: 10, multiline: false, password: false, comb: false, max_length: nil, tooltip: nil)
+    # characters over as many cells. value is the text shown and sent. font: the font of its text, a family or a
+    # file as Prawn's font takes them.
+    def text_field(name, at:, width:, height:, value: nil, size: 10, multiline: false, password: false, comb: false, max_length: nil, tooltip: nil, font: nil)
       Forms.check_text(value, comb:, max_length:)
+      field_font = field_font(font)
       flags = (multiline ? MULTILINE : 0) | (password ? PASSWORD : 0) | (comb ? COMB : 0)
-      field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size), MaxLen: max_length}
+      field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size, field_font), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
       shown = password ? value && ("*" * value.length) : value
       add_field(name, at, width, height, field, tooltip) do |form_width, form_height|
-        text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length)
+        text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length, font: field_font)
       end
     end
 
@@ -85,16 +141,36 @@ module Gamba
     end
 
     # A list of options to choose one from: a dropdown, or a list box with list: true. value is the option chosen.
-    def choice_field(name, at:, width:, height:, options:, value: nil, size: 10, list: false, tooltip: nil)
+    def choice_field(name, at:, width:, height:, options:, value: nil, size: 10, list: false, tooltip: nil, font: nil)
       Forms.check_choice(options, value)
-      field = {FT: :Ch, Ff: list ? 0 : COMBO, Opt: options.map { field_text(_1) }, DA: text_appearance_setting(size)}
+      field_font = field_font(font)
+      field = {FT: :Ch, Ff: list ? 0 : COMBO, Opt: options.map { field_text(_1) }, DA: text_appearance_setting(size, field_font)}
       field[:V] = field_text(value) if value
       add_field(name, at, width, height, field, tooltip) do |form_width, form_height|
-        list ? list_appearance(options, value, form_width, form_height, size) : text_field_appearance(value, form_width, form_height, size)
+        list ? list_appearance(options, value, form_width, form_height, size, font: field_font) : text_field_appearance(value, form_width, form_height, size, font: field_font)
       end
     end
 
     private
+
+    # The font of a field's text: the one font: names, or in a tagged or PDF/A document the current one; nil for
+    # Helvetica, which fields write as they always have. Other standard fonts are refused: Helvetica is the one font
+    # a field may name without embedding it.
+    def field_font(name)
+      chosen = if name
+        find_font(name.to_s)
+      elsif tagged? || pdf_a?
+        begin
+          font
+        rescue Prawn::Errors::PdfUaViolation, Prawn::Errors::PdfAViolation
+          nil
+        end
+      end
+      return chosen unless chosen.is_a?(Prawn::Fonts::AFM)
+      return nil if chosen.name == "Helvetica" || !name
+
+      raise ArgumentError, "font is #{name.inspect}: a field draws in Helvetica or in an embedded font, TrueType or OpenType"
+    end
 
     # What the native layout writes its fields within: a field named like one already written is that field, given
     # one more widget, so a footer's field is one field across the pages; a different kind of field raises.
@@ -171,8 +247,6 @@ module Gamba
 
     # named: the field already has its tooltip.
     def check_forms_allowed(name, tooltip, named: false)
-      raise Prawn::Errors::PdfAViolation, "Gamba writes no form fields under PDF/A yet: leave them out, or fill them in as text" if pdf_a?
-
       Forms.check_tooltip(tooltip)
       return unless pdf_ua? && !named && !Tagging.visible_text?(tooltip)
 
@@ -255,8 +329,18 @@ module Gamba
       end
     end
 
-    def text_appearance_setting(size)
-      PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g")
+    def text_appearance_setting(size, font = nil)
+      return PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g") unless font
+
+      embedded = EmbeddedFont.new(font)
+      setting = embedded.setting(size)
+      add_form_fonts(embedded)
+      PDF::Core::LiteralString.new("#{setting} 0 g")
+    end
+
+    # The form's resources name the subsets of a field's font, which readers look its default appearance up in.
+    def add_form_fonts(embedded)
+      acro_form[:DR][:Font].merge!(embedded.resources) { |_name, kept, _given| kept }
     end
 
     # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise.
@@ -274,47 +358,56 @@ module Gamba
 
     def form_helvetica
       @form_helvetica ||= find_font("Helvetica")
-    rescue Prawn::Errors::PdfUaViolation
-      raise Prawn::Errors::PdfUaViolation, "PDF/UA embeds every font, and form fields draw their values and options in Helvetica, " \
-        "which Gamba does not embed yet: leave the value out, and choose from a dropdown rather than a list box"
+    rescue Prawn::Errors::PdfUaViolation, Prawn::Errors::PdfAViolation => e
+      standard = e.is_a?(Prawn::Errors::PdfUaViolation) ? "PDF/UA" : "PDF/A"
+      raise e.class, "#{standard} embeds every font, and this field draws its value or options in Helvetica, which is not " \
+        "embedded: give it font: a TrueType or OpenType font, or set one as the document's current font"
     end
 
     def form_fonts(name)
       {name.to_sym => acro_form[:DR][:Font][name.to_sym]}
     end
 
-    # The value's text, Windows-1252 as Helvetica draws it: a character outside raises rather than show nothing.
-    def form_text(text)
-      form_helvetica.normalize_encoding(text.to_s)
-    rescue Prawn::Errors::IncompatibleStringEncoding
-      raise Prawn::Errors::IncompatibleStringEncoding, "#{text.inspect} has characters Helvetica, the form fields' font, cannot draw"
+    # The value's text, Windows-1252 as Helvetica draws it, or in the embedded font: a character outside raises
+    # rather than show nothing.
+    def form_text(text, embedded = nil)
+      return embedded.text(text) if embedded
+
+      begin
+        form_helvetica.normalize_encoding(text.to_s)
+      rescue Prawn::Errors::IncompatibleStringEncoding
+        raise Prawn::Errors::IncompatibleStringEncoding, "#{text.inspect} has characters Helvetica, the form fields' font, cannot draw"
+      end
     end
 
-    def text_field_appearance(value, width, height, size, multiline: false, cells: nil)
+    # font: the embedded font to draw in, nil for Helvetica.
+    def text_field_appearance(value, width, height, size, multiline: false, cells: nil, font: nil)
+      embedded = font && EmbeddedFont.new(font)
       content = "#{BORDER}\n0.5 0.5 #{PDF::Core.real(width - 1)} #{PDF::Core.real(height - 1)} re S\n/Tx BMC\n"
       if value && !value.empty?
-        text = form_text(value)
-        content << "q\n1 1 #{PDF::Core.real(width - 2)} #{PDF::Core.real(height - 2)} re W n\nBT\n/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g\n"
+        text = form_text(value, embedded)
+        content << "q\n1 1 #{PDF::Core.real(width - 2)} #{PDF::Core.real(height - 2)} re W n\nBT\n#{form_text_setting(size, embedded)} 0 g\n"
         if cells
           cell = width.to_f / cells
           text.each_char.with_index do |character, index|
-            x = (cell * index) + ((cell - form_helvetica.compute_width_of(character, size:)) / 2)
-            content << "1 0 0 1 #{PDF::Core.real(x)} #{PDF::Core.real(form_baseline(height, size))} Tm\n#{form_string(character)} Tj\n"
+            x = (cell * index) + ((cell - form_width_of(character, size, embedded)) / 2)
+            content << "1 0 0 1 #{PDF::Core.real(x)} #{PDF::Core.real(form_baseline(height, size))} Tm\n" << form_show(character, size, embedded)
           end
         elsif multiline
           leading = size * 1.15
           content << "#{PDF::Core.real(leading)} TL\n#{PADDING} #{PDF::Core.real(height - PADDING - size)} Td\n"
-          form_lines(text, width - (2 * PADDING), size).each_with_index { |line, index| content << (index.zero? ? "" : "T*\n") << "#{form_string(line)} Tj\n" }
+          form_lines(text, width - (2 * PADDING), size, embedded).each_with_index { |line, index| content << (index.zero? ? "" : "T*\n") << form_show(line, size, embedded) }
         else
-          content << "#{PADDING} #{PDF::Core.real(form_baseline(height, size))} Td\n#{form_string(text)} Tj\n"
+          content << "#{PADDING} #{PDF::Core.real(form_baseline(height, size))} Td\n" << form_show(text, size, embedded)
         end
         content << "ET\nQ\n"
       end
       content << "EMC\n"
-      form_xobject(width, height, content, fonts: form_fonts(TEXT_FONT))
+      form_xobject(width, height, content, fonts: appearance_fonts(embedded))
     end
 
-    def list_appearance(options, value, width, height, size)
+    def list_appearance(options, value, width, height, size, font: nil)
+      embedded = font && EmbeddedFont.new(font)
       content = "#{BORDER}\n0.5 0.5 #{PDF::Core.real(width - 1)} #{PDF::Core.real(height - 1)} re S\n/Tx BMC\nq\n1 1 #{PDF::Core.real(width - 2)} #{PDF::Core.real(height - 2)} re W n\n"
       leading = size * 1.15
       options.each_with_index do |option, index|
@@ -324,10 +417,35 @@ module Gamba
         if option == value
           content << "0.6 0.75 0.9 rg\n1 #{PDF::Core.real(top - leading)} #{PDF::Core.real(width - 2)} #{PDF::Core.real(leading)} re f\n"
         end
-        content << "BT\n/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n#{form_string(form_text(option))} Tj\nET\n"
+        text = form_text(option, embedded)
+        content << "BT\n#{form_text_setting(size, embedded)} 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n" << form_show(text, size, embedded) << "ET\n"
       end
       content << "Q\nEMC\n"
-      form_xobject(width, height, content, fonts: form_fonts(TEXT_FONT))
+      form_xobject(width, height, content, fonts: appearance_fonts(embedded))
+    end
+
+    # The font selected as a text object starts.
+    def form_text_setting(size, embedded)
+      return "/#{TEXT_FONT} #{PDF::Core.real(size)} Tf" unless embedded
+
+      embedded.begin_text
+      embedded.setting(size)
+    end
+
+    def form_show(text, size, embedded)
+      embedded ? embedded.show(text, size) : "#{form_string(text)} Tj\n"
+    end
+
+    def form_width_of(text, size, embedded)
+      embedded ? embedded.width_of(text, size) : form_helvetica.compute_width_of(text, size:)
+    end
+
+    # The fonts an appearance draws in, which the form's resources name too.
+    def appearance_fonts(embedded)
+      return form_fonts(TEXT_FONT) unless embedded
+
+      add_form_fonts(embedded)
+      embedded.resources
     end
 
     # A check mark or a dot drawn as paths, which no viewer lacks a font for.
@@ -372,14 +490,14 @@ module Gamba
       (height - (size * 0.72)) / 2
     end
 
-    def form_lines(text, width, size)
+    def form_lines(text, width, size, embedded = nil)
       text.split(/\r\n|\r|\n/, -1).flat_map do |paragraph|
         words = paragraph.split(" ")
         next [+""] if words.empty?
 
         words.each_with_object([+""]) do |word, lines|
           candidate = lines.last.empty? ? word : "#{lines.last} #{word}"
-          if form_helvetica.compute_width_of(candidate, size:) <= width || lines.last.empty?
+          if form_width_of(candidate, size, embedded) <= width || lines.last.empty?
             lines[-1] = candidate
           else
             lines << word
