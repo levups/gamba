@@ -1,4 +1,5 @@
 DejaVu Sans (https://dejavu-fonts.github.io/), which the DejaVuSans-*.ttf and .woff2 fixtures are subsets of.
+DejaVuSans-Arabic-Subset.otf is DejaVuSans-Arabic-Subset.ttf with its outlines converted to CFF by fontTools.
 
 Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of Bitstream, Inc.
 DejaVu changes are in public domain.

@@ -174,13 +174,15 @@ module Gamba
         FORM_FEATURES.any? { @lookups_by_feature.key?(_1) }
       end
 
-      # Glyphs in logical order and the characters each stands for: [[glyph, code or [code, …]], …].
+      # Glyphs in logical order, the typed characters each stands for, and the characters it was shaped from:
+      # [[glyph, code or [code, …], code or [code, …]], …]. The two differ where a haraka was sorted, or left after a
+      # ligature of the letters around it.
       def shape(code_points, before: nil, after: nil)
         glyph_by_code = @file.glyph_by_code
         sorted = sort_harakat(code_points)
         forms = self.class.forms(sorted, before, after)
-        # [glyph, how many typed characters it stands for, form]
-        buffer = sorted.each_with_index.map { |code_point, index| [glyph_by_code[code_point], 1, forms[index]] }
+        # [glyph, the characters it was shaped from, form]
+        buffer = sorted.each_with_index.map { |code_point, index| [glyph_by_code[code_point], [code_point], forms[index]] }
         synthesize_mark_classes(buffer, sorted) if @synthesized_classes
         @lookups_by_feature.fetch(REQUIRED_FEATURE, []).each { |lookup| apply(buffer, lookup) }
         # Single substitutions change one glyph each: a letter can take its form's lookups one after the other.
@@ -203,10 +205,11 @@ module Gamba
       # back what was typed, harakat sorted for the font or left after a ligature included.
       def typed_clusters(buffer, code_points)
         offset = 0
-        buffer.map do |glyph, count|
-          codes = (count == 1) ? code_points[offset] : code_points[offset, count]
+        buffer.map do |glyph, shaped_from|
+          count = shaped_from.size
+          cluster = (count == 1) ? [glyph, code_points[offset], shaped_from.first] : [glyph, code_points[offset, count], shaped_from]
           offset += count
-          [glyph, codes]
+          cluster
         end
       end
 
@@ -272,7 +275,7 @@ module Gamba
               next unless positions
 
               item[0] = ligature
-              item[1] += positions.sum { buffer[_1][1] }
+              item[1] += positions.flat_map { buffer[_1][1] }
               positions.reverse_each { buffer.delete_at(_1) }
               break
             end

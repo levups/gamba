@@ -357,6 +357,7 @@ module Gamba
           # A ligature's characters in drawing order, as the rest of the run: readers reverse them all together.
           arabic_shaping.shape(codes.reverse!, before: shaping.before, after: shaping.after).reverse!.each do |cluster|
             cluster[1] = cluster[1].reverse if cluster[1].is_a?(Array)
+            cluster[2] = cluster[2].reverse if cluster[2].is_a?(Array)
           end
         end
 

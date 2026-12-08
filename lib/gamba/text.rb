@@ -203,11 +203,17 @@ module Gamba
         else
           add_content("#{PDF::Core.real(x)} #{PDF::Core.real(y)} Td")
         end
-        chunks.each do |subset, string|
-          font.add_to_current_page(subset)
-          add_content("#{PDF::Core.serialize(font.identifier_for(subset), true)} #{PDF::Core.serialize(font_size, true)} Tf")
+        previous_subset = nil
+        chunks.each do |subset, string, actual_text|
+          unless subset == previous_subset
+            font.add_to_current_page(subset)
+            add_content("#{PDF::Core.serialize(font.identifier_for(subset), true)} #{PDF::Core.serialize(font_size, true)} Tf")
+            previous_subset = subset
+          end
           operator = string.is_a?(Array) ? "TJ" : "Tj"
-          add_content("#{text_operand(string)} #{operator}")
+          next add_content("#{text_operand(string)} #{operator}") unless actual_text
+
+          add_content("/Span #{PDF::Core.serialize({ActualText: PDF::Core::ByteString.new("\xFE\xFF".b + actual_text.encode(::Encoding::UTF_16BE).b)}, true)} BDC #{text_operand(string)} #{operator} EMC")
         end
         add_content("ET\n")
       end

@@ -7,6 +7,8 @@ require "open3"
 # Arabic joining forms and ligatures from the font's GSUB, drawn with direction: :auto, against HarfBuzz's hb-shape.
 class ArabicShapingTest < Minitest::Test
   FONT = File.join(Oracle::ROOT, "test/fixtures/fonts/DejaVuSans-Arabic-Subset.ttf")
+  # The same font with CFF outlines: its character identifiers are glyph indices.
+  CFF_FONT = File.join(Oracle::ROOT, "test/fixtures/fonts/DejaVuSans-Arabic-Subset.otf")
   LATIN_FONT = File.join(Oracle::ROOT, "test/fixtures/fonts/DejaVuSans-Subset.ttf")
   UNICODE = File.join(Oracle::ROOT, "corpus/cache/unicode")
   # The features ArabicShaping applies, the others hb-shape would also apply turned off.
@@ -62,7 +64,7 @@ class ArabicShapingTest < Minitest::Test
   def test_a_ligature_stands_for_its_characters_and_forms_for_their_letter
     clusters = @shaping.shape("لا بيت".codepoints)
 
-    assert_equal [["ل".ord, "ا".ord], " ".ord, "ب".ord, "ي".ord, "ت".ord], clusters.map(&:last)
+    assert_equal [["ل".ord, "ا".ord], " ".ord, "ب".ord, "ي".ord, "ت".ord], clusters.map { _1[1] }
     refute_equal @file.glyph_by_code["ب".ord], clusters[2].first
     assert clusters.all? { |glyph, _codes| glyph < @file.glyph_count }
   end
@@ -111,6 +113,15 @@ class ArabicShapingTest < Minitest::Test
     assert_equal %w[ب ي ت], drawn.grep(/\p{Arabic}/)
   end
 
+  def test_copied_text_from_a_cff_font_is_the_typed_text
+    typed = ["لَا لًا لُا", "لأ لإ", "بَ لَا", "لَا إِلَٰهَ إِلَّا اللَّهُ", "السلام عليكم"]
+    pdf = Prawn::Document.new
+    pdf.font CFF_FONT
+    typed.each { pdf.text _1, direction: :auto }
+
+    assert_equal typed, pdftotext(pdf.render).lines.map(&:strip).reject(&:empty?)
+  end
+
   def test_harakat_extract_in_the_order_they_were_typed
     ["لَا إِلَٰهَ إِلَّا اللَّهُ", "ربِّ"].each do |typed|
       pdf = Prawn::Document.new
@@ -126,14 +137,14 @@ class ArabicShapingTest < Minitest::Test
     clusters = @shaping.shape("ب\u0650\u0655".codepoints)
 
     assert_equal [cmap[0x0655], cmap[0x0650]], clusters.drop(1).map(&:first)
-    assert_equal [0x0650, 0x0655], clusters.drop(1).map(&:last)
+    assert_equal [0x0650, 0x0655], clusters.drop(1).map { _1[1] }
   end
 
   def test_without_gdef_a_haraka_between_lam_and_alef_still_ligates
     file = Gamba::TrueType::File.new(rename_table(File.binread(FONT), "GDEF", "XDEF"))
     clusters = Gamba::TrueType::ArabicShaping.for(file).shape("لَا".codepoints)
 
-    assert_equal ["ل".ord, "َ".ord], clusters.first.last
+    assert_equal ["ل".ord, "َ".ord], clusters.first[1]
     assert_equal 2, clusters.size
   end
 
@@ -197,8 +208,8 @@ class ArabicShapingTest < Minitest::Test
     with_pdf(pdf) do |path|
       out, status = Open3.capture2("mutool", "trace", path)
       assert_predicate status, :success?
-      out.scan(/<g unicode="([^"]*)" glyph="[^"]*" x="([^"]*)" y="[^"]*" adv="([^"]*)"/).map do |unicode, x, advance|
-        [unicode, Float(advance).round(4), Float(x).round(2), Float(advance)]
+      out.scan(/<g unicode="([^"]*)" glyph="[^"]*" x="([^"]*)" y="([^"]*)" adv="([^"]*)"/).map do |unicode, x, y, advance|
+        [unicode, Float(advance).round(4), Float(x).round(2), Float(advance), Float(y)]
       end
     end
   end
