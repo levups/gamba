@@ -55,7 +55,7 @@ module Gamba
         return text if @font.glyphs_present?(text.delete(LINE_BREAKS))
 
         missing = text.each_char.reject { LINE_BREAKS.include?(_1) || @font.glyphs_present?(_1) }.tap(&:uniq!).join
-        raise Prawn::Errors::IncompatibleStringEncoding, "#{value.to_s.inspect} has characters #{@font.name}, the form field's font, has no glyph for: #{missing.inspect}"
+        raise Prawn::Errors::IncompatibleStringEncoding, "the field's font (#{@font.basename.delete("\0")}) has no glyph for #{missing.inspect}, in #{value.to_s.inspect}"
       end
 
       def width_of(text, size)
@@ -111,12 +111,13 @@ module Gamba
     def text_field(name, at:, width:, height:, value: nil, size: 10, multiline: false, password: false, comb: false, max_length: nil, tooltip: nil, font: nil)
       Forms.check_text(value, comb:, max_length:)
       field_font = field_font(font)
+      named = field_font && EmbeddedFont.new(field_font)
       flags = (multiline ? MULTILINE : 0) | (password ? PASSWORD : 0) | (comb ? COMB : 0)
-      field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size, field_font), MaxLen: max_length}
+      field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size, named), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
       shown = password ? value && ("*" * value.length) : value
       add_field(name, at, width, height, field, tooltip) do |form_width, form_height|
-        text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length, font: field_font)
+        text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length, font: field_font).tap { add_form_fonts(named) if named }
       end
     end
 
@@ -144,10 +145,13 @@ module Gamba
     def choice_field(name, at:, width:, height:, options:, value: nil, size: 10, list: false, tooltip: nil, font: nil)
       Forms.check_choice(options, value)
       field_font = field_font(font)
-      field = {FT: :Ch, Ff: list ? 0 : COMBO, Opt: options.map { field_text(_1) }, DA: text_appearance_setting(size, field_font)}
+      named = field_font && EmbeddedFont.new(field_font)
+      field = {FT: :Ch, Ff: list ? 0 : COMBO, Opt: options.map { field_text(_1) }, DA: text_appearance_setting(size, named)}
       field[:V] = field_text(value) if value
       add_field(name, at, width, height, field, tooltip) do |form_width, form_height|
-        list ? list_appearance(options, value, form_width, form_height, size, font: field_font) : text_field_appearance(value, form_width, form_height, size, font: field_font)
+        appearance = list ? list_appearance(options, value, form_width, form_height, size, font: field_font) : text_field_appearance(value, form_width, form_height, size, font: field_font)
+        add_form_fonts(named) if named
+        appearance
       end
     end
 
@@ -155,7 +159,8 @@ module Gamba
 
     # The font of a field's text: the one font: names, or in a tagged or PDF/A document the current one; nil for
     # Helvetica, which fields write as they always have. Other standard fonts are refused: Helvetica is the one font
-    # a field may name without embedding it.
+    # a field may name without embedding it, and not under PDF/A or PDF/UA, where a reader typing in the field would
+    # draw in it, even with no value written.
     def field_font(name)
       chosen = if name
         find_font(name.to_s)
@@ -166,8 +171,11 @@ module Gamba
           nil
         end
       end
-      return chosen unless chosen.is_a?(Prawn::Fonts::AFM)
-      return nil if chosen.name == "Helvetica" || !name
+      return chosen unless chosen.nil? || chosen.is_a?(Prawn::Fonts::AFM)
+      if chosen.nil? || chosen.name == "Helvetica" || !name
+        form_helvetica if pdf_a? || pdf_ua?
+        return nil
+      end
 
       raise ArgumentError, "font is #{name.inspect}: a field draws in Helvetica or in an embedded font, TrueType or OpenType"
     end
@@ -335,13 +343,12 @@ module Gamba
       end
     end
 
-    def text_appearance_setting(size, font = nil)
-      return PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g") unless font
+    # embedded: the EmbeddedFont the default appearance names, which the caller adds to the form's fonts once the
+    # field's appearance is drawn; nil for Helvetica.
+    def text_appearance_setting(size, embedded = nil)
+      return PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g") unless embedded
 
-      embedded = EmbeddedFont.new(font)
-      setting = embedded.setting(size)
-      add_form_fonts(embedded)
-      PDF::Core::LiteralString.new("#{setting} 0 g")
+      PDF::Core::LiteralString.new("#{embedded.setting(size)} 0 g")
     end
 
     # The form's resources name the subsets of a field's font, which readers look its default appearance up in.
@@ -366,7 +373,7 @@ module Gamba
       @form_helvetica ||= find_font("Helvetica")
     rescue Prawn::Errors::PdfUaViolation, Prawn::Errors::PdfAViolation => e
       standard = e.is_a?(Prawn::Errors::PdfUaViolation) ? "PDF/UA" : "PDF/A"
-      raise e.class, "#{standard} embeds every font, and this field draws its value or options in Helvetica, which is not " \
+      raise e.class, "#{standard} embeds every font, and this field would draw its text, and what readers type in it, in Helvetica, which is not " \
         "embedded: give it font: a TrueType or OpenType font, or set one as the document's current font"
     end
 

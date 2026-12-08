@@ -54,7 +54,7 @@ module Gamba
       root.data[:AcroForm] = form_dictionary if @form
       finish_structure(root) if @structure
       finish_catalog(root)
-      PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
+      PDF::Core::Writer.call(objects: @objects, root:, info:, version:, identified: identified?)
     ensure
       @io_uses = @bytes_by_io = nil
     end
@@ -63,6 +63,11 @@ module Gamba
 
     # What a subclass adds to the catalog once the pages are copied.
     def finish_catalog(_root)
+    end
+
+    # Whether the file gets an /ID in its trailer, which PDF/A asks for: one a subclass keeps PDF/A writes it.
+    def identified?
+      false
     end
 
     def page_size_in_points(page_size)

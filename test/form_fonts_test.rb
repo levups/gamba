@@ -17,7 +17,7 @@ class FormFontsTest < Minitest::Test
     assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(pdf).fetch("name")
     assert_equal "u:Ελένη Martin", fields.fetch("name")["value"]
     refute_includes pdf, "/BaseFont /Helvetica"
-    assert_includes Open3.capture2("pdftotext", write(pdf), "-").first, "Ελένη Martin"
+    assert_includes output("pdftotext", write(pdf), "-"), "Ελένη Martin"
     assert_valid pdf, "ua1"
   end
 
@@ -37,12 +37,29 @@ class FormFontsTest < Minitest::Test
     pdf = document.render
     resources = PdfObjects.new(pdf).then { |objects| objects.value(objects.catalog["/AcroForm"])["/DR"] }
 
-    assert_includes Open3.capture2("pdftotext", write(pdf), "-").first, "Ελένη"
+    assert_includes output("pdftotext", write(pdf), "-"), "Ελένη"
     assert(default_appearances(pdf).values.all? { _1.match?(%r{\A/F\d+\.0 10\.0 Tf 0 g\z}) })
     assert resources["/Font"].keys.any? { _1.start_with?("/F") }
     assert_raises_with(ArgumentError, /Helvetica or in an embedded font/) { document.text_field "other", at: [0, 600], width: 100, height: 20, font: "Courier" }
     assert_raises_with(Prawn::Errors::IncompatibleStringEncoding, /no glyph/) { document.text_field "other", at: [0, 600], width: 100, height: 20, value: "\u{10FFFD}", font: "DejaVu" }
     assert_equal 2, document.page.dictionary.data[:Annots].size, "a field that raises leaves no widget"
+  end
+
+  def test_a_field_that_raises_adds_no_font_to_the_form
+    document = Prawn::Document.new
+    document.check_box "agree", at: [0, 700]
+    raised = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.text_field "name", at: [0, 600], width: 100, height: 20, value: "a\u{10FFFD}", font: dejavu_file }
+
+    assert_match(/\Athe field's font \(DejaVuSans\) has no glyph for ".+", in ".+"\z/, raised.message)
+    assert_equal %i[Helv ZaDb], document.send(:acro_form)[:DR][:Font].keys
+  end
+
+  def test_pdf_a_and_pdf_ua_refuse_a_text_field_left_in_helvetica_even_empty
+    assert_raises_with(Prawn::Errors::PdfAViolation, /Helvetica/) { Prawn::Document.new(pdf_a: true).text_field "name", at: [0, 700], width: 100, height: 20 }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) do
+      Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).choice_field "city", options: %w[Paris], tooltip: "City"
+    end
+    Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700]
   end
 
   def test_native_fields_take_a_font_too_and_both_viewers_draw_it
@@ -54,8 +71,8 @@ class FormFontsTest < Minitest::Test
 
     assert(default_appearances(document.to_s).values.all? { _1.start_with?("/F") })
     ["Ελένη Martin", "Zürich"].each do |text|
-      assert_includes Open3.capture2("pdftotext", path, "-").first, text
-      assert_includes Open3.capture2("mutool", "draw", "-F", "txt", path).first, text
+      assert_includes output("pdftotext", path, "-"), text
+      assert_includes output("mutool", "draw", "-F", "txt", path), text
     end
   end
 
@@ -74,10 +91,21 @@ class FormFontsTest < Minitest::Test
 
     assert_equal "u:Ελένη Martin", fields.fetch("name")["value"]
     assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(filled).fetch("notes")
-    assert_includes Open3.capture2("pdftotext", write(filled), "-").first, "Ελένη Martin"
+    assert_includes output("pdftotext", write(filled), "-"), "Ελένη Martin"
     assert_valid filled, "ua1"
     refute Gamba::PdfCheck.pdf_a_failure(Gamba.fill(blank, "name" => "Alice"), flavour: "ua1").nil?, "a fill in Helvetica is not PDF/UA"
     assert_raises_with(ArgumentError, /TrueType or OpenType/) { Gamba.fill(blank, {"name" => "Alice"}, font: "Courier") }
+  end
+
+  def test_a_pdf_a_form_filled_in_an_embedded_font_stays_pdf_a
+    ["3a", "3b"].each do |flavour|
+      blank = order_form(pdf_a: (flavour == "3a") ? :a : true, lang: "en", info: {Title: "Order"}, values: false).to_s
+      filled = Gamba.fill(blank, {"name" => "Ελένη", "city" => "Zürich"}, font: dejavu_file)
+      catalog = PdfObjects.new(filled).catalog
+
+      assert catalog.key?("/OutputIntents")
+      assert_valid filled, flavour
+    end
   end
 
   def test_fill_in_an_embedded_font_adds_it_to_the_forms_fonts_under_a_name_of_its_own
@@ -87,7 +115,7 @@ class FormFontsTest < Minitest::Test
 
     assert_equal %w[/Helv /ZaDb], resources["/Font"].keys.sort.last(2)
     assert_includes resources["/Font"].keys, default_appearances(filled).fetch("name")[/\A\S+/]
-    assert_includes Open3.capture2("pdftotext", write(filled), "-").first, "Ελένη"
+    assert_includes output("pdftotext", write(filled), "-"), "Ελένη"
   end
 
   private
@@ -129,6 +157,11 @@ class FormFontsTest < Minitest::Test
     assert_match message, raised.message
   end
 
+  # A tool's output as the UTF-8 it is, whatever the locale reads it as.
+  def output(*command)
+    Open3.capture2(*command).first.force_encoding(Encoding::UTF_8)
+  end
+
   def write(pdf)
     path = File.join(Dir.mktmpdir, "form.pdf")
     File.binwrite(path, pdf)
@@ -137,11 +170,11 @@ class FormFontsTest < Minitest::Test
 
   # Each field's default appearance by its name.
   def default_appearances(pdf)
-    objects = JSON.parse(Open3.capture2("qpdf", "--json=2", "--json-key=qpdf", write(pdf)).first).fetch("qpdf").last
+    objects = JSON.parse(output("qpdf", "--json=2", "--json-key=qpdf", write(pdf))).fetch("qpdf").last
     objects.values.filter_map { _1["value"] }.grep(Hash).select { _1.key?("/DA") && _1.key?("/T") }.to_h { [_1["/T"].delete_prefix("u:"), _1["/DA"].delete_prefix("u:")] }
   end
 
   def acro_form_fields(pdf)
-    JSON.parse(Open3.capture2("qpdf", "--json=2", "--json-key=acroform", write(pdf)).first).fetch("acroform").fetch("fields")
+    JSON.parse(output("qpdf", "--json=2", "--json-key=acroform", write(pdf))).fetch("acroform").fetch("fields")
   end
 end

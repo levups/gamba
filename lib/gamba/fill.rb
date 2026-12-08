@@ -68,7 +68,8 @@ module Gamba
       # The default appearance of a field drawn in font, and the form's fonts it names, which hold every subset
       # drawn in.
       def setting(size)
-        text_appearance_setting(size, @font)
+        named = EmbeddedFont.new(@font)
+        text_appearance_setting(size, named).tap { add_form_fonts(named) }
       end
 
       def form_fonts_used
@@ -112,16 +113,20 @@ module Gamba
     private
 
     # Filled in an embedded font, the form keeps what the source claims and asks of viewers: its XMP metadata, where
-    # PDF/A and PDF/UA are declared, and its viewer preferences. In Helvetica, which is not embedded, those claims
-    # would be false, as they would be for flattened values, drawn outside the structure tree: the filled PDF goes
-    # without them, as a combined one.
+    # PDF/A and PDF/UA are declared, the output intents and the file identifier PDF/A asks for, and its viewer
+    # preferences. In Helvetica, which is not embedded, those claims would be false, as they would be for flattened
+    # values, drawn outside the structure tree: the filled PDF goes without them, as a combined one.
     def copy_source(pdf:, **)
       version = super
       return version unless @font && !@flatten
 
-      @kept_catalog = @reader.catalog.slice(:Metadata, :ViewerPreferences).transform_values { @copier.copy(_1) }
+      @kept_catalog = @reader.catalog.slice(:Metadata, :OutputIntents, :ViewerPreferences).transform_values { @copier.copy(_1) }
       @copier.finish
       version
+    end
+
+    def identified?
+      !@kept_catalog.nil?
     end
 
     def finish_catalog(root)
