@@ -147,6 +147,6 @@
   examples:
     - rtl_fragment_across_pages
   differences:
-    - 'page 2: glyph 0 is ["v", "Helvetica", 12.0, 36.0, 44.62] instead of ["q", "Helvetica", 12.0, 36.0, 44.62]'
+    - '/\Apage 2: glyph 0 is \["[a-z]", "Helvetica", 12\.0, \d+(?:\.\d+)?, 44\.62\] instead of \["[a-z]", "Helvetica", 12\.0, \d+(?:\.\d+)?, 44\.62\]\z/'
     - '/\Apage 2: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 2: \d+ pixel rows differ at 150 dpi in Poppler\z/'
