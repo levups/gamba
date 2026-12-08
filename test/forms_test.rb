@@ -119,7 +119,7 @@ class FormsTest < Minitest::Test
   def test_a_field_whose_value_cannot_be_drawn_leaves_neither_widget_nor_element_behind
     document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}))
     document.text "Order", role: :h1
-    assert_raises(Prawn::Errors::PdfUaViolation) { document.prawn.text_field "name", at: [0, 600], width: 100, height: 20, value: "Alice", tooltip: "Name" }
+    assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.prawn.text_field "name", at: [0, 600], width: 100, height: 20, value: "\u{10FFFD}", tooltip: "Name" }
     document.check_box "agree", tooltip: "I agree"
     pdf = document.to_s
     objects = PdfObjects.new(pdf)

@@ -42,6 +42,7 @@ class FormFontsTest < Minitest::Test
     assert resources["/Font"].keys.any? { _1.start_with?("/F") }
     assert_raises_with(ArgumentError, /Helvetica or in an embedded font/) { document.text_field "other", at: [0, 600], width: 100, height: 20, font: "Courier" }
     assert_raises_with(Prawn::Errors::IncompatibleStringEncoding, /no glyph/) { document.text_field "other", at: [0, 600], width: 100, height: 20, value: "\u{10FFFD}", font: "DejaVu" }
+    assert_equal 2, document.page.dictionary.data[:Annots].size, "a field that raises leaves no widget"
   end
 
   def test_native_fields_take_a_font_too_and_both_viewers_draw_it
