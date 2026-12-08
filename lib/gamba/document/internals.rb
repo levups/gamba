@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tmpdir"
+
 module Gamba
   module Prawn
     class Document
@@ -255,8 +257,9 @@ module Gamba
         end
 
         # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
-        # compressed: an IO, anything answering write, or a file name, opened once the document is final. A signed
-        # document is patched once whole, then written.
+        # compressed. A file name (a String, or anything answering to_path) gets the file once it is complete and
+        # returns its size: see write_file. Anything else answering write, an IO, gets the pieces and is returned. A
+        # signed document is patched once whole, before anything is written.
         def render_document(destination = nil)
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
@@ -273,13 +276,36 @@ module Gamba
           signature = prepare_signature if @signing
           writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          write = ->(io) { signature ? io.tap { _1.write(sign_written(writer.call)) } : writer.call(io) }
+          signed = sign_written(writer.call) if signature
           if destination.nil?
-            signature ? sign_written(writer.call) : writer.call
-          elsif destination.respond_to?(:write)
-            write.call(destination)
+            signed || writer.call
+          elsif destination.is_a?(String) || destination.respond_to?(:to_path)
+            write_file(destination.is_a?(String) ? destination : destination.to_path) { |file| signed ? file.write(signed) : writer.call(file) }
           else
-            File.open(destination, "wb") { write.call(_1) }
+            signed ? destination.tap { _1.write(signed) } : writer.call(destination)
+          end
+        end
+
+        # Writes into a new file next to path, renamed over it once complete, so that an error while writing leaves
+        # path as it was. Like File.binwrite, the file written follows a symbolic link, keeps an existing file's
+        # permissions, and a new one gets the umask's. Returns the size written.
+        def write_file(path)
+          path = File.realpath(path) if File.symlink?(path) && File.exist?(path)
+          mode = File.stat(path).mode & 0o7777 if File.file?(path)
+          file = nil
+          temporary = Dir::Tmpname.create([".#{File.basename(path)}.", ".tmp"], File.dirname(path)) do |name|
+            file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
+          end
+          begin
+            yield file
+            size = file.pos
+            file.close
+            File.chmod(mode, temporary) if mode
+            File.rename(temporary, path)
+            size
+          ensure
+            file.close unless file.closed?
+            File.delete(temporary) if File.exist?(temporary)
           end
         end
       end

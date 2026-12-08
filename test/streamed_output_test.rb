@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require "open3"
 require "gamba/prawn"
+require "pathname"
 
 # Gamba::Document#write and Prawn::Document#render_file write the file in pieces, each stream once compressed, never
 # the whole file at once: the same bytes as to_s and render, for every kind of document. Rendering draws the footers,
@@ -87,6 +88,57 @@ class StreamedOutputTest < Minitest::Test
 
       assert_raises(ArgumentError) { document.write(path) }
       refute File.exist?(path)
+    end
+  end
+
+  def test_a_pathname_gets_the_whole_file
+    Dir.mktmpdir do |directory|
+      Prawn::Document.new { text "Hello" }.render_file(Pathname(File.join(directory, "prawn.pdf")))
+      Gamba.document { |document| document.text "Hello" }.write(Pathname(File.join(directory, "native.pdf")))
+
+      assert_equal Prawn::Document.new { text "Hello" }.render, File.binread(File.join(directory, "prawn.pdf"))
+      assert_equal Gamba.document { |document| document.text "Hello" }.to_s, File.binread(File.join(directory, "native.pdf"))
+    end
+  end
+
+  def test_render_file_returns_the_size_written
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+
+      size = Prawn::Document.new { text "Hello" }.render_file(path)
+
+      assert_equal Prawn::Document.new { text "Hello" }.render.bytesize, size
+      assert_equal size, File.size(path)
+    end
+  end
+
+  def test_an_error_while_writing_leaves_an_existing_file_as_it_was
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "report.pdf")
+      File.binwrite(path, "the previous report")
+
+      assert_raises(PDF::Core::Errors::FailedObjectConversion) { Prawn::Document.new(info: {Custom: Object.new}) { text "Hello" }.render_file(path) }
+      assert_raises(PDF::Core::Errors::FailedObjectConversion) { Gamba.document(info: {Custom: Object.new}) { _1.text "Hello" }.write(path) }
+      assert_equal "the previous report", File.binread(path)
+      assert_equal ["report.pdf"], Dir.children(directory)
+    end
+  end
+
+  def test_a_file_keeps_its_permissions_and_its_links_and_a_new_one_takes_the_umask
+    Dir.mktmpdir do |directory|
+      existing = File.join(directory, "existing.pdf")
+      File.binwrite(existing, "old")
+      File.chmod(0o640, existing)
+      link = File.join(directory, "link.pdf")
+      File.symlink(existing, link)
+      created = File.join(directory, "created.pdf")
+      Gamba.document { |document| document.text "Hello" }.write(link)
+      Gamba.document { |document| document.text "Hello" }.write(created)
+
+      assert File.symlink?(link)
+      assert_equal File.binread(created), File.binread(existing)
+      assert_equal 0o640, File.stat(existing).mode & 0o777
+      assert_equal 0o666 & ~File.umask, File.stat(created).mode & 0o777
     end
   end
 

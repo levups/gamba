@@ -178,7 +178,7 @@ module Gamba
         Prawn::SVG::Extension.instance_method(:svg).bind_call(self, data, options, &)
       end
 
-      # Writes the file in pieces, never whole in memory: the same bytes as render.
+      # Writes the file in pieces, never whole in memory: the same bytes as render. Returns the size written.
       def render_file(filename)
         render_to(filename)
       end

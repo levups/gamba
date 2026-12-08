@@ -1106,7 +1106,7 @@ What PDF/UA asks for raises `Prawn::Errors::PdfUaViolation` where it is missing:
 
 Whatever does not move a pixel is on by default. Every document is written as PDF 1.5: streams compressed, every other object but an encrypted document's catalog packed into one compressed object stream, and a compressed cross-reference stream instead of the xref table (ISO 32000-1 §7.5.7, §7.5.8).
 
-`document.write` takes a file name or anything answering `write`: a `File`, a socket, a Rack stream. It writes the file in pieces, each stream as soon as it is compressed, so the whole file is never held in memory next to the document; a file name is opened only once the document is final, so a document that raises leaves no file behind. `render_file` does the same through Prawn's API. Both give the bytes `to_s` and `render` give, but a signed document, whose signature covers the whole file, is written at once. The pages themselves stay in memory until the end: a document of 10,000 pages still holds them all.
+`document.write` takes a file name or anything answering `write`: a `File`, a socket, a Rack stream. It writes the file in pieces, each stream as soon as it is compressed, so the whole file is never held in memory next to the document; a file name, a `String` or a `Pathname`, gets a new file next to it, renamed over it once complete, so an error leaves the previous file as it was. `render_file` does the same through Prawn's API. Both give the bytes `to_s` and `render` give, but a signed document, whose signature covers the whole file, is written at once. The pages themselves stay in memory until the end: a document of 10,000 pages still holds them all.
 
 ### Rails
 
