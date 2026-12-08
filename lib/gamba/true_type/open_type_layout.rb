@@ -3,21 +3,34 @@
 module Gamba
   module TrueType
     # The parts of OpenType's GSUB and GPOS tables (OpenType specification, "OpenType Layout") Gamba applies on
-    # request: ligatures (GSUB lookup type 4) and pair kerning (GPOS lookup type 2), for the font's Latin script.
+    # request, for the font's Latin script: ligatures (GSUB lookup type 4), pair kerning (GPOS lookup type 2), and
+    # features that swap one glyph for another (GSUB lookup type 1), such as tabular figures (tnum) or small
+    # capitals (smcp).
     class OpenTypeLayout
+      SINGLE_SUBSTITUTION = 1
       LIGATURE_SUBSTITUTION = 4
       GSUB_EXTENSION = 7
       PAIR_ADJUSTMENT = 2
       GPOS_EXTENSION = 9
       X_ADVANCE = 0x0004
       PREFERRED_SCRIPTS = ["latn", "DFLT"].freeze
+      # Features with lookups of their own kind; any other tag names a feature of single substitutions.
+      SHAPING_FEATURES = ["liga", "kern"].freeze
+      # Glyph indices are 16-bit: a coverage table naming more glyphs than that repeats or overlaps its ranges.
+      MAXIMUM_COVERED_GLYPHS = 0x10000
+
+      # Each character's glyph, single substitutions applied: the font's own map without them.
+      attr_reader :glyph_by_code
 
       def initialize(file, features)
         @file = file
         @features = features.map(&:to_s)
+        @glyph_by_code = substituted_glyph_by_code
         @ligatures_by_first_glyph = read_ligatures
         @pair_lookups = read_pair_lookups
         @kerning_by_pair = {}
+      rescue *File::MALFORMED_FONT_ERRORS => exception
+        raise Error, "Malformed font: #{exception.message}"
       end
 
       # Glyphs and the characters each stands for, ligatures applied: [[glyph, code or [code, …]], …], a glyph
@@ -35,7 +48,7 @@ module Gamba
       # Each glyph, ligatures applied, with the index of its first character and how many it stands for. Text is
       # measured word by word: this builds nothing for the glyphs of a word.
       def each_glyph(codes)
-        glyph_by_code = @file.glyph_by_code
+        glyph_by_code = @glyph_by_code
         index = 0
         while index < codes.size
           glyph = glyph_by_code[codes[index]]
@@ -72,12 +85,67 @@ module Gamba
         end
       end
 
+      # Pairs are read from the table as text meets them, so a malformed one raises while the text is laid out.
       def pair_adjustment(left, right)
         @pair_lookups.each do |lookup|
           adjustment = lookup.call(left, right)
           return adjustment if adjustment
         end
         nil
+      rescue *File::MALFORMED_FONT_ERRORS => exception
+        raise Error, "Malformed font: #{exception.message}"
+      end
+
+      # The font's map from characters to glyphs, each glyph replaced as the requested features' single
+      # substitution lookups replace it, in the order of the font's lookup list, as a shaping engine applies them
+      # (OpenType specification, GSUB lookup type 1). They apply before ligatures, which then join only the glyphs
+      # they name: no ligature of small capitals. A feature whose lookups do more than swap glyphs, such as frac,
+      # applies none of them.
+      def substituted_glyph_by_code
+        glyph_by_code = @file.glyph_by_code
+        table = @file.table("GSUB")
+        single_features = @features - SHAPING_FEATURES
+        return glyph_by_code if table.nil? || single_features.empty?
+
+        lookup_indices = single_features.flat_map do |tag|
+          indices = feature_lookup_indices(table, tag)
+          (indices.all? { |index| lookup_type(table, index) == SINGLE_SUBSTITUTION }) ? indices : []
+        end
+        lookup_indices.uniq!
+        lookup_indices.sort!
+        substitutions = lookup_indices.filter_map { |index| single_substitutions(table, index).then { _1 unless _1.empty? } }
+        return glyph_by_code if substitutions.empty?
+
+        glyph_count = @file.glyph_count
+        substituted = glyph_by_code.transform_values do |glyph|
+          next glyph if glyph.zero?
+
+          substitutions.each { |substitution| glyph = substitution.fetch(glyph, glyph) }
+          (glyph < glyph_count) ? glyph : 0
+        end
+        substituted.default = glyph_by_code.default
+        substituted.freeze
+      end
+
+      # The glyph each glyph becomes in one lookup: in the first of its subtables whose coverage names it.
+      def single_substitutions(table, lookup_index)
+        substitutions = {}
+        lookup_subtables(table, lookup_index, SINGLE_SUBSTITUTION, GSUB_EXTENSION).each do |subtable|
+          format, coverage_offset = table.unpack("@#{subtable} n2")
+          coverage = coverage_index(table, subtable + coverage_offset)
+          case format
+          when 1
+            delta = table.unpack1("@#{subtable + 4} n")
+            coverage.each_key { |glyph| substitutions[glyph] ||= (glyph + delta) & 0xFFFF }
+          when 2
+            count = table.unpack1("@#{subtable + 4} n")
+            substitutes = table.unpack("@#{subtable + 6} n#{count}")
+            raise Error, "Malformed font: a single substitution lists fewer glyphs than it covers" if substitutes.compact.size < count || coverage.each_value.any? { _1 >= count }
+
+            coverage.each { |glyph, index| substitutions[glyph] ||= substitutes[index] }
+          end
+        end
+        substitutions
       end
 
       def read_ligatures
@@ -143,10 +211,15 @@ module Gamba
 
       # Subtables of the lookups a feature uses for the preferred script's default language, of the given type.
       def lookups(table, feature_tag, type, extension_type)
-        script_list, feature_list, lookup_list = table.unpack("@4 n3")
+        feature_lookup_indices(table, feature_tag).flat_map { |index| lookup_subtables(table, index, type, extension_type) }
+      end
+
+      # Indices of the lookups a feature uses for the preferred script's default language, without repeats.
+      def feature_lookup_indices(table, feature_tag)
+        script_list, feature_list = table.unpack("@4 n2")
         feature_indices = default_language_features(table, script_list)
         feature_count = table.unpack1("@#{feature_list} n")
-        lookup_indices = feature_indices.flat_map do |feature_index|
+        feature_indices.flat_map do |feature_index|
           next [] if feature_index >= feature_count
 
           tag, offset = table.unpack("@#{feature_list + 2 + (feature_index * 6)} a4 n")
@@ -154,18 +227,36 @@ module Gamba
 
           feature = feature_list + offset
           table.unpack("@#{feature + 4} n#{table.unpack1("@#{feature + 2} n")}")
-        end
-        lookup_indices.uniq.flat_map do |lookup_index|
-          lookup = lookup_list + table.unpack1("@#{lookup_list + 2 + (lookup_index * 2)} n")
-          lookup_type, _flags, subtable_count = table.unpack("@#{lookup} n3")
-          table.unpack("@#{lookup + 6} n#{subtable_count}").filter_map do |offset|
-            subtable = lookup + offset
-            if lookup_type == extension_type
-              actual_type, extension_offset = table.unpack("@#{subtable + 2} n N")
-              subtable + extension_offset if actual_type == type
-            elsif lookup_type == type
-              subtable
-            end
+        end.uniq
+      end
+
+      # A lookup's type, the type its extension subtables wrap for an extension lookup.
+      def lookup_type(table, lookup_index)
+        lookup = lookup_offset(table, lookup_index)
+        type = table.unpack1("@#{lookup} n")
+        return type unless type == GSUB_EXTENSION
+
+        table.unpack1("@#{lookup + table.unpack1("@#{lookup + 6} n") + 2} n")
+      end
+
+      def lookup_offset(table, lookup_index)
+        lookup_list = table.unpack1("@8 n")
+        raise Error, "Malformed font: lookup #{lookup_index} is missing" if lookup_index >= table.unpack1("@#{lookup_list} n")
+
+        lookup_list + table.unpack1("@#{lookup_list + 2 + (lookup_index * 2)} n")
+      end
+
+      # The subtables of one lookup, of the given type, extension subtables resolved.
+      def lookup_subtables(table, lookup_index, type, extension_type)
+        lookup = lookup_offset(table, lookup_index)
+        lookup_type, _flags, subtable_count = table.unpack("@#{lookup} n3")
+        table.unpack("@#{lookup + 6} n#{subtable_count}").filter_map do |offset|
+          subtable = lookup + offset
+          if lookup_type == extension_type
+            actual_type, extension_offset = table.unpack("@#{subtable + 2} n N")
+            subtable + extension_offset if actual_type == type
+          elsif lookup_type == type
+            subtable
           end
         end
       end
@@ -190,10 +281,17 @@ module Gamba
 
       def coverage_index(table, offset)
         format, count = table.unpack("@#{offset} n2")
+        values = table.unpack("@#{offset + 4} n#{(format == 1) ? count : count * 3}")
+        raise Error, "Malformed font: a coverage table lies outside its table" if values.include?(nil)
+
         if format == 1
-          table.unpack("@#{offset + 4} n#{count}").each_with_index.to_h
+          values.each_with_index.to_h
         else
-          table.unpack("@#{offset + 4} n#{count * 3}").each_slice(3).each_with_object({}) do |(first, last, start_index), index|
+          ranges = values.each_slice(3).to_a
+          covered = ranges.sum { |first, last, _start_index| [last - first + 1, 0].max }
+          raise Error, "Malformed font: a coverage table names #{covered} glyphs" if covered > MAXIMUM_COVERED_GLYPHS
+
+          ranges.each_with_object({}) do |(first, last, start_index), index|
             (first..last).each { |glyph| index[glyph] = start_index + (glyph - first) }
           end
         end

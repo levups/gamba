@@ -1,0 +1,155 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "gamba/prawn"
+require "tempfile"
+require "timeout"
+
+# Features that swap one glyph for another (GSUB lookup type 1): tabular figures, small capitals. The fixtures are
+# subsets of Inter (SIL Open Font License 1.1, test/fixtures/fonts/Inter-OFL.txt), with CFF and TrueType outlines.
+class OpenTypeSubstitutionTest < Minitest::Test
+  FONTS = %w[otf ttf].to_h { |extension| [extension, File.expand_path("fixtures/fonts/Inter-Subset.#{extension}", __dir__)] }
+  FakeFont = Struct.new(:gsub, :glyph_by_code, :glyph_count) do
+    def table(tag)
+      gsub if tag == "GSUB"
+    end
+  end
+
+  def test_tabular_figures_give_every_digit_the_same_width
+    FONTS.each do |extension, font|
+      proportional = Prawn::Document.new.font(font)
+      tabular = Prawn::Document.new.font(font, features: %i[tnum])
+
+      refute_equal proportional.compute_width_of("1111"), proportional.compute_width_of("0000"), extension
+      assert_equal tabular.compute_width_of("1111"), tabular.compute_width_of("0000"), extension
+    end
+  end
+
+  def test_substituted_glyphs_extract_as_the_characters_typed
+    FONTS.each do |extension, font|
+      pdf = Prawn::Document.new {
+        font font, features: %i[tnum smcp kern]
+        text "Small Caps 1,024.50"
+      }.render
+
+      assert_equal "Small Caps 1,024.50", extracted_text(pdf), extension
+    end
+  end
+
+  def test_a_registered_font_takes_single_substitution_features
+    width = ->(features) { Gamba.document { |document| document.register_font("Inter", normal: FONTS["ttf"], features:) }.text_width("1111", font: "Inter") }
+
+    assert_operator width.call(%i[liga kern tnum]), :>, width.call(%i[liga kern])
+  end
+
+  def test_small_capitals_draw_other_glyphs_than_the_letters
+    FONTS.each do |extension, font|
+      file = Gamba::TrueType::File.open(font)
+      layout = Gamba::TrueType::OpenTypeLayout.new(file, %i[smcp])
+
+      refute_equal file.glyph_by_code["a".ord], layout.glyph_by_code["a".ord], extension
+      assert_equal file.glyph_by_code["A".ord], layout.glyph_by_code["A".ord], extension
+    end
+  end
+
+  def test_lookups_apply_in_the_order_of_the_font
+    layout = Gamba::TrueType::OpenTypeLayout.new(Gamba::TrueType::File.open(FONTS["otf"]), %i[smcp c2sc])
+
+    assert_equal layout.glyph_by_code["a".ord], layout.glyph_by_code["A".ord]
+  end
+
+  def test_fonts_without_single_substitution_features_keep_their_glyphs
+    file = Gamba::TrueType::File.open(FONTS["ttf"])
+
+    assert_same file.glyph_by_code, Gamba::TrueType::OpenTypeLayout.new(file, %i[liga kern]).glyph_by_code
+    assert_same file.glyph_by_code, Gamba::TrueType::OpenTypeLayout.new(file, %i[onum]).glyph_by_code
+    assert_equal Prawn::Document.new.font(FONTS["ttf"]).compute_width_of("Small Caps 1111"),
+      Prawn::Document.new.font(FONTS["ttf"], features: %i[kern]).compute_width_of("Small Caps 1111", kerning: false)
+  end
+
+  def test_both_subtable_formats_and_extension_lookups
+    lookups = [
+      [1, [single_format1(delta: 10, glyphs: [1, 2])]],
+      [7, [extension(1, single_format2(glyphs: [3], substitutes: [30]))]],
+      [1, [single_format2(glyphs: [11, 30], substitutes: [21, 31])]]
+    ]
+    layout = layout_for(gsub({"smcp" => [0, 2], "onum" => [1]}, lookups), %i[smcp onum])
+
+    assert_equal({65 => 21, 66 => 12, 67 => 31, 68 => 4}, layout.glyph_by_code)
+  end
+
+  def test_a_feature_doing_more_than_swapping_glyphs_is_left_out
+    lookups = [[1, [single_format1(delta: 10, glyphs: [1])]], [4, [[1].pack("n")]]]
+    layout = layout_for(gsub({"frac" => [0, 1]}, lookups), %i[frac])
+
+    assert_equal 1, layout.glyph_by_code[65]
+  end
+
+  def test_substitutes_outside_the_font_become_notdef
+    layout = layout_for(gsub({"smcp" => [0]}, [[1, [single_format1(delta: 1000, glyphs: [1])]]]), %i[smcp])
+
+    assert_equal 0, layout.glyph_by_code[65]
+  end
+
+  def test_malformed_tables_raise
+    valid = gsub({"smcp" => [0]}, [[1, [single_format2(glyphs: [1, 2], substitutes: [3, 4])]]])
+    truncated = valid.byteslice(0, valid.bytesize - 3)
+    short_substitutes = gsub({"smcp" => [0]}, [[1, [single_format2(glyphs: [1, 2], substitutes: [3])]]])
+    missing_lookup = gsub({"smcp" => [5]}, [[1, [single_format1(delta: 1, glyphs: [1])]]])
+    overlapping_ranges = gsub({"smcp" => [0]}, [[1, [[1, 6, 1].pack("n3") + [2, 4000, *[0, 0xFFFF, 0] * 4000].pack("n*")]]])
+
+    [truncated, short_substitutes, missing_lookup, overlapping_ranges].each do |table|
+      assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
+    end
+  end
+
+  private
+
+  def layout_for(table, features)
+    glyph_by_code = {65 => 1, 66 => 2, 67 => 3, 68 => 4}
+    glyph_by_code.default = 0
+    Gamba::TrueType::OpenTypeLayout.new(FakeFont.new(table, glyph_by_code.freeze, 40), features)
+  end
+
+  # A GSUB table with a latn script whose default language uses every feature, {tag => [lookup index, …]}, and
+  # lookups [[type, [subtable bytes, …]], …].
+  def gsub(features, lookups)
+    script_list = [1, "latn", 8, 4, 0, 0, 0xFFFF, features.size, *0...features.size].pack("n a4 n*")
+    feature_tables = features.values.map { |indices| [0, indices.size, *indices].pack("n*") }
+    feature_list = [features.size].pack("n") + features.keys.each_with_index.map { |tag, index|
+      [tag, 2 + (6 * features.size) + feature_tables.first(index).sum(&:bytesize)].pack("a4 n")
+    }.join + feature_tables.join
+    lookup_tables = lookups.map do |type, subtables|
+      header_size = 6 + (2 * subtables.size)
+      offsets = subtables.each_index.map { |index| header_size + subtables.first(index).sum(&:bytesize) }
+      [type, 0, subtables.size, *offsets].pack("n*") + subtables.join
+    end
+    lookup_list = [lookups.size, *lookup_tables.each_index.map { |index| 2 + (2 * lookups.size) + lookup_tables.first(index).sum(&:bytesize) }].pack("n*") + lookup_tables.join
+    [0x10000, 10, 10 + script_list.bytesize, 10 + script_list.bytesize + feature_list.bytesize].pack("N n3") + script_list + feature_list + lookup_list
+  end
+
+  def single_format1(delta:, glyphs:)
+    [1, 6, delta].pack("n3") + coverage(glyphs)
+  end
+
+  def single_format2(glyphs:, substitutes:)
+    [2, 6 + (2 * substitutes.size), substitutes.size, *substitutes].pack("n*") + coverage(glyphs)
+  end
+
+  def extension(type, subtable)
+    [1, type, 8].pack("n2 N") + subtable
+  end
+
+  def coverage(glyphs)
+    [1, glyphs.size, *glyphs].pack("n*")
+  end
+
+  def extracted_text(pdf)
+    Tempfile.create(["substitution", ".pdf"]) do |file|
+      file.binmode
+      file.write(pdf)
+      file.flush
+      Oracle.mutool("draw", "-F", "txt", "-o", "-", file.path).force_encoding(Encoding::UTF_8).strip
+    end
+  end
+end
