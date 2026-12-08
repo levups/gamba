@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest/md5"
+
 module Gamba
   module TrueType
     class Error < StandardError
@@ -30,6 +32,8 @@ module Gamba
       # Fonts kept parsed, the most recently used last: apps that write each request's font to a new temporary
       # file would otherwise keep every one of them for the life of the process.
       MAXIMUM_CACHED_FILES = 64
+      # Prawn's TTF keeps 33 characters of a font's name in the PDF.
+      MAXIMUM_INSTANCE_NAME_SIZE = 33
 
       # Parsed fonts are shared by every document of the process, until their file changes. Each font is parsed under
       # a lock of its own: threads asking for it wait for one parse, while a slow font holds back no other.
@@ -141,6 +145,11 @@ module Gamba
 
       def postscript_name
         @postscript_name ||= name_string(6) || name_string(1) || "unnamed"
+      end
+
+      # A variable font's position, axis tags to values, or nil for a static font.
+      def variation_coordinates
+        @instance&.coordinates
       end
 
       def font_name
@@ -276,8 +285,12 @@ module Gamba
         prefix = name_string(25) || family_name&.delete(" ") || "unnamed"
         return "#{prefix}-#{named.name.delete(" ")}" if named&.name
 
-        values = @instance.coordinates.map { |tag, value| "#{(value == value.round) ? value.round : value.round(3)}#{tag.strip}" }
-        "#{prefix}_#{values.join("_")}"
+        values = @instance.coordinates.map { |tag, value| "#{(value == value.round) ? value.round : value}#{tag.strip}" }
+        name = "#{prefix}_#{values.join("_")}"
+        return name if name.size <= MAXIMUM_INSTANCE_NAME_SIZE
+
+        # Too long for the 33 characters a PDF font name keeps of it: cut, with a hash of the whole to keep it apart.
+        "#{name[0, MAXIMUM_INSTANCE_NAME_SIZE - 9]}-#{Digest::MD5.hexdigest(name)[0, 8].upcase}"
       end
 
       # Fonts may come from users: everything layout reads later is read and checked once, here.

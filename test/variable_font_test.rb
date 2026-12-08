@@ -97,7 +97,105 @@ class VariableFontTest < Minitest::Test
     assert_raises(ArgumentError) { draw(VARIABLE, variations: [[:wght, 600]]) }
   end
 
+  # avar 2 maps axes through a variation store of its own: read as version 1, its fonts would draw wrong shapes.
+  def test_an_avar_version_2_font_is_refused
+    avar = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("avar").dup
+    avar[0, 2] = [2].pack("n")
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(rebuilt_font(avar:), variations: {wght: 600}) }
+    assert_match "avar version 2 is not supported", error.message
+  end
+
+  # Two instances drawing the same glyphs get different subset tags (ISO 32000-1 §9.6.4), however close; a name too
+  # long for the 33 characters the PDF keeps ends with a hash of the whole.
+  def test_instances_never_share_an_embedded_font_name
+    pdf = Prawn::Document.new(compress: false) do
+      [600, 650.1, 650.12].each { |weight| font(VARIABLE, variations: {wght: weight}) { text "alice" } }
+    end.render
+    expanded = Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "in.pdf"), pdf)
+      assert system("qpdf", "--qdf", "--object-streams=disable", File.join(directory, "in.pdf"), File.join(directory, "out.pdf"))
+      File.binread(File.join(directory, "out.pdf"))
+    end
+    names = expanded.scan(%r{/BaseFont /(\w{6}\+[\w.-]+)}).flatten.uniq
+
+    assert_equal ["Inter-SemiBold", "Inter_650.1wght", "Inter_650.12wght"], names.map { _1.sub(/\A\w{6}\+/, "") }
+    assert_equal 3, names.map { _1[0, 6] }.uniq.size
+
+    family = "Roboto Flex Extra Long Family Name".encode(Encoding::UTF_16BE).b
+    long_named = rebuilt_font(name: [0, 1, 18, 3, 1, 0x409, 1, family.bytesize, 0].pack("n*") + family)
+    long_names = [400, 700].map { Gamba::TrueType::File.new(long_named, variations: {wght: _1}).postscript_name }
+
+    assert_equal [33, 33], long_names.map(&:size)
+    assert_equal 2, long_names.uniq.size
+    assert(long_names.all? { _1.match?(/\ARobotoFlexExtraLongFamil-\h{8}\z/) }, long_names.inspect)
+  end
+
+  # é (glyph 22) with its accent (glyph 94) rotated 30°, or placed by matching its point 0 to the e's point 5: the
+  # bounds fontTools gives the same fonts once instanced.
+  def test_rotated_and_point_matched_components_are_bounded_by_their_points
+    expected = {
+      rotated: {400 => [-156, -24, 1094, 1604], 600 => [-175, -23, 1126, 1637]},
+      matched: {400 => [104, -24, 1094, 1132], 600 => [89, -23, 1126, 1132]}
+    }
+    eacute = File.binread(VARIABLE).then { Gamba::TrueType::File.new(_1).default_glyph_data(22) }
+    second_flags = eacute.unpack1("@16 n")
+    variants = {
+      rotated: eacute.byteslice(0, 16) + [second_flags | 0x0080, 94, 356, 0, 14_189, 8_192, -8_192, 14_189].pack("n2 s>6"),
+      matched: eacute.byteslice(0, 16) + [second_flags & ~0x0003, 94, 5, 0].pack("n2 C2")
+    }
+    variants.each do |kind, glyph|
+      font = rebuilt_font(glyph_by_index: {22 => glyph})
+      expected.fetch(kind).each do |weight, bounds|
+        file = Gamba::TrueType::File.new(font, variations: {wght: weight})
+
+        assert_equal bounds, file.glyph_data(22).unpack("@2 s>4"), "#{kind} at wght #{weight}"
+      end
+    end
+  end
+
+  # A crafted glyph of 30,000 points, half of them moved by each of 4,095 variations: interpolating the others
+  # point by point once took seconds per variation. Without HVAR, advances once moved every glyph at parse time.
+  def test_a_glyph_crafted_to_vary_endlessly_raises_quickly
+    point_count = 30_000
+    big_glyph = [1, 0, 0, point_count, point_count, point_count - 1, 0].pack("s>5 n2") +
+      ([0x3F, 255].pack("C2") * (point_count / 256)) + [0x3F, (point_count % 256) - 1].pack("C2") + ("\x01".b * point_count * 2)
+    tuple_count = 4_095
+    deltas = [0xBF].pack("C") * ((point_count / 2 / 64) + 1)
+    points = [0x80 | ((point_count / 2) >> 8), (point_count / 2) & 0xFF].pack("C2") +
+      Array.new((point_count / 2 / 128.0).ceil) { |run| [[127, (point_count / 2) - 1 - (run * 128)].min].pack("C") + ([2].pack("C") * [128, (point_count / 2) - (run * 128)].min) }.join
+    headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize * 2, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
+    variation_data = headers + points + (deltas * 2 * tuple_count)
+    glyph_count = 103
+    offsets = Array.new(glyph_count + 1) { |glyph| (glyph > 15) ? variation_data.bytesize : 0 }
+    gvar = [1, 0, 1, 0, 0, glyph_count, 1, 20 + (offsets.size * 4)].pack("n2 n2 N n2 N") + offsets.pack("N*") + variation_data
+    font = rebuilt_font(glyph_by_index: {15 => big_glyph}, gvar:, without: %w[HVAR])
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    file = Gamba::TrueType::File.new(font, variations: {wght: 700})
+    error = assert_raises(Gamba::TrueType::Error) { file.glyph_data(15) }
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_match "its variations move more than", error.message
+    assert_operator elapsed, :<, 5
+    assert_equal 1522, file.advance_widths[file.glyph_by_code["H".ord]]
+  end
+
   private
+
+  # The variable fixture with glyphs replaced, a gvar table of its own, or tables left out.
+  def rebuilt_font(glyph_by_index: {}, gvar: nil, name: nil, avar: nil, without: [])
+    bytes = File.binread(VARIABLE)
+    file = Gamba::TrueType::File.new(bytes)
+    tables = Array.new(bytes.unpack1("@4 n")) { |index| bytes.unpack1("@#{12 + (index * 16)} a4") }.to_h { [_1, file.table(_1)] }
+    glyphs = Array.new(file.glyph_count) { |glyph| glyph_by_index.fetch(glyph) { file.default_glyph_data(glyph) }.then { _1 + ("\x00" * (-_1.bytesize % 4)) } }
+    tables["glyf"] = glyphs.join
+    tables["loca"] = glyphs.each_with_object([0]) { |glyph, offsets| offsets << (offsets.last + glyph.bytesize) }.pack("N*")
+    tables["head"] = tables["head"].dup.tap { _1[50, 2] = [1].pack("n") }
+    tables["gvar"] = gvar if gvar
+    tables["name"] = name if name
+    tables["avar"] = avar if avar
+    Gamba::TrueType::Subset.assemble(tables.except(*without))
+  end
 
   def draw(path, **options)
     Prawn::Document.new(page_size: [560, 40], margin: 10) do

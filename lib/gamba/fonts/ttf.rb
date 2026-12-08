@@ -387,7 +387,8 @@ module Gamba
         end
 
         def subset_tag_for(glyphs)
-          Digest::MD5.digest(glyphs.pack("n*")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
+          # Two instances of one variable font, drawing the same glyphs, still need different tags (ISO 32000-1 §9.6.4).
+          Digest::MD5.digest(glyphs.pack("n*") + (@ttf.variation_coordinates&.to_a&.inspect || "")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
         end
       end
 
