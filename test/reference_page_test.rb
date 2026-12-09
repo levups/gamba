@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "open3"
 require_relative "test_helper"
 require_relative "../script/reference_docs"
 
@@ -18,7 +19,39 @@ class ReferencePageTest < Minitest::Test
   def test_an_example_on_a4_gives_its_size_in_whole_points
     pdf = Gamba.document(page_size: "A4") { |document| document.text "Alice" }.to_s
 
-    assert_equal [595, 842], ReferenceDocs::Example.new("a4", "", pdf, 1).size
+    assert_equal [[595, 842]], ReferenceDocs::Example.new("a4", "", pdf, 1).sizes
+  end
+
+  def test_a_page_turned_a_quarter_is_as_wide_as_it_is_drawn
+    label = Gamba.document(page_size: [144, 72], margin: 6) { |document| document.text "Label 1" }.to_s
+    pdf = Gamba.combine([label, {pdf: label, rotate: 90}])
+
+    assert_equal [[144, 72], [72, 144]], ReferenceDocs::Example.new("combine", "", pdf, 2).sizes
+  end
+
+  def test_a_section_never_takes_an_id_site_js_fills
+    reference = ReferenceDocs.new
+    reference.instance_variable_get(:@sections).first["id"] = "documents"
+
+    assert_includes reference.problems, "script/reference.yml: ids the page or docs/site.js already use: documents"
+  end
+
+  def test_a_digest_is_the_same_whichever_of_gamba_and_gamba_prawn_loads_first
+    pdf = Gamba.document(page_size: [120, 60], margin: 6) { |document| document.text "Alice" }.to_s
+    digests = Tempfile.create(["example", ".pdf"]) do |file|
+      file.binmode
+      file.write(pdf)
+      file.flush
+      %w[gamba gamba/prawn].map do |library|
+        script = "require #{library.inspect}; require #{File.expand_path("../script/reference_docs", __dir__).inspect}; " \
+          "print ReferenceDocs::Example.new(\"alice\", \"\", File.binread(#{file.path.inspect}), 1).digest"
+        output, status = Open3.capture2(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", script)
+        assert_predicate status, :success?
+        output
+      end
+    end
+
+    assert_equal 1, digests.uniq.size, digests.inspect
   end
 
   def test_an_example_drawing_more_pages_than_its_entry_says_is_refused
@@ -29,13 +62,13 @@ class ReferencePageTest < Minitest::Test
     assert_includes error.message, "two-pages: its example draws 2 pages, give pages: 2"
   end
 
-  # Compressed bytes depend on the zlib Ruby is built with: an image the reader refuses to inflate raises instead.
-  def test_a_digest_never_falls_back_to_compressed_bytes
+  # The reader's limit is for hostile files: a flat image inflates far past it.
+  def test_a_large_flat_image_has_its_digest
     rows = ("\x00".b + ("\x00".b * 4 * 2000)) * 2000
     png = "\x89PNG\r\n\x1A\n".b + chunk("IHDR", [2000, 2000, 8, 6, 0, 0, 0].pack("NNCCCCC")) + chunk("IDAT", Zlib.deflate(rows)) + chunk("IEND", "")
     pdf = Gamba.document { |document| document.image StringIO.new(png), height: 50 }.to_s
 
-    assert_raises(Gamba::PDF::Core::Reader::LimitExceeded) { ReferenceDocs::Example.new("logo", "", pdf, 1).digest }
+    assert_match(/\A\h{10}\z/, ReferenceDocs::Example.new("logo", "", pdf, 1).digest)
   end
 
   private

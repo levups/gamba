@@ -10,7 +10,7 @@
 #   reader sees, one per page when there are several;
 # - guide: an anchor of docs/guide.html.
 - section: Documents
-  id: documents
+  id: documents-section
   entries:
     - id: gamba-document
       methods: [Gamba.document]
@@ -332,8 +332,8 @@
       alt: "An EAN-13 barcode with 4006381333931 under its bars"
       text: >-
         A linear barcode drawn as vectors, its <code>type</code> always given: <code>:code128</code>,
-        <code>:ean13</code>, <code>:ean8</code>, <code>:code39</code> or <code>:itf14</code>. A check digit left out
-        is added, and one given is checked.
+        <code>:ean13</code>, <code>:ean8</code>, <code>:code39</code> or <code>:itf14</code>. For EAN-13, EAN-8 and
+        ITF-14, a check digit left out is added, and one given is checked.
       options: {Options: Gamba::Layout::Barcode::OPTIONS}
       example: |
         document.barcode "4006381333931", type: :ean13, height: 40, text: true
@@ -387,7 +387,8 @@
       methods: ["Gamba::Document#factur_x", "Prawn::Document#factur_x"]
       text: >-
         Embeds the CII XML of a Factur-X invoice, from a <code>Gamba::Invoice</code> or as a String, into the
-        document, which is a PDF/A-3 one.
+        document, which must be a PDF/A-3 one, created with <code>pdf_a: true</code>: any other raises a
+        <code>Prawn::Errors::PdfAViolation</code>.
       guide: invoices
     - id: invoice
       methods:
@@ -423,8 +424,8 @@
       alt: ["The label as it is, its frame and Label 1", "The same label turned a quarter clockwise"]
       text: >-
         The pages of other PDFs, one after the other, with their bookmarks, links, form fields and tags. A source is
-        the bytes of a PDF, an IO, or a Hash of its <code>pdf</code> and the <code>pages</code>,
-        <code>rotate</code> and <code>outline</code> to take.
+        the bytes of a PDF, an IO, or a Hash of its <code>pdf</code>, the <code>pages</code> to take, a clockwise
+        <code>rotate</code> (90, 180 or 270) and an <code>outline</code> title its bookmarks go under.
       example: |
         label = Gamba.document(page_size: [144, 72], margin: 6) do |document|
           document.stack(height: 60, padding: 6, border_width: 1) { |box| box.text "Label 1" }
@@ -435,6 +436,6 @@
     - id: split
       methods: [Gamba.split, Gamba.page_count]
       text: >-
-        <code>split</code> cuts a PDF into parts of <code>every</code> pages, the last one shorter;
+        <code>split</code> cuts a PDF into parts of <code>every</code> pages, the last one shorter when the pages run out;
         <code>page_count</code> counts the pages of a PDF.
       guide: combining

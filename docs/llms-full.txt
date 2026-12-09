@@ -1735,7 +1735,7 @@ end
 
 #### `document.barcode(data, **options)` `container.barcode(data, **options)`
 
-A linear barcode drawn as vectors, its `type` always given: `:code128`, `:ean13`, `:ean8`, `:code39` or `:itf14`. A check digit left out is added, and one given is checked. [More in the guide](https://levups.github.io/gamba/guide.html#barcodes).
+A linear barcode drawn as vectors, its `type` always given: `:code128`, `:ean13`, `:ean8`, `:code39` or `:itf14`. For EAN-13, EAN-8 and ITF-14, a check digit left out is added, and one given is checked. [More in the guide](https://levups.github.io/gamba/guide.html#barcodes).
 
 Options
 
@@ -1784,7 +1784,7 @@ Gamba.fill(form, "name" => "Alice Martin", flatten: true)
 
 #### `document.factur_x(invoice, profile: …, rules: …, filename: …, description: …)` `pdf.factur_x(invoice, profile: …, rules: …, filename: …, description: …)`
 
-Embeds the CII XML of a Factur-X invoice, from a `Gamba::Invoice` or as a String, into the document, which is a PDF/A-3 one. [More in the guide](https://levups.github.io/gamba/guide.html#invoices).
+Embeds the CII XML of a Factur-X invoice, from a `Gamba::Invoice` or as a String, into the document, which must be a PDF/A-3 one, created with `pdf_a: true`: any other raises a `Prawn::Errors::PdfAViolation`. [More in the guide](https://levups.github.io/gamba/guide.html#invoices).
 
 #### `Gamba::Invoice.from_xml(xml)` `invoice.line_total` `invoice.allowance_total` `invoice.charge_total` `invoice.tax_basis_total` `invoice.tax_breakdown` `invoice.tax_total` `invoice.grand_total` `invoice.due` `invoice.to_xml(profile: …, rules: …)` `invoice.violations(rules: …)` `line.net_amount`
 
@@ -1798,7 +1798,7 @@ Signs the document when it is written, with a certificate and its private key, o
 
 #### `Gamba.combine(sources, page_size: …, orientation: …)`
 
-The pages of other PDFs, one after the other, with their bookmarks, links, form fields and tags. A source is the bytes of a PDF, an IO, or a Hash of its `pdf` and the `pages`, `rotate` and `outline` to take. [More in the guide](https://levups.github.io/gamba/guide.html#combining).
+The pages of other PDFs, one after the other, with their bookmarks, links, form fields and tags. A source is the bytes of a PDF, an IO, or a Hash of its `pdf`, the `pages` to take, a clockwise `rotate` (90, 180 or 270) and an `outline` title its bookmarks go under. [More in the guide](https://levups.github.io/gamba/guide.html#combining).
 
 ```ruby
 label = Gamba.document(page_size: [144, 72], margin: 6) do |document|
@@ -1809,7 +1809,7 @@ Gamba.combine([label, {pdf: label, rotate: 90}], page_size: [144, 144])
 
 #### `Gamba.split(pdf, every: …)` `Gamba.page_count(pdf)`
 
-`split` cuts a PDF into parts of `every` pages, the last one shorter; `page_count` counts the pages of a PDF. [More in the guide](https://levups.github.io/gamba/guide.html#combining).
+`split` cuts a PDF into parts of `every` pages, the last one shorter when the pages run out; `page_count` counts the pages of a PDF. [More in the guide](https://levups.github.io/gamba/guide.html#combining).
 
 ## Gamba Benchmarks
 

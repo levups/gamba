@@ -19,6 +19,7 @@ class ReferenceDocs
   ENTRIES = File.join(__dir__, "reference.yml")
   CONTRACT = File.join(ROOT, "test/contract/gamba.yml")
   GUIDE = File.join(ROOT, "docs/guide.html")
+  SITE_SCRIPT = File.join(ROOT, "docs/site.js")
   DATA_DIRECTORY = File.join(ROOT, "corpus/cache/prawn/data")
   FILES = {"DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "DejaVuSans-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "letterhead.jpg" => "images/letterhead.jpg"}.freeze
   METHOD = /\A(.+?)([.#])(\w+[=?!]?)\z/
@@ -49,10 +50,13 @@ class ReferenceDocs
       @image_names ||= (1..pages).map { |page| "reference/#{id}-#{digest}#{"-#{page}" if pages > 1}.png" }
     end
 
-    def size
-      _reference, page = reader.pages.first
-      left, bottom, right, top = reader.resolve(page[:MediaBox]).map { reader.resolve(_1).to_f }
-      [(right - left).round, (top - bottom).round]
+    # Each page's size as mutool draws it: its crop box, turned by its /Rotate.
+    def sizes
+      reader.pages.first(pages).map do |_reference, page|
+        left, bottom, right, top = reader.resolve(page[:CropBox] || page[:MediaBox]).map { reader.resolve(_1).to_f }
+        width, height = (right - left).abs.round, (top - bottom).abs.round
+        (reader.resolve(page[:Rotate]).to_i % 180 == 90) ? [height, width] : [width, height]
+      end
     end
 
     def page_count
@@ -87,16 +91,20 @@ class ReferenceDocs
       when Gamba::PDF::Core::Reader::Stream
         feed(digest, value.dictionary, visited)
         digest << "stream" << stream_bytes(value)
+      when Gamba::PDF::Core::Name
+        digest << "/#{value.value}".b
+      when Gamba::PDF::Core::Real
+        digest << value.source.to_s.b
       else
         digest << value.inspect.b
       end
     end
 
-    # A JPEG is embedded as it is: only Flate is decoded. Past the reader's decoding limit it raises rather than
-    # digest compressed bytes, which vary with the zlib Ruby is built with.
+    # A JPEG is embedded as it is: only Flate is decoded, without the reader's limit on what a hostile file inflates
+    # to, which a plain image can pass: the examples are ours.
     def stream_bytes(stream)
-      flate_only = (Array(reader.resolve(stream.dictionary[:Filter])) - [Gamba::PDF::Core::Reader::FLATE]).empty?
-      flate_only ? reader.decoded(stream) : stream.data
+      flate = Array(reader.resolve(stream.dictionary[:Filter])) == [Gamba::PDF::Core::Reader::FLATE]
+      flate ? Zlib::Inflate.inflate(stream.data) : stream.data
     end
   end
 
@@ -142,7 +150,10 @@ class ReferenceDocs
     missing = listed - documented
     unknown = documented - listed
     repeated = documented.tally.select { |_name, count| count > 1 }.keys
-    repeated_ids = (entries + @sections).map { _1.fetch("id") }.tally.select { |_id, count| count > 1 }.keys
+    ids = (entries + @sections).map { _1.fetch("id") }
+    repeated_ids = ids.tally.select { |_id, count| count > 1 }.keys
+    # site.js fills the elements with these ids on whichever page has them.
+    reserved_ids = ids & ["main", *@sections.map { "#{_1.fetch("id")}-title" }, *File.read(SITE_SCRIPT).scan(/getElementById\("([^"]+)"\)/).flatten]
     unnamed_receivers = listed.filter_map { _1[/\A(.+?)#/, 1] }.uniq - RECEIVERS.keys
     unknown_anchors = entries.filter_map { _1["guide"] } - @guide_anchors
     problems = []
@@ -153,6 +164,7 @@ class ReferenceDocs
     problems << "not in test/contract/gamba.yml: #{unknown.join(", ")}" if unknown.any?
     problems << "in more than one entry: #{repeated.join(", ")}" if repeated.any?
     problems << "ids used twice: #{repeated_ids.join(", ")}" if repeated_ids.any?
+    problems << "ids the page or docs/site.js already use: #{reserved_ids.join(", ")}" if reserved_ids.any?
     problems << "no such anchor in docs/guide.html: #{unknown_anchors.join(", ")}" if unknown_anchors.any?
     problems << "no variable name for #{unnamed_receivers.join(", ")}: add one to ReferenceDocs::RECEIVERS" if unnamed_receivers.any?
     entries.each do |entry|
@@ -289,22 +301,22 @@ class ReferenceDocs
   def example(entry)
     code = entry.fetch("example")
     example = Example.new(entry.fetch("id"), code, run(code, entry), entry.fetch("pages", 1))
-    unless example.page_count == example.pages
-      raise ArgumentError, "script/reference.yml, #{example.id}: its example draws #{example.page_count} pages, give pages: #{example.page_count}"
-    end
-    @examples << example
-    width, height = example.size
-    images = example.image_names.each_with_index.map do |name, index|
+    raise ArgumentError, "its example draws #{example.page_count} pages, give pages: #{example.page_count}" unless example.page_count == example.pages
+
+    images = example.image_names.zip(example.sizes).each_with_index.map do |(name, (width, height)), index|
       alt = Array(entry["alt"])[index]
       text = (example.pages > 1) ? "Page #{index + 1} of #{example.pages}: #{alt}" : alt
       %(<img src="#{name}" width="#{width}" height="#{height}" alt="#{CGI.escapeHTML(text)}" loading="lazy">)
     end
+    @examples << example
     [
       %(        <div class="reference-example">),
       %(<pre><code class="language-ruby">#{highlight(code.chomp)}</code></pre>),
       %(          <div class="reference-pages">#{images.join}</div>),
       "        </div>"
     ]
+  rescue => exception
+    raise exception.class, "script/reference.yml, #{entry.fetch("id")}: #{exception.message}", exception.backtrace
   end
 
   # Rouge, as docs:highlight writes it, is in the Gemfile's development group only: loaded here, not with the file.
@@ -328,8 +340,6 @@ class ReferenceDocs
 
       result
     end
-  rescue => exception
-    raise exception.class, "script/reference.yml, #{entry.fetch("id")}: #{exception.message}", exception.backtrace
   ensure
     Prawn::Fonts::AFM.hide_m17n_warning = warning_hidden
   end
