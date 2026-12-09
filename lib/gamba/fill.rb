@@ -60,8 +60,7 @@ module Gamba
     private
 
     # A filled form claims no PDF/UA conformance: the appearances Gamba draws are not tagged.
-    def note_pdf_ua(_reader)
-      @pdf_ua_title = false
+    def note_pdf_ua(_reader, _tagged)
     end
 
     def finish_catalog(root)

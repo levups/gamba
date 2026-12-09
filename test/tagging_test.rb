@@ -12,6 +12,8 @@ class TaggingTest < Minitest::Test
   # veraPDF's profile for each standard of the benchmarks page.
   PROFILE_BY_STANDARD = {"pdf_ua" => "ua1"}.freeze
   TAGGED = {pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"}}.freeze
+  # XMP claiming PDF/UA-1, and nothing else.
+  PDF_UA_DESCRIPTION = %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/>)
 
   def setup
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
@@ -557,10 +559,15 @@ class TaggingTest < Minitest::Test
 
     assert_valid "ua1", combined
     assert_equal "u:Alice’s report & notes", reader.info["/Title"]
-    assert_includes reader.stream(reader.catalog["/Metadata"]).force_encoding(Encoding::UTF_8), "<rdf:li xml:lang=\"x-default\">Alice’s report &amp; notes</rdf:li>"
+    assert_includes reader.metadata, "<rdf:li xml:lang=\"x-default\">Alice’s report &amp; notes</rdf:li>"
+  end
 
-    # An untagged source, or a tagged one that claims no PDF/UA, leaves the result tagged but claiming nothing.
-    [Prawn::Document.new { text "dave" }.render, custom_role_pdf(:P, "dave")].each do |other|
+  def test_an_untagged_source_or_one_claiming_no_pdf_ua_leaves_the_combined_file_claiming_nothing
+    untagged_claiming = Prawn::Document.new(info: {Title: "dave"}) do |pdf|
+      pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML}, xmp_packet(PDF_UA_DESCRIPTION).b)
+      pdf.text "dave"
+    end
+    [Prawn::Document.new { text "dave" }.render, untagged_claiming.render, custom_role_pdf(:P, "dave")].each do |other|
       catalog = PdfObjects.new(Gamba.combine([tagged_pages("alice", 1), other])).catalog
 
       assert_equal({"/Marked" => true}, catalog["/MarkInfo"])
@@ -582,21 +589,21 @@ class TaggingTest < Minitest::Test
       "another part" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><pdfuaid:part>2</pdfuaid:part>#{dc_title}</rdf:Description>),
       "no XML" => "<rdf:Description <pdfuaid:part>1</pdfuaid:part>"
     }
-    packet = ->(description) { %(<?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">#{description}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>) }
 
-    claims.each { |form, description| assert_equal "u:alice & bob", titled.call(packet.call(description)), form }
-    claims.each { |form, description| assert_equal "u:Report", titled.call(packet.call(description), Title: "Report"), form }
-    none.each { |form, description| assert_nil titled.call(packet.call(description)), form }
+    claims.each do |form, description|
+      assert_equal "u:alice & bob", titled.call(xmp_packet(description)), form
+      assert_equal "u:Report", titled.call(xmp_packet(description), Title: "Report"), form
+    end
+    none.each { |form, description| assert_nil titled.call(xmp_packet(description)), form }
   end
 
   def test_a_title_in_pdf_doc_encoding_is_read_as_it_means
-    xmp = %(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/></rdf:RDF></x:xmpmeta>)
     title = PDF::Core::LiteralString.new("\x8Dalice\x8E \x85 \x18 caf\xE9 \xA0".b)
-    combined = Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: title}, xmp:)])
+    combined = Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: title}, xmp: xmp_packet(PDF_UA_DESCRIPTION))])
     reader = PdfObjects.new(combined)
 
     assert_equal "u:\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC", reader.info["/Title"]
-    assert_includes reader.stream(reader.catalog["/Metadata"]).force_encoding(Encoding::UTF_8), "\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC"
+    assert_includes reader.metadata, "\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC"
   end
 
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
@@ -633,6 +640,11 @@ class TaggingTest < Minitest::Test
   end
 
   private
+
+  # An XMP packet around the rdf:Description given.
+  def xmp_packet(description)
+    %(<?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">#{description}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>)
+  end
 
   # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given, with the XMP
   # packet given as its metadata.

@@ -67,10 +67,8 @@ module Gamba
       @pages_reference.data.merge!(Kids: @kids, Count: @kids.size)
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
-      if @structure
-        finish_structure(root)
-        finish_pdf_ua(root, info) if @pdf_ua_title
-      end
+      finish_structure(root) if @structure
+      finish_pdf_ua(root, info) if @pdf_ua_title
       finish_catalog(root)
       PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
     ensure
@@ -140,17 +138,17 @@ module Gamba
 
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
-      copy_structure(reader, copies)
-      note_pdf_ua(reader)
+      note_pdf_ua(reader, copy_structure(reader, copies))
       reader.version
     end
 
     # The source's structure tree under one root shared by all sources, its elements in order after the earlier
     # sources'; each copied page and annotation gets a new key in the parent tree, and what sits on pages left out goes.
+    # Whether the source is tagged.
     def copy_structure(reader, copies)
       tree_reference = reader.catalog[:StructTreeRoot]
       tree = reader.resolve(tree_reference)
-      return unless tree.is_a?(Hash)
+      return false unless tree.is_a?(Hash)
 
       @structure ||= {root: reference({}), kids: [], nums: [], role_map: {}, lang: reader.resolve(reader.catalog[:Lang])}
       @copier.place(tree_reference.number, @structure[:root]) if tree_reference.is_a?(PDF::Core::Reader::Ref)
@@ -168,6 +166,7 @@ module Gamba
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
+      true
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -257,20 +256,19 @@ module Gamba
       root.data[:Lang] = structure[:lang] if structure[:lang]
     end
 
-    # PDF/UA-1 when every source giving pages says so: the merged file then says so too, titled as its first source.
-    def note_pdf_ua(reader)
+    # PDF/UA-1 when every source giving pages is tagged and says so: the merged file then says so too, titled as its
+    # first source. Once one does not, the metadata of those after it goes unread.
+    def note_pdf_ua(reader, tagged)
       return if @pdf_ua_title == false
 
-      title = pdf_ua_title(reader)
+      xmp = pdf_ua_xmp(reader) if tagged
+      title = pdf_ua_title(reader, xmp) if xmp
       @pdf_ua_title = title ? (@pdf_ua_title || title) : false
     end
 
     # The title of a source whose metadata declares PDF/UA-1, from its information dictionary or else from its XMP
-    # dc:title; nil for any other source.
-    def pdf_ua_title(reader)
-      xmp = pdf_ua_xmp(reader)
-      return unless xmp
-
+    # dc:title.
+    def pdf_ua_title(reader, xmp)
       info = reader.resolve(reader.trailer[:Info])
       title = info.is_a?(Hash) && reader.resolve(info[:Title])
       [(decode(title) if title.is_a?(String)), xmp_title(xmp)].find { _1 && !_1.strip.empty? && !_1.match?(PdfA::XML_FORBIDDEN_CHARACTERS) }
@@ -285,7 +283,7 @@ module Gamba
       return unless metadata.is_a?(PDF::Core::Reader::Stream)
 
       xml = reader.decoded(metadata)
-      return if xml.bytesize > MAX_XMP_BYTES
+      return if xml.bytesize > MAX_XMP_BYTES || !xml.include?(PdfA::PDFUA_NAMESPACE)
 
       root = REXML::Document.new(xml.dup.force_encoding(Encoding::UTF_8)).root
       return unless root
@@ -311,17 +309,16 @@ module Gamba
 
     # What PDF/UA-1 asks of the catalog beyond the structure: the title shown, and XMP metadata naming the part.
     def finish_pdf_ua(root, info)
-      title = @pdf_ua_title
-      info.data[:Title] = title
+      info.data[:Title] = @pdf_ua_title
       root.data[:ViewerPreferences] = {DisplayDocTitle: true}
       metadata = reference({Type: :Metadata, Subtype: :XML})
       metadata.stream = <<~XMP.b
         <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
         <x:xmpmeta xmlns:x="adobe:ns:meta/">
-        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-        <rdf:Description rdf:about="" xmlns:pdfuaid="#{PdfA::PDFUA_NAMESPACE}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+        <rdf:RDF xmlns:rdf="#{RDF_NAMESPACE}">
+        <rdf:Description rdf:about="" xmlns:pdfuaid="#{PdfA::PDFUA_NAMESPACE}" xmlns:dc="#{DUBLIN_CORE_NAMESPACE}" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
         <pdfuaid:part>1</pdfuaid:part>
-        <dc:title><rdf:Alt><rdf:li xml:lang="x-default">#{title.encode(xml: :text)}</rdf:li></rdf:Alt></dc:title>
+        <dc:title><rdf:Alt><rdf:li xml:lang="x-default">#{@pdf_ua_title.encode(xml: :text)}</rdf:li></rdf:Alt></dc:title>
         <pdf:Producer>Gamba</pdf:Producer>
         </rdf:Description>
         </rdf:RDF>
