@@ -34,15 +34,21 @@ def parameter(entry)
   end
 end
 
+def bare_name(name)
+  name.delete_prefix("#").delete_prefix(".")
+end
+
 def method_name(name)
-  bare = name.delete_prefix("#").delete_prefix(".")
+  bare = bare_name(name)
   bare = "`#{bare}`" unless bare.match?(/\A[a-z_][A-Za-z0-9_]*[?!=]?\z/) || bare.match?(/\A(?:\[\]=?|[-+*\/%<>=!~^&|]+)\z/)
   "#{"self." if name.start_with?(".")}#{bare}"
 end
 
-def method_signature(name, entries, typed)
-  return "def #{method_name(name)}: #{typed.overloads.map { _1.method_type.to_s }.join(" | ")}" if typed
+def typed_signature(name, member)
+  "def #{method_name(name)}: #{member.overloads.map { _1.method_type.to_s }.join(" | ")}"
+end
 
+def method_signature(name, entries)
   parameters = entries.filter_map { parameter(_1) }
   block = parameters.delete(:block) ? " ?{ (*untyped) -> untyped }" : ""
   "def #{method_name(name)}: (#{parameters.join(", ")})#{block} -> untyped"
@@ -55,13 +61,12 @@ def check_type(label, member, entries)
   keyrest = names_by_kind.key?("keyrest")
   member.overloads.each do |overload|
     function = overload.method_type.type
-    required, optional = function.required_keywords.keys, function.optional_keywords.keys
     problems = []
     problems << "required positional parameters" unless function.required_positionals.size == names_by_kind.fetch("req", []).size && function.trailing_positionals.empty?
     problems << "optional positional parameters" unless function.optional_positionals.size == names_by_kind.fetch("opt", []).size
     problems << "rest parameter" unless function.rest_positionals.nil? == !names_by_kind.key?("rest")
-    problems << "required keywords" if keywords_differ?(names_by_kind.fetch("keyreq", []), required, keyrest)
-    problems << "optional keywords" if keywords_differ?(names_by_kind.fetch("key", []), optional, keyrest)
+    problems << "required keywords" if keywords_differ?(names_by_kind.fetch("keyreq", []), function.required_keywords.keys, keyrest)
+    problems << "optional keywords" if keywords_differ?(names_by_kind.fetch("key", []), function.optional_keywords.keys, keyrest)
     problems << "keyword rest" if function.rest_keywords && !keyrest
     problems << "block" if names_by_kind.key?("block") && !overload.method_type.block
     raise "#{TYPES}: #{label} differs from the contract's #{entries.inspect} in its #{problems.join(", ")}" unless problems.empty?
@@ -92,7 +97,7 @@ def typed_signatures
       when RBS::AST::Declarations::TypeAlias
         shared << "#{comment(declaration)}type #{name} = #{declaration.type}\n"
       when RBS::AST::Declarations::Interface
-        methods = declaration.members.map { "  def #{_1.name}: #{_1.overloads.map { |overload| overload.method_type.to_s }.join(" | ")}\n" }
+        methods = declaration.members.map { "  #{typed_signature(_1.name.to_s, _1)}\n" }
         shared << "#{comment(declaration)}interface #{name}\n#{methods.join}end\n"
       else
         methods = declaration.members.grep(RBS::AST::Members::MethodDefinition)
@@ -106,7 +111,9 @@ def typed_signatures
 end
 
 def comment(declaration)
-  declaration.comment&.string&.lines&.map { "# #{_1}".rstrip + "\n" }&.join
+  return unless declaration.comment
+
+  declaration.comment.string.lines.map { "# #{_1}".rstrip + "\n" }.join
 end
 
 # The module whose method Ruby calls: Gamba::Layout::Builder for what a document and its containers share. Only
@@ -115,8 +122,7 @@ def defining_constant(constant_name, name)
   return constant_name unless constant_name.start_with?("Gamba")
 
   constant = Object.const_get(constant_name)
-  bare = name.delete_prefix("#").delete_prefix(".").to_sym
-  owner = name.start_with?(".") ? constant.method(bare).owner : constant.instance_method(bare).owner
+  owner = name.start_with?(".") ? constant.method(bare_name(name)).owner : constant.instance_method(bare_name(name)).owner
   owner.singleton_class? ? constant_name : owner.name
 end
 
@@ -160,30 +166,30 @@ def signatures
       typed = members_by_constant.dig(owner, name)
       check_type("#{owner}#{name}", typed, entries) if typed
       used[owner] << name if typed
-      [name, method_signature(name, entries, typed)]
+      [name, typed ? typed_signature(name, typed) : method_signature(name, entries)]
     end
     [constant_name, lines]
   end
   # A module typed only to give its methods to the contract's classes is not declared; any other is, as it is.
   members_by_constant.each do |constant_name, members|
-    next if methods_by_constant.key?(constant_name) || (members.empty? && members_by_constant.keys.any? { _1.start_with?("#{constant_name}::") })
-    next if used.key?(constant_name) && (members.keys - used[constant_name]).empty?
-    raise "#{TYPES}: #{constant_name} gives #{used[constant_name].join(", ")} to the contract's classes but not the rest of its methods" if used.key?(constant_name)
-
-    lines_by_constant[constant_name] = members.to_h { |name, member| [name, method_signature(name, nil, member)] }
+    unused = members.keys - used.fetch(constant_name, [])
+    if methods_by_constant.key?(constant_name)
+      raise "#{TYPES}: #{constant_name} types #{unused.join(", ")}, which no contract lists" unless unused.empty?
+    elsif used.key?(constant_name)
+      raise "#{TYPES}: #{constant_name} gives #{used[constant_name].join(", ")} to the contract's classes but not the rest of its methods" unless unused.empty?
+    elsif !(members.empty? && members_by_constant.keys.any? { _1.start_with?("#{constant_name}::") })
+      lines_by_constant[constant_name] = members.to_h { |name, member| [name, typed_signature(name, member)] }
+    end
   end
-  # A Data class answers its members, which no contract lists, and its new takes what its initialize does: RBS's
-  # Data.new takes nothing.
+  # A Data class answers its members, which no contract lists, and its new takes what its initialize does, or its
+  # members: RBS's Data.new takes nothing.
   lines_by_constant.each do |constant_name, lines|
     constant = Object.const_get(constant_name)
     next unless constant.is_a?(Class) && constant < Data
 
     constant.members.each { |member| lines["##{member}"] ||= "def #{member}: () -> untyped" }
-    lines[".new"] ||= lines["#initialize"].sub("def initialize:", "def self.new:").sub(/-> void\z/, "-> instance") if lines["#initialize"]
-  end
-  members_by_constant.each do |constant_name, members|
-    unused = members.keys - used[constant_name]
-    raise "#{TYPES}: #{constant_name} types #{unused.join(", ")}, which no contract lists" if methods_by_constant.key?(constant_name) && !unused.empty?
+    lines[".new"] ||= lines["#initialize"]&.sub("def initialize:", "def self.new:")&.sub(/-> void\z/, "-> instance") ||
+      "def self.new: (*untyped, **untyped) -> instance"
   end
 
   superclasses = lines_by_constant.keys.flat_map { superclass_names(_1) }

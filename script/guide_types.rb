@@ -5,20 +5,14 @@
 # checks them against sig/gamba.rbs (bundle exec rake types), so a signature that drifts from the guide fails.
 #   ruby script/guide_types.rb
 
-require "cgi/escape"
 require "fileutils"
+require_relative "guide_page"
 
-ROOT = File.expand_path("..", __dir__)
-PAGE = File.join(ROOT, "docs/guide.html")
-OUTPUT = File.join(ROOT, "tmp/types/guide.rb")
-CODE = %r{<pre><code class="language-ruby">(.*?)</code></pre>}m
-NATIVE = /\A(?:require "gamba"$)|^(?:Gamba\.|document\.|invoice = |\w+ = Gamba\.)/
-# A Rails template: its helpers and instance variables are the view's.
-NOT_CHECKED = ["# app/views/invoices/show.pdf.rb"].freeze
+OUTPUT = File.expand_path("../tmp/types/guide.rb", __dir__)
+NATIVE = /\Arequire "gamba"$|^(?:Gamba\.|document\.|invoice = |\w+ = Gamba\.)/
 
-samples = File.read(PAGE, encoding: Encoding::UTF_8).scan(CODE).map { |(html)| CGI.unescapeHTML(html.gsub(%r{</?span[^>]*>}, "")) }
-methods = samples.each_with_index.filter_map do |sample, index|
-  next if !sample.match?(NATIVE) || NOT_CHECKED.include?(sample.lines.first.chomp)
+methods = GuidePage.samples.each_with_index.filter_map do |sample, index|
+  next if !sample.match?(NATIVE) || GuidePage::NOT_RUN.key?(sample.lines.first.chomp)
 
   body = sample.sub(/\Arequire "gamba"\n+/, "").lines.map { |line| line.strip.empty? ? "\n" : "    #{line}" }.join
   "  # docs/guide.html, sample #{index + 1}\n  def sample_#{index + 1}\n#{body.chomp}\n  end\n"

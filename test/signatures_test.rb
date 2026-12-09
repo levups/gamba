@@ -21,7 +21,7 @@ class SignaturesTest < Minitest::Test
     environment.class_decls.each_key do |name|
       next unless name.to_s.match?(/\A::(?:Gamba|Prawn|PDF)\b/)
 
-      assert Object.const_get(name.to_s), "#{name} is not defined"
+      assert Object.const_defined?(name.to_s), "#{name} is not defined"
       builder.build_instance(name)
       builder.build_singleton(name)
     end

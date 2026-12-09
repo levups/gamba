@@ -1,5 +1,5 @@
 # What the samples of docs/guide.html that script/guide_types.rb extracts find around them: the values
-# test/guide_page_test.rb gives them when it runs them.
+# test/guide_page_test.rb gives them when it runs them: its locals, Product and InvoiceLines.
 class GuideSamples
   class Product
     def name: () -> String

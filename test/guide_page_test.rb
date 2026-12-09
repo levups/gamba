@@ -1,18 +1,17 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "cgi"
 require "openssl"
 require "gamba/prawn"
 require "gamba/minitest"
+require_relative "../script/guide_page"
 
 # Every Ruby sample of docs/guide.html runs, one test each, in a directory holding the files it names: a whole
 # program as it is, a fragment on `document.` on a native document, any other fragment inside a Prawn document.
 # Each draws the strings it passes to `text`, and a sample that shows an exception in a comment raises it.
 class GuidePageTest < Minitest::Test
-  PAGE = File.join(Oracle::ROOT, "docs/guide.html")
+  PAGE = GuidePage::PATH
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
-  CODE = %r{<pre><code class="language-ruby">(.*?)</code></pre>}m
   PROGRAM = /\A(?:require |Prawn::Document|Gamba\.|invoice = |\w+ = Gamba\.)/
   RETURNED = /# => (\d+)\s*\z/
   RAISED = /^# ([A-Z]\w*(?:::[A-Z]\w*)+): (.+)$/
@@ -20,12 +19,7 @@ class GuidePageTest < Minitest::Test
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
     "Inter-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "chart.png" => "images/dice.png"
   }.freeze
-  # Samples that need more than a Ruby process, keyed by their first line.
-  NOT_RUN = {
-    "# Gemfile" => "a Gemfile line",
-    "def show" => "a Rails controller action, as test/rails/rails_test.rb renders one",
-    "# app/views/invoices/show.pdf.rb" => "a Rails template, as test/rails/rails_test.rb renders one"
-  }.freeze
+  NOT_RUN = GuidePage::NOT_RUN
 
   Product = Struct.new(:name, :price, :brand, :url)
 
@@ -37,7 +31,7 @@ class GuidePageTest < Minitest::Test
   end
 
   def self.samples
-    File.read(PAGE, encoding: Encoding::UTF_8).scan(CODE).map { |(html)| CGI.unescapeHTML(html.gsub(%r{</?span[^>]*>}, "")) }
+    GuidePage.samples
   end
 
   def setup
