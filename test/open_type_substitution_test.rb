@@ -91,6 +91,30 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_equal({65 => 21, 66 => 12, 67 => 31, 68 => 4}, layout.glyph_by_code)
   end
 
+  def test_lookups_without_subtables_change_nothing
+    empty_extension = [7, []]
+    single = [1, [single_format1(delta: 10, glyphs: [1])]]
+
+    [[empty_extension, single], [single, empty_extension]].each do |lookups|
+      layout = layout_for(gsub({"smcp" => [0, 1]}, lookups), %i[smcp])
+
+      assert_equal 11, layout.glyph_by_code[65]
+    end
+  end
+
+  # f (1) and l (2) join into glyph 9. A lookup before liga that swaps l keeps them apart, one after it does not,
+  # and swaps the ligature itself when it covers it.
+  def test_ligatures_take_their_place_in_the_order_of_the_lookups
+    swap_l = [1, [single_format1(delta: 1, glyphs: [2])]]
+    swap_ligature = [1, [single_format1(delta: 1, glyphs: [9])]]
+    ligatures = [4, [ligature_f_l]]
+    features = %i[liga salt]
+
+    assert_equal [[1, 65], [3, 66]], layout_for(gsub({"salt" => [0], "liga" => [1]}, [swap_l, ligatures]), features).shape([65, 66])
+    assert_equal [[9, [65, 66]]], layout_for(gsub({"liga" => [0], "salt" => [1]}, [ligatures, swap_l]), features).shape([65, 66])
+    assert_equal [[10, [65, 66]], [3, 66]], layout_for(gsub({"liga" => [0], "salt" => [1, 2]}, [ligatures, swap_l, swap_ligature]), features).shape([65, 66, 66])
+  end
+
   def test_a_feature_doing_more_than_swapping_glyphs_is_left_out
     lookups = [[1, [single_format1(delta: 10, glyphs: [1])]], [4, [[1].pack("n")]]]
     layout = layout_for(gsub({"frac" => [0, 1]}, lookups), %i[frac])
@@ -113,6 +137,13 @@ class OpenTypeSubstitutionTest < Minitest::Test
     [[gsub({"smcp" => repeated_lookup}, [[1, single]]), %i[smcp]], [gsub({"liga" => repeated_lookup}, [[4, ligature]]), %i[liga]]].each do |table, features|
       assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, features) } }
     end
+  end
+
+  def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
+    offsets = Array.new(200, 2 + (2 * 200))
+    long_ligature = [1, 8, 1, 14].pack("n*") + coverage([1]) + [200, *offsets].pack("n*") + [9, 0xFFFF, *Array.new(0xFFFE, 2)].pack("n*")
+
+    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(gsub({"liga" => [0]}, [[4, [long_ligature]]]), %i[liga]) } }
   end
 
   def test_malformed_tables_raise
@@ -158,6 +189,11 @@ class OpenTypeSubstitutionTest < Minitest::Test
 
   def single_format2(glyphs:, substitutes:)
     [2, 6 + (2 * substitutes.size), substitutes.size, *substitutes].pack("n*") + coverage(glyphs)
+  end
+
+  # One ligature set for glyph 1, holding one ligature: glyph 9 for 1 followed by 2.
+  def ligature_f_l
+    [1, 18, 1, 8, 1, 4, 9, 2, 2].pack("n*") + coverage([1])
   end
 
   def extension(type, subtable)

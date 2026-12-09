@@ -29,7 +29,7 @@ module Gamba
         @file = file
         @features = features.map(&:to_s)
         @covered_glyphs_left = COVERED_GLYPHS_BUDGET
-        @glyph_by_code = substituted_glyph_by_code
+        @glyph_by_code, @ligature_glyph_by_code, @substitute_by_ligature = read_single_substitutions
         @ligatures_by_first_glyph = read_ligatures
         @pair_lookups = read_pair_lookups
         @kerning_by_pair = {}
@@ -53,13 +53,15 @@ module Gamba
       # measured word by word: this builds nothing for the glyphs of a word.
       def each_glyph(codes)
         glyph_by_code = @glyph_by_code
+        ligature_glyph_by_code = @ligature_glyph_by_code
         index = 0
         while index < codes.size
           glyph = glyph_by_code[codes[index]]
-          ligature = ligature_at(codes, index, glyph, glyph_by_code)
+          first_glyph = ligature_glyph_by_code.equal?(glyph_by_code) ? glyph : ligature_glyph_by_code[codes[index]]
+          ligature = ligature_at(codes, index, first_glyph, ligature_glyph_by_code)
           if ligature
             length = ligature[0].size + 1
-            yield ligature[1], index, length
+            yield @substitute_by_ligature.fetch(ligature[1], ligature[1]), index, length
           else
             length = 1
             yield glyph, index, length
@@ -100,40 +102,55 @@ module Gamba
         raise Error, "Malformed font: #{exception.message}"
       end
 
-      # The font's map from characters to glyphs, each glyph replaced as the requested features' single
-      # substitution lookups replace it, in the order of the font's lookup list, as a shaping engine applies them
-      # (OpenType specification, GSUB lookup type 1). They apply before ligatures, which then join only the glyphs
-      # they name: no ligature of small capitals. A feature whose lookups do more than swap glyphs, such as frac,
-      # applies none of them.
-      def substituted_glyph_by_code
+      # The requested features' single substitution lookups (OpenType specification, GSUB lookup type 1), applied
+      # in the order of the font's lookup list, as a shaping engine applies them: the glyph of each character, all
+      # lookups applied; the glyph ligatures match, only the lookups before the first liga lookup applied; and what
+      # each ligature glyph becomes in the lookups after it. A feature whose lookups do more than swap glyphs, such
+      # as frac, applies none of them.
+      def read_single_substitutions
         glyph_by_code = @file.glyph_by_code
         table = @file.table("GSUB")
         single_features = @features - SHAPING_FEATURES
-        return glyph_by_code if table.nil? || single_features.empty?
+        return [glyph_by_code, glyph_by_code, {}] if table.nil? || single_features.empty?
 
         lookup_indices = single_features.flat_map do |tag|
           indices = feature_lookup_indices(table, tag)
-          (indices.all? { |index| lookup_type(table, index) == SINGLE_SUBSTITUTION }) ? indices : []
+          (indices.all? { |index| [SINGLE_SUBSTITUTION, nil].include?(lookup_type(table, index)) }) ? indices : []
         end
         lookup_indices.sort!
         # Lookup records naming the same lookup table are read once.
         lookup_indices.uniq! { |index| lookup_offset(table, index) }
-        # Composed from the last lookup back, so each character's glyph takes one fetch however many lookups apply.
+        first_ligature_lookup = feature_lookup_indices(table, "liga").min if @features.include?("liga")
+        before, after = lookup_indices.partition { |index| first_ligature_lookup.nil? || index < first_ligature_lookup }
+        after_by_glyph = composed_substitutions(table, after)
+        before_by_glyph = composed_substitutions(table, before)
+        final_by_glyph = after_by_glyph.merge(before_by_glyph.transform_values { |glyph| after_by_glyph.fetch(glyph, glyph) })
+        substituted = substituted_glyphs(glyph_by_code, final_by_glyph)
+        matched = after_by_glyph.empty? ? substituted : substituted_glyphs(glyph_by_code, before_by_glyph)
+        [substituted, matched, after_by_glyph.transform_values { |glyph| in_font(glyph) }]
+      end
+
+      # The glyph each glyph becomes through these lookups, composed from the last one back, so that a glyph takes
+      # one fetch however many lookups apply.
+      def composed_substitutions(table, lookup_indices)
         final_by_glyph = {}
         lookup_indices.reverse_each do |index|
           final_by_glyph.merge!(single_substitutions(table, index).transform_values { |glyph| final_by_glyph.fetch(glyph, glyph) })
         end
+        final_by_glyph
+      end
+
+      def substituted_glyphs(glyph_by_code, final_by_glyph)
         return glyph_by_code if final_by_glyph.empty?
 
-        glyph_count = @file.glyph_count
-        substituted = glyph_by_code.transform_values do |glyph|
-          next glyph if glyph.zero?
-
-          glyph = final_by_glyph.fetch(glyph, glyph)
-          (glyph < glyph_count) ? glyph : 0
-        end
+        substituted = glyph_by_code.transform_values { |glyph| glyph.zero? ? glyph : in_font(final_by_glyph.fetch(glyph, glyph)) }
         substituted.default = glyph_by_code.default
         substituted.freeze
+      end
+
+      # A substitute past the font's last glyph draws .notdef.
+      def in_font(glyph)
+        (glyph < @file.glyph_count) ? glyph : 0
       end
 
       # The glyph each glyph becomes in one lookup: in the first of its subtables whose coverage names it.
@@ -174,6 +191,7 @@ module Gamba
             table.unpack("@#{set + 2} n#{ligature_count}").each do |ligature_offset|
               ligature = set + ligature_offset
               glyph, component_count = table.unpack("@#{ligature} n2")
+              spend(component_count)
               ligatures[coverage[index]] << [table.unpack("@#{ligature + 4} n#{component_count - 1}"), glyph]
             end
           end
@@ -241,10 +259,12 @@ module Gamba
         end.uniq
       end
 
-      # A lookup's type, the type its extension subtables wrap for an extension lookup.
+      # A lookup's type, the type its extension subtables wrap for an extension lookup, or nil for a lookup without
+      # subtables, which the specification allows and which changes nothing.
       def lookup_type(table, lookup_index)
         lookup = lookup_offset(table, lookup_index)
-        type = table.unpack1("@#{lookup} n")
+        type, _flags, subtable_count = table.unpack("@#{lookup} n3")
+        return if subtable_count.zero?
         return type unless type == GSUB_EXTENSION
 
         table.unpack1("@#{lookup + table.unpack1("@#{lookup + 6} n") + 2} n")
@@ -322,6 +342,7 @@ module Gamba
         format = table.unpack1("@#{offset} n")
         if format == 1
           start, count = table.unpack("@#{offset + 2} n2")
+          spend(count)
           table.unpack("@#{offset + 6} n#{count}").each_with_index { |glyph_class, index| classes[start + index] = glyph_class }
         else
           count = table.unpack1("@#{offset + 2} n")
