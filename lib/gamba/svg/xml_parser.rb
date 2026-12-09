@@ -7,13 +7,11 @@ module Gamba
   # third less time. Only what REXML would build is built here: anything else (a DTD's internal subset, another
   # encoding, a form this parser does not take, an error) goes to REXML::Document.new, which gives its own tree or
   # error. Entities, their expansion limits and character checks stay REXML's: they apply when its nodes are read.
-  # test/svg_xml_parser_test.rb compares both on the samples and on random documents; bench/svg/xml_parsers.rb measures.
   class Prawn::SVG::XMLParser
     # ASCII names, a subset of REXML's QNAME_STR: a name holding other letters stops short and goes to REXML.
     QNAME = /(?:([A-Za-z_][-A-Za-z0-9._]*):)?([A-Za-z_][-A-Za-z0-9._]*)/
     SPACES = /[ \t\r\n]+/
     EQUAL = /[ \t\r\n]*=[ \t\r\n]*/
-    QUOTE = /["']/
     DOUBLE_QUOTED = /[^"]*/
     SINGLE_QUOTED = /[^']*/
     TEXT = /[^<]+/
@@ -26,11 +24,16 @@ module Gamba
     # What this parser leaves to REXML.
     Unsupported = Class.new(StandardError)
 
+    # A document this parser does not take goes to REXML, which decides with its own tree or error. So does a bare
+    # RuntimeError: REXML's nodes raise one on an illegal character or reference, which its tree parser turns into a
+    # ParseException. Any other error, such as a timeout raised from another thread, propagates.
     def self.parse(data)
       new(data).parse
     rescue Unsupported
-      # A document this parser does not take: REXML reads it again and decides, with its own tree or error. Any
-      # other error, such as a timeout raised from another thread, propagates.
+      REXML::Document.new(data)
+    rescue RuntimeError => exception
+      raise unless exception.instance_of?(RuntimeError)
+
       REXML::Document.new(data)
     end
 
@@ -39,12 +42,11 @@ module Gamba
 
       data = data.dup.force_encoding(Encoding::UTF_8) unless data.encoding == Encoding::UTF_8
       # A byte order mark, or bytes that are no UTF-8: REXML detects the encoding, or refuses them.
-      raise Unsupported if !data.valid_encoding? || data.start_with?("\uFEFF")
+      raise Unsupported if !data.valid_encoding? || data.start_with?("﻿")
 
       @scanner = StringScanner.new(data)
       @document = REXML::Document.new
       @context = @document
-      @names = []
       @namespaces = [{"xml" => XML_NAMESPACE}]
     end
 
@@ -69,22 +71,26 @@ module Gamba
           text(scanner.scan(TEXT))
         end
       end
-      raise Unsupported unless @root && @names.empty?
+      raise Unsupported unless @root && outside_root?
 
       @document
     end
 
     private
 
+    def outside_root?
+      @context.equal?(@document)
+    end
+
     def start_tag
       scanner = @scanner
       name = scanner.scan(QNAME) or raise Unsupported
-      raise Unsupported if @root && @names.empty?
+      raise Unsupported if @root && outside_root?
 
-      prefixes = scanner[1] ? [scanner[1]] : []
+      prefixes = [scanner[1]] if scanner[1]
       scope = @namespaces.last
       value_by_name = {}
-      prefix_by_expanded_name = nil
+      expanded_names = nil
       closed = false
       loop do
         scanner.skip(SPACES)
@@ -93,11 +99,19 @@ module Gamba
 
         attribute = scanner.scan(QNAME) or raise Unsupported
         prefix = scanner[1]
-        local_name = scanner[2]
-        raise Unsupported unless scanner.skip(EQUAL) && (quote = scanner.scan(QUOTE))
+        local_name = prefix ? scanner[2] : attribute
+        raise Unsupported unless scanner.skip(EQUAL)
 
-        value = scanner.scan((quote == '"') ? DOUBLE_QUOTED : SINGLE_QUOTED)
-        raise Unsupported unless scanner.skip(quote) && !value_by_name.key?(attribute)
+        if scanner.skip('"')
+          value = scanner.scan(DOUBLE_QUOTED)
+          raise Unsupported unless scanner.skip('"')
+        elsif scanner.skip("'")
+          value = scanner.scan(SINGLE_QUOTED)
+          raise Unsupported unless scanner.skip("'")
+        else
+          raise Unsupported
+        end
+        raise Unsupported if value_by_name.key?(attribute)
 
         if prefix == "xmlns"
           # REXML refuses to bind xmlns, and xml to any other namespace.
@@ -106,39 +120,38 @@ module Gamba
           scope = scope.dup if scope.equal?(@namespaces.last)
           scope[local_name] = value
         elsif prefix
-          prefixes << prefix unless prefix == "xml"
+          (prefixes ||= []) << prefix unless prefix == "xml"
           # Two attributes of one name in one namespace, as REXML resolves them while it reads the tag: a prefix not
           # declared yet has none.
           expanded_name = [scope[prefix], local_name]
-          prefix_by_expanded_name ||= {}
-          raise Unsupported if prefix_by_expanded_name.key?(expanded_name)
+          expanded_names ||= {}
+          raise Unsupported if expanded_names.key?(expanded_name)
 
-          prefix_by_expanded_name[expanded_name] = prefix
-        elsif prefix_by_expanded_name&.key?([nil, local_name])
+          expanded_names[expanded_name] = true
+        elsif expanded_names&.key?([nil, local_name])
           raise Unsupported
         end
         value_by_name[attribute] = value
       end
-      raise Unsupported unless prefixes.all? { scope.key?(_1) }
+      raise Unsupported if prefixes&.any? { !scope.key?(_1) }
 
       @root = true
       element = @context.add_element(name)
       attributes = element.attributes
-      checked { value_by_name.each { |attribute, value| attributes[attribute] = REXML::Attribute.new(attribute, value) } }
+      value_by_name.each { |attribute, value| attributes[attribute] = REXML::Attribute.new(attribute, value) }
       return if closed
 
-      @names << name
       @namespaces << scope
       @context = element
     end
 
     def end_tag
       scanner = @scanner
-      name = scanner.scan(QNAME)
-      scanner.skip(SPACES)
-      raise Unsupported unless name && scanner.skip(">") && @names.last == name
+      raise Unsupported if outside_root? || !scanner.skip(@context.expanded_name)
 
-      @names.pop
+      scanner.skip(SPACES)
+      raise Unsupported unless scanner.skip(">")
+
       @namespaces.pop
       @context = @context.parent
     end
@@ -153,12 +166,11 @@ module Gamba
     end
 
     def cdata
-      raise Unsupported if @names.empty?
+      raise Unsupported if outside_root?
 
       @context.add(REXML::CData.new(text_until("]]>")))
     end
 
-    # The text up to the first delimiter, found by a plain search, with the scanner moved past the delimiter.
     def text_until(delimiter)
       scanner = @scanner
       finish = scanner.string.byteindex(delimiter, scanner.pos) or raise Unsupported
@@ -169,7 +181,7 @@ module Gamba
 
     def instruction
       scanner = @scanner
-      at_start = scanner.pos == 2
+      at_start = @document.children.empty?
       target = scanner.scan(QNAME) or raise Unsupported
       body = text_until("?>")
       if target.casecmp?("xml")
@@ -197,27 +209,14 @@ module Gamba
     end
 
     def text(text)
-      if @names.empty?
+      if outside_root?
         raise Unsupported unless BLANK.match?(text)
 
         # REXML keeps the blanks before the root, but drops those after a DOCTYPE or the root.
-        @document.add(checked { REXML::Text.new(text, @document.whitespace, nil, true) }) unless @root || @document.doctype
-      elsif (last = @context[-1]).instance_of?(REXML::Text)
-        last << text
+        @document.add(REXML::Text.new(text, @document.whitespace, nil, true)) unless @root || @document.doctype
       else
-        @context.add(checked { REXML::Text.new(text, @context.whitespace, nil, true) })
+        @context.add(REXML::Text.new(text, @context.whitespace, nil, true))
       end
-    end
-
-    # REXML's nodes check their raw text, and raise a bare RuntimeError on an illegal character or reference, which its
-    # tree parser turns into a ParseException: left to REXML, which raises that. Subclasses, such as Timeout::Error,
-    # propagate.
-    def checked
-      yield
-    rescue RuntimeError => exception
-      raise unless exception.instance_of?(RuntimeError)
-
-      raise Unsupported
     end
   end
 end

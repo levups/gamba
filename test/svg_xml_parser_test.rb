@@ -11,7 +11,7 @@ class SvgXmlParserTest < Minitest::Test
   Parser = Gamba::Prawn::SVG::XMLParser
   SEED = Integer(ENV.fetch("XML_FUZZ_SEED", "20261208"))
   CASES = Integer(ENV.fetch("XML_FUZZ_CASES", "400"))
-  SAMPLES = Dir[File.join(Oracle::ROOT, "corpus/cache/prawn-svg/spec/sample_svg/*.svg")].sort
+  SAMPLES = Oracle.sample_svgs
   SVG = %(<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">)
   # Pieces of XML that move a mutated document from one branch of the parser to another.
   PIECES = [
@@ -76,6 +76,10 @@ class SvgXmlParserTest < Minitest::Test
     "unclosed" => "#{SVG}<g></svg>",
     "mismatched" => "#{SVG}<g></h></svg>",
     "end tag with spaces" => "#{SVG}<g></g \n></svg>",
+    "end tag extending the name" => "#{SVG}<g></gx></svg>",
+    "end tag with a prefix" => %(#{SVG}<g xmlns:g="https://example.com/"></g:g></svg>),
+    "end tag without a name" => "#{SVG}<g></></svg>",
+    "end tag without a start" => "#{SVG}</svg></svg>",
     "extra root" => "#{SVG}</svg><svg/>",
     "text outside the root" => "#{SVG}</svg>post",
     "no root" => "<!-- only -->",

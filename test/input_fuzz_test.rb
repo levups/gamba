@@ -95,7 +95,7 @@ class InputFuzzTest < Minitest::Test
   def test_corrupted_svg_documents_parse_as_rexml_does_and_render_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(SVG_DIRECTORY)
 
-    samples = Dir["#{SVG_DIRECTORY}/sample_svg/*.svg"].sort
+    samples = Oracle.sample_svgs
     corrupter = CorruptInputs.new(SEED)
     picker = Random.new(SEED)
     expected = EXPECTED_ERRORS + [Prawn::SVG::Document::InvalidSVGData]

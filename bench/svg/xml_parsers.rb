@@ -57,10 +57,21 @@ if defined?(Nokogiri)
       @context = element
     end
 
-    def end_element(_name) = @context = @context.parent
-    def characters(text) = @context.add_text(text)
-    def cdata_block(text) = @context.add(REXML::CData.new(text))
-    def error(message) = raise(REXML::ParseException, message)
+    def end_element(_name)
+      @context = @context.parent
+    end
+
+    def characters(text)
+      @context.add_text(text)
+    end
+
+    def cdata_block(text)
+      @context.add(REXML::CData.new(text))
+    end
+
+    def error(message)
+      raise REXML::ParseException, message
+    end
   end
 end
 
@@ -74,7 +85,9 @@ if defined?(Nokogiri)
 end
 PARSERS["Ox (C)"] = ->(data) { Ox.load(data, mode: :generic, effort: :strict) } if defined?(Ox)
 
-def cpu_time = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+def cpu_time
+  Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+end
 
 # Median CPU time of ROUNDS runs, and the objects one run allocates.
 def measure(inputs, &block)
