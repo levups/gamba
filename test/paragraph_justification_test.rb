@@ -69,6 +69,33 @@ class ParagraphJustificationTest < Minitest::Test
     assert_equal tall.flatten, paged.flatten
   end
 
+  def test_a_paragraph_breaks_as_in_one_box_when_boxes_come_in_between
+    spans = [{text: "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 4, size: 3}, {text: ALICE * 2}]
+    options = {at: [0, 700], width: 200, align: :justify, justify: :paragraph}
+    one_box = Prawn::Document.new { formatted_text_box spans, height: 5000, **options }
+    chained = Prawn::Document.new do
+      rest = formatted_text_box spans, height: 40, **options
+      formatted_text_box [{text: "Bob opened the door. " * 20}], height: 60, **options, at: [250, 700]
+      start_new_page
+      formatted_text_box rest, height: 5000, **options
+    end
+
+    assert_equal lines_of(one_box.render).flatten, lines_of(chained.render).flatten.grep_v(/Bob|door/)
+  end
+
+  def test_the_rest_a_text_box_gives_back_breaks_as_in_one_box
+    text = "Alice opened #{"x" * 80} and then #{ALICE * 3}"
+    options = {at: [0, 7900], width: 200, align: :justify, justify: :paragraph}
+    one_box = Prawn::Document.new(page_size: [612, 8000]) { text_box text, height: 5000, **options }
+    chained = Prawn::Document.new(page_size: [612, 8000]) do
+      rest = text_box text, height: 80, **options
+      start_new_page
+      text_box rest, height: 5000, **options
+    end
+
+    assert_equal lines_of(one_box.render).flatten, lines_of(chained.render).flatten
+  end
+
   def test_a_word_hyphenated_over_several_lines_leaves_its_paragraph_planned
     once = "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do."
     text = "#{once} Alice thought of internationalization and incomprehensibilities. #{once}"

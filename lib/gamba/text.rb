@@ -269,8 +269,10 @@ module Gamba
         self.y -= amount
       end
 
-      # The rest of the plan of the last paragraph a justified box could not hold, with what it applies to.
-      attr_accessor :kept_paragraph_plan
+      # The rest of the plans of the last paragraphs justified boxes could not hold, by what they apply to.
+      def kept_paragraph_plans
+        @kept_paragraph_plans ||= {}
+      end
 
       def wrap_and_restore(setting, variable, value)
         original_value = instance_variable_get(variable)
