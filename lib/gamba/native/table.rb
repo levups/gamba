@@ -209,10 +209,19 @@ module Gamba
         elsif options.nil? then :fixed
         elsif options[:width].is_a?(Numeric) && (options[:width] - minimum).abs < Prawn::FLOAT_PRECISION then :told
         elsif options[:width] == :fit && options[:min_width] && (options[:min_width] - minimum).abs < Prawn::FLOAT_PRECISION then :min_width
-        elsif options[:width] == :fit then :content
+        elsif options[:width] == :fit then ((minimum - natural_width(column)).abs < Prawn::FLOAT_PRECISION) ? :content : :block
         else :block
         end
         [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
+      end
+
+      # The width a column's widest cell asks for, as styled and padded, whatever width the block gave it.
+      def natural_width(column)
+        column.filter_map do |cell|
+          next if cell.colspan > 1 || cell.is_a?(Prawn::Table::Cell::SpanDummy)
+
+          cell.natural_content_width + cell.padding_left + cell.padding_right
+        end.max.to_f
       end
 
       def column_need(kind, minimum)
@@ -241,9 +250,10 @@ module Gamba
         (words.size > 1) ? "#{words[0..-2].join(", ")} and #{words.last}" : words.first.to_s
       end
 
-      # The width needed and the box's, rounded apart: never "needs 540.0 pt, its box has 540.0 pt".
+      # The width needed and the box's, rounded apart: never "needs 540.0 pt, its box has 540.0 pt". Prawn refuses a
+      # table only past FLOAT_PRECISION, which ten digits tell apart.
       def distinct_points(needed, width)
-        digits = (1..4).find { needed.round(_1) > width.round(_1) } || 4
+        digits = (1..10).find { needed.round(_1) > width.round(_1) } || 10
         [needed.to_f.round(digits), width.to_f.round(digits)]
       end
 

@@ -201,6 +201,17 @@ class NativeBoxesTest < Minitest::Test
     spanned = table_error([{a: {content: "x", colspan: 2}, b: "y"}], columns: {a: {width: 300}, b: {width: 300}})
     three = table_error([{a: "x", b: "y", c: "z"}], columns: {a: {width: 200}, b: {width: 200}, c: {width: 200}})
     hair = table_error([{a: "x", b: "y"}], columns: {a: {width: 270}, b: {width: 270.004}})
+    fit_after_probe = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.table([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 400}, b: {width: :fit}}) { |table| table.column(1).width = 200 }
+      end
+    end
+    finer = table_error([{a: "x", b: "y"}], columns: {a: {width: 270}, b: {width: 270.000004}})
+    fit_in_block = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.table([{name: "alice", city: "Paris"}], columns: {name: {width: :fit}, city: {}}) { |table| table.column(0).width = 900 }
+      end
+    end
 
     assert_equal "a table needs 550.0 pt, its box has 540.0 pt: :name is told 530.0 pt, :sku takes 20.0 pt at least; " \
       "give :name a narrower width, or give the cells a smaller size or less padding", fit.message
@@ -211,6 +222,11 @@ class NativeBoxesTest < Minitest::Test
     assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :a is told 200.0 pt, :b is told 200.0 pt, :c is told 200.0 pt; " \
       "give :a, :b and :c narrower widths", three.message
     assert_equal "a table needs 540.004 pt, its box has 540.0 pt: :b is told 270.0 pt, :a is told 270.0 pt; give :b and :a narrower widths", hair.message
+    assert_equal "a table needs 540.000004 pt, its box has 540.0 pt: :b is told 270.0 pt, :a is told 270.0 pt; give :b and :a narrower widths", finer.message
+    assert_equal "a table needs 920.0 pt, its box has 540.0 pt: :name is set to 900.0 pt in the table's block, :city takes 20.0 pt at least; " \
+      "narrow :name in the table's block, or give the cells a smaller size or less padding", fit_in_block.message
+    assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :a is held at 400.0 pt by its min_width, :b is set to 200.0 pt in the table's block; " \
+      "lower the min_width of :a, or narrow :b in the table's block", fit_after_probe.message
   end
 
   def test_prawns_table_keeps_its_own_message_about_a_width_too_small
