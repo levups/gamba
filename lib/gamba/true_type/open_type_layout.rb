@@ -18,9 +18,11 @@ module Gamba
       SHAPING_FEATURES = ["liga", "kern"].freeze
       # Glyph indices are 16-bit: a coverage table naming more glyphs than that repeats or overlaps its ranges.
       MAXIMUM_COVERED_GLYPHS = 0x10000
-      # The glyphs all the coverage tables a font's features read may name together: a crafted table pointing many
-      # lookups or subtables at one large coverage would otherwise take hours to read.
+      # The glyphs all the coverage tables a font's features read may name together, plus a few per byte of its
+      # layout tables: a large font reads large tables, while a small crafted one pointing many lookups or subtables
+      # at one large coverage would otherwise take hours to read.
       COVERED_GLYPHS_BUDGET = 0x100000
+      COVERED_GLYPHS_PER_TABLE_BYTE = 4
 
       # Each character's glyph, single substitutions applied: the font's own map without them.
       attr_reader :glyph_by_code
@@ -28,7 +30,7 @@ module Gamba
       def initialize(file, features)
         @file = file
         @features = features.map(&:to_s)
-        @covered_glyphs_left = COVERED_GLYPHS_BUDGET
+        @covered_glyphs_left = COVERED_GLYPHS_BUDGET + (COVERED_GLYPHS_PER_TABLE_BYTE * ["GSUB", "GPOS"].sum { |tag| file.table(tag)&.bytesize.to_i })
         @glyph_by_code, @ligature_glyph_by_code, @substitute_by_ligature = read_single_substitutions
         @ligatures_by_first_glyph = read_ligatures
         @pair_lookups = read_pair_lookups
@@ -120,7 +122,8 @@ module Gamba
         lookup_indices.sort!
         # Lookup records naming the same lookup table are read once.
         lookup_indices.uniq! { |index| lookup_offset(table, index) }
-        first_ligature_lookup = feature_lookup_indices(table, "liga").min if @features.include?("liga")
+        # Single lookups between two ligature lookups, which no font we know of has, apply after all ligatures.
+        first_ligature_lookup = feature_lookup_indices(table, "liga").select { |index| lookup_type(table, index) == LIGATURE_SUBSTITUTION }.min if @features.include?("liga")
         before, after = lookup_indices.partition { |index| first_ligature_lookup.nil? || index < first_ligature_lookup }
         after_by_glyph = composed_substitutions(table, after)
         before_by_glyph = composed_substitutions(table, before)
@@ -248,14 +251,16 @@ module Gamba
         script_list, feature_list = table.unpack("@4 n2")
         feature_indices = default_language_features(table, script_list)
         feature_count = table.unpack1("@#{feature_list} n")
-        feature_indices.flat_map do |feature_index|
+        feature_indices.uniq.flat_map do |feature_index|
           next [] if feature_index >= feature_count
 
           tag, offset = table.unpack("@#{feature_list + 2 + (feature_index * 6)} a4 n")
           next [] unless tag == feature_tag
 
           feature = feature_list + offset
-          table.unpack("@#{feature + 4} n#{table.unpack1("@#{feature + 2} n")}")
+          lookup_count = table.unpack1("@#{feature + 2} n")
+          spend(lookup_count)
+          table.unpack("@#{feature + 4} n#{lookup_count}")
         end.uniq
       end
 
@@ -334,7 +339,7 @@ module Gamba
       # Counts glyphs read against the font's budget, raising once it is spent.
       def spend(glyphs)
         @covered_glyphs_left -= glyphs
-        raise Error, "Malformed font: its layout tables name more than #{COVERED_GLYPHS_BUDGET} glyphs" if @covered_glyphs_left.negative?
+        raise Error, "Malformed font: its layout tables name more glyphs than their size allows" if @covered_glyphs_left.negative?
       end
 
       def class_definition(table, offset)

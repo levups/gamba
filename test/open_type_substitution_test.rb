@@ -139,6 +139,17 @@ class OpenTypeSubstitutionTest < Minitest::Test
     end
   end
 
+  # Twenty extension lookups whose subtables, past the lookup list, each cover 60,000 glyphs: more than a small
+  # table may name, as large fonts' tables do.
+  def test_large_tables_may_name_as_many_glyphs_as_their_size_holds
+    count = 20
+    subtable = single_format1(delta: 1, glyphs: (1..60_000).to_a)
+    lookups = Array.new(count) { |index| [7, [[1, 1, (16 * count) + (index * subtable.bytesize) - (16 * index) - 8].pack("n2 N")]] }
+    layout = Gamba::TrueType::OpenTypeLayout.new(FakeFont.new(gsub({"smcp" => [*0...count]}, lookups) + (subtable * count), {65 => 1}, 40), %i[smcp])
+
+    assert_equal 21, layout.glyph_by_code[65]
+  end
+
   def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
     offsets = Array.new(200, 2 + (2 * 200))
     long_ligature = [1, 8, 1, 14].pack("n*") + coverage([1]) + [200, *offsets].pack("n*") + [9, 0xFFFF, *Array.new(0xFFFE, 2)].pack("n*")
