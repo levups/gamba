@@ -170,6 +170,7 @@ module Gamba
       def table(prawn, width)
         return @table if @table_width == width
 
+        @block_widths = []
         @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
         @made = nil
@@ -209,19 +210,20 @@ module Gamba
         elsif options.nil? then :fixed
         elsif options[:width].is_a?(Numeric) && (options[:width] - minimum).abs < Prawn::FLOAT_PRECISION then :told
         elsif options[:width] == :fit && options[:min_width] && (options[:min_width] - minimum).abs < Prawn::FLOAT_PRECISION then :min_width
-        elsif options[:width] == :fit then ((minimum - natural_width(column)).abs < Prawn::FLOAT_PRECISION) ? :content : :block
+        elsif options[:width] == :fit then @block_widths.include?(index) ? :block : :content
         else :block
         end
         [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
       end
 
-      # The width a column's widest cell asks for, as styled and padded, whatever width the block gave it.
-      def natural_width(column)
-        column.filter_map do |cell|
-          next if cell.colspan > 1 || cell.is_a?(Prawn::Table::Cell::SpanDummy)
-
-          cell.natural_content_width + cell.padding_left + cell.padding_right
-        end.max.to_f
+      # Runs the table's block, and notes the columns whose cells it gives a width of their own, in the probe or the
+      # table it sizes.
+      def styled_widths(table)
+        widths = -> { (0...table.column_length).map { |index| table.column(index).map { _1.instance_variable_get(:@width) } } }
+        before = widths.call
+        yield
+        after = widths.call
+        @block_widths |= before.each_index.reject { |index| before[index] == after[index] }
       end
 
       def column_need(kind, minimum)
@@ -269,7 +271,7 @@ module Gamba
               style_columns(table)
               mark_row_headers(table)
               style(table.row(0), @header) if @header
-              @styling&.call(table)
+              styled_widths(table) { @styling&.call(table) }
               check_faces(table)
             end
           end
