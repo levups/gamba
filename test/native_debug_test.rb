@@ -213,6 +213,17 @@ class NativeDebugTest < Minitest::Test
     rounded(drawn_rectangles(document)).each { assert_includes _1, [36.0, (756.0 - LINE_ADVANCE).round(3), 540.0, LINE_ADVANCE] }
   end
 
+  def test_what_is_added_after_a_render_is_outlined_at_the_next
+    document = Gamba.document(debug: true) { _1.text "Alice" }
+    document.to_s
+    document.page_break
+    document.text "Bob"
+    first_page, second_page = rounded(drawn_rectangles(document))
+
+    assert_equal 2, first_page.size
+    assert_equal [MARGIN, [36.0, (756.0 - LINE_ADVANCE).round(3), 540.0, LINE_ADVANCE]], second_page
+  end
+
   def test_debug_takes_true_or_false
     error = assert_raises(ArgumentError) { Gamba.document(debug: :yes) }
 

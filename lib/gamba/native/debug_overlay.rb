@@ -33,6 +33,7 @@ module Gamba
         @outlines = Hash.new { |outlines, page| outlines[page] = [] }.compare_by_identity
         @baselines = Hash.new { |baselines, page| baselines[page] = [] }.compare_by_identity
         @parts = []
+        @drawn_by_page = {}.compare_by_identity
       end
 
       # A box flowing from the cursor: outlined on each page it is on, from where it starts, or the top of its room,
@@ -88,14 +89,19 @@ module Gamba
         end
       end
 
-      # Drawn once, over what each page holds, as artifacts in a tagged document.
+      # Drawn over what each page holds, as artifacts in a tagged document. Rendered again, the document gets only
+      # what was added since: a dynamic band outlines itself again, at the same place.
       def draw
-        return if @drawn
-
-        @drawn = true
         (1..@prawn.page_count).each do |page_number|
           @prawn.go_to_page(page_number)
-          @prawn.tag_artifact { @prawn.canvas { draw_page(@prawn.page) } }
+          page = @prawn.page
+          drawn_outlines, drawn_baselines = @drawn_by_page[page]
+          outlines = @outlines[page] - drawn_outlines.to_a
+          baselines = @baselines[page] - drawn_baselines.to_a
+          next if drawn_outlines && outlines.empty? && baselines.empty?
+
+          @prawn.tag_artifact { @prawn.canvas { draw_page(outlines, baselines, margins: drawn_outlines.nil?) } }
+          @drawn_by_page[page] = [@outlines[page].dup, @baselines[page].dup]
         end
       end
 
@@ -129,15 +135,15 @@ module Gamba
         @prawn.page.content_stream.bytesize
       end
 
-      def draw_page(page)
+      def draw_page(outlines, baselines, margins:)
         @prawn.save_graphics_state do
           @prawn.line_width = LINE_WIDTH
-          draw_margins
+          draw_margins if margins
           @prawn.stroke_color = BOX_COLOR
-          @outlines[page].each { |left, top, width, height| @prawn.stroke_rectangle([left, top], width, height) }
+          outlines.each { |left, top, width, height| @prawn.stroke_rectangle([left, top], width, height) }
           @prawn.line_width = BASELINE_WIDTH
           @prawn.stroke_color = BASELINE_COLOR
-          @baselines[page].each { |x, y, width| @prawn.stroke_horizontal_line(x, x + width, at: y) }
+          baselines.each { |x, y, width| @prawn.stroke_horizontal_line(x, x + width, at: y) }
         end
       end
 
