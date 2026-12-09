@@ -181,13 +181,21 @@ module Gamba
       def start_part(top)
         @top = top
         @offset = @document.page.content_stream.bytesize
+        @annotation_count = annotation_count
         @graphic_state = @document.graphic_state.dup
       end
 
+      # A part holding only form fields adds annotations to its page, no content.
       def end_part(bottom, skip_empty: false)
-        return if skip_empty && @document.page.content_stream.bytesize == @offset
+        return if skip_empty && @document.page.content_stream.bytesize == @offset && annotation_count == @annotation_count
 
         @stack.decorate_beneath(@document, @offset, @graphic_state, @left, @top, @box_width, @top - bottom)
+      end
+
+      private
+
+      def annotation_count
+        @document.page.dictionary.data[:Annots]&.size.to_i
       end
     end
 
@@ -1207,6 +1215,14 @@ module Gamba
       # Its size, unless told: in a row it takes no more.
       def width
         super || @height
+      end
+
+      private
+
+      def measure(prawn, width)
+        raise Prawn::Errors::CannotFit, "#{description} is #{@height} pt wide, its box #{width.round(1)} pt: give it more room, or a smaller size" if width < @height - FIT_TOLERANCE_POINTS
+
+        super
       end
     end
 

@@ -115,8 +115,14 @@ module Gamba
     def fill_text(field, value)
       flags = field[:Ff].to_i
       text = value.to_s
-      field[:dictionary][:V] = @appearances.string(text)
-      shown = flags.anybits?(Forms::PASSWORD) ? "*" * text.length : text
+      password = flags.anybits?(Forms::PASSWORD)
+      # A password is drawn as asterisks and never stored (ISO 32000-1 §12.7.4.3, Table 228), as text_field does.
+      if password
+        field[:dictionary].delete(:V)
+      else
+        field[:dictionary][:V] = @appearances.string(text)
+      end
+      shown = password ? "*" * text.length : text
       max_length = value_of(field[:MaxLen])
       # A crafted file's MaxLen may be anything: the value is then drawn on one line, not in cells.
       cells = max_length if flags.anybits?(Forms::COMB) && max_length.is_a?(Integer) && max_length.positive?

@@ -1017,7 +1017,7 @@ end
 document.choice_field "country", options: %w[France Belgique], width: 150
 ```
 
-`Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
+`Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, a password as asterisks and not stored, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
 
 ```ruby
 Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true, flatten: true)

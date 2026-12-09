@@ -291,6 +291,35 @@ class FormsTest < Minitest::Test
     assert_equal 1, qpdf_objects(document.to_s).values.count { _1.dig("value", "/FT") == "/Btn" }
   end
 
+  def test_a_native_field_joins_only_the_field_its_name_was_first_given
+    document = Gamba.document
+    document.prawn.radio_buttons "name", buttons: {"a" => [0, 700]}
+    document.prawn.text_field "name", at: [0, 650], width: 100, height: 20
+
+    assert_raises(ArgumentError) { document.text_field "name" }
+  end
+
+  def test_a_square_field_in_a_narrower_box_cannot_fit
+    assert_raises(Prawn::Errors::CannotFit) { Gamba.document.grid(columns: 60) { |grid| 60.times { grid.check_box "agree#{_1}" } } }
+  end
+
+  def test_a_decorated_stack_of_fields_is_decorated_on_each_page
+    document = Gamba.document do |yielded|
+      yielded.stack(border_width: 1, padding: 4, gap: 4) { |stack| 40.times { stack.text_field "field#{_1}" } }
+    end
+    pages = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.to_s), "-").first.b.scan(/^%% Contents for page \d+\n.*?endstream/m)
+
+    assert_equal [true] * 2, pages.map { _1.include?(" re") }
+  end
+
+  def test_fill_never_stores_a_password
+    form = Prawn::Document.new { text_field "pin", at: [0, 700], width: 100, height: 20, password: true }.render
+    filled = Gamba.fill(form, "pin" => "1234")
+
+    assert_nil acro_form_fields(filled).first["value"]
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b, "1234"
+  end
+
   def test_a_native_field_left_no_width_in_its_row_cannot_fit
     document = Gamba.document
 

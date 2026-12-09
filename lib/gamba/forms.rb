@@ -174,11 +174,12 @@ module Gamba
       widget = form_widget(corner, width, height, **field)
       appearance = yield(width, height)
       widget.data[:AP] = {N: appearance}
-      settings_by_name[name] ||= settings
+      settings_by_name[name] = settings unless form_fields.key?(name)
       add_to_form(name, widget)
     end
 
-    # What each field was first written with, its widget's settings included, for those written again to match.
+    # What each field of form_fields was written with, its widget's settings included, for those joining it to match:
+    # none for radio buttons.
     def settings_by_name
       @settings_by_name ||= {}
     end
