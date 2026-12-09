@@ -115,18 +115,21 @@ module Gamba
           indices = feature_lookup_indices(table, tag)
           (indices.all? { |index| lookup_type(table, index) == SINGLE_SUBSTITUTION }) ? indices : []
         end
-        lookup_indices.uniq!
         lookup_indices.sort!
-        # Lookup records naming the same lookup table, or a lookup naming one subtable twice, are read once.
+        # Lookup records naming the same lookup table are read once.
         lookup_indices.uniq! { |index| lookup_offset(table, index) }
-        substitutions = lookup_indices.filter_map { |index| single_substitutions(table, index).then { _1 unless _1.empty? } }
-        return glyph_by_code if substitutions.empty?
+        # Composed from the last lookup back, so each character's glyph takes one fetch however many lookups apply.
+        final_by_glyph = {}
+        lookup_indices.reverse_each do |index|
+          final_by_glyph.merge!(single_substitutions(table, index).transform_values { |glyph| final_by_glyph.fetch(glyph, glyph) })
+        end
+        return glyph_by_code if final_by_glyph.empty?
 
         glyph_count = @file.glyph_count
         substituted = glyph_by_code.transform_values do |glyph|
           next glyph if glyph.zero?
 
-          substitutions.each { |substitution| glyph = substitution.fetch(glyph, glyph) }
+          glyph = final_by_glyph.fetch(glyph, glyph)
           (glyph < glyph_count) ? glyph : 0
         end
         substituted.default = glyph_by_code.default

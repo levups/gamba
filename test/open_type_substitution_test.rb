@@ -2,7 +2,6 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
-require "tempfile"
 require "timeout"
 
 # Features that swap one glyph for another (GSUB lookup type 1): tabular figures, small capitals. The fixtures are
@@ -170,11 +169,8 @@ class OpenTypeSubstitutionTest < Minitest::Test
   end
 
   def extracted_text(pdf)
-    Tempfile.create(["substitution", ".pdf"]) do |file|
-      file.binmode
-      file.write(pdf)
-      file.flush
-      Oracle.mutool("draw", "-F", "txt", "-o", "-", file.path).force_encoding(Encoding::UTF_8).strip
+    Gamba::PdfCheck.with_path(pdf) do |path|
+      Oracle.mutool("draw", "-F", "txt", "-o", "-", path).force_encoding(Encoding::UTF_8).strip
     end
   end
 end
