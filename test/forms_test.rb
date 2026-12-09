@@ -90,6 +90,19 @@ class FormsTest < Minitest::Test
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.fill(form, "name" => "Ελένη") }
   end
 
+  # Names in PDFDocEncoding read as they mean; the bytes it leaves undefined keep two names apart.
+  def test_fill_reads_field_names_in_pdf_doc_encoding
+    form = Prawn::Document.new do
+      {"\x92 mark" => 700, "a\x7F" => 650, "a\xAD" => 600}.each_with_index do |(name, y), index|
+        widget = text_field "field#{index}", at: [0, y], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new(name.b)
+      end
+    end.render
+    filled = Gamba.fill(form, "™ mark" => "alice", "a\u007F" => "bob", "a­" => "carol")
+
+    assert_equal %w[u:alice u:bob u:carol], acro_form_fields(filled).map { _1["value"] }.sort
+  end
+
   def test_combined_forms_keep_their_fields_renamed_where_two_share_a_name
     alice = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, value: "Alice" }.render
     bob = Prawn::Document.new do

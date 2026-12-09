@@ -271,8 +271,8 @@ quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks 
 and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
 goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
 `name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
-file stays tagged; what sat on pages left out goes. When every source is PDF/UA, so is the merged file, titled as the
-first source.
+file stays tagged; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once
+and in order, so is the merged file, titled as the first source; pages picked or split stay tagged but claim nothing.
 
 ## Files your users send
 
@@ -936,7 +936,7 @@ With `page_size`, a name such as `"A4"` or `[width, height]` in points, each pag
 | `rotate` | A clockwise turn in degrees, a multiple of 90: `90`, `180`, `270`, or `-90` for a counterclockwise one |
 | `outline` | A title the source’s bookmarks go under |
 
-What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so tagged files combine into a tagged file; what sat on pages left out goes. When every source is PDF/UA, so is the combined file, titled as the first source; PDF/A is not carried over.
+What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so tagged files combine into a tagged file; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once and in order, so is the combined file, titled as the first source: picking pages can break what PDF/UA asks of tables, lists and headings, so pages picked or split stay tagged but claim nothing. PDF/A is not carried over.
 
 `Gamba.split` cuts a PDF into parts of `every` pages, 1 by default, the last one shorter, each written as `Gamba.combine` writes it. `Gamba.page_count` counts the pages of a PDF.
 

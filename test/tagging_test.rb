@@ -554,13 +554,25 @@ class TaggingTest < Minitest::Test
   def test_combined_pdf_ua_documents_pass_pdf_ua_1_titled_as_the_first
     linked = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "carol"}))
     linked.text [{text: "carol's page", link: "https://example.com/carol"}]
-    sources = [tagged_pages("Alice’s report & notes", 2), {pdf: tagged_pages("bob", 3, lang: "fr"), pages: [3, 1]}, linked.to_s]
+    sources = [tagged_pages("Alice’s report & notes", 2), {pdf: tagged_pages("bob", 3, lang: "fr"), rotate: 90}, linked.to_s]
     combined = Gamba.combine(sources)
     reader = PdfObjects.new(combined)
 
-    assert_valid "ua1", combined
     assert_equal "u:Alice’s report & notes", reader.info["/Title"]
     assert_includes reader.metadata, "<rdf:li xml:lang=\"x-default\">Alice’s report &amp; notes</rdf:li>"
+    assert_valid "ua1", combined
+  end
+
+  # Pages picked prune and reorder the structure, which can break what PDF/UA asks of tables, lists and headings.
+  def test_pages_picked_or_split_stay_tagged_but_claim_nothing
+    pdf = tagged_pages("alice", 2)
+    [Gamba.combine([{pdf:, pages: [1]}]), Gamba.combine([{pdf:, pages: [2, 1]}]), *Gamba.split(pdf)].each do |part|
+      reader = PdfObjects.new(part)
+
+      assert_nil reader.info["/Title"]
+      refute_empty reader.value(reader.catalog["/StructTreeRoot"])["/K"]
+    end
+    assert_equal "u:alice", PdfObjects.new(Gamba.combine([{pdf:, pages: [1, 2]}])).info["/Title"]
   end
 
   def test_an_untagged_source_or_one_claiming_no_pdf_ua_leaves_the_combined_file_claiming_nothing
@@ -624,8 +636,10 @@ class TaggingTest < Minitest::Test
     dc_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li>&e9;</rdf:li></rdf:Alt></dc:title>)
     bomb = xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{dc_title}</rdf:Description>"))
       .sub("<x:xmpmeta", %(<!DOCTYPE x:xmpmeta [<!ENTITY e0 "alice">#{entities}]><x:xmpmeta))
+    long_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li>#{"&amp;" * 10_300}</rdf:li></rdf:Alt></dc:title>)
     sources = {
       "nested 10,000 deep" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: deep),
+      "a title expanding too far" => custom_role_pdf(:P, "alice", xmp: xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{long_title}</rdf:Description>"))),
       "an entity bomb" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: bomb),
       "an unsupported filter" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), metadata: {Filter: :ASCIIHexDecode}),
       "damaged Flate" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: "http://www.aiim.org/pdfua/ns/id/ damaged", metadata: {Filter: :FlateDecode})
@@ -637,25 +651,27 @@ class TaggingTest < Minitest::Test
   end
 
   def test_a_structure_not_carried_over_whole_claims_nothing
-    source = ->(**tree) { custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), tree:) }
+    source = ->(role = :P, **options) { custom_role_pdf(role, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), **options) }
     titled = ->(*sources) { PdfObjects.new(Gamba.combine(sources)).info["/Title"] }
 
     assert_equal "u:alice", titled.call(source.call, source.call)
     assert_nil titled.call({pdf: source.call, pages: [1, 1]})
-    assert_nil titled.call(source.call(ClassMap: {Wide: {O: :Layout, Width: 400}}))
-    assert_nil titled.call(source.call(IDTree: {Names: [PDF::Core::LiteralString.new("TH_1"), {}]}))
+    assert_nil titled.call(source.call(tree: {ClassMap: {Wide: {O: :Layout, Width: 400}}}))
+    assert_nil titled.call(source.call(tree: {IDTree: {Names: [PDF::Core::LiteralString.new("TH_1"), {}]}}))
+    assert_nil titled.call(source.call(:H), source.call(:H1))
+    # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
+    assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))
   end
 
-  def test_parts_whose_headings_skip_a_level_claim_nothing
-    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "report"}))
-    document.text "Report", role: :h1
-    document.page_break
-    document.text "Details", role: :h2
-    document.text "A paragraph."
-    first, second = Gamba.split(document.to_s).map { PdfObjects.new(_1).info["/Title"] }
+  # ISO 32000-1 §14.7.2: an element's kids, the root's included, are an array, direct or indirect, or a single kid.
+  def test_a_structure_whose_kids_are_one_element_or_an_indirect_array_comes_over_whole
+    kids = ->(element, pdf) { pdf.ref!(Type: :StructElem, S: :Document, K: pdf.ref!([element])) }
+    reader = PdfObjects.new(Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), kids:)]))
+    document = reader.value(reader.value(reader.catalog["/StructTreeRoot"])["/K"].first)
 
-    assert_equal "u:report", first
-    assert_nil second
+    assert_equal "/Document", document["/S"]
+    assert_equal ["/Note"], document["/K"].map { reader.value(_1)["/S"] }
+    assert_equal "u:alice", reader.info["/Title"]
   end
 
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
@@ -699,8 +715,8 @@ class TaggingTest < Minitest::Test
   end
 
   # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given, with the XMP
-  # packet given as its metadata.
-  def custom_role_pdf(role, text, info: {}, xmp: nil, metadata: {}, tree: {})
+  # packet given as its metadata; kids gives the root's kids from that element, parents the parent tree's numbers.
+  def custom_role_pdf(role, text, info: {}, xmp: nil, metadata: {}, tree: {}, kids: ->(element, _pdf) { [element] }, parents: ->(element) { [0, [element]] })
     Prawn::Document.new(info:) do |pdf|
       pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML, **metadata}, xmp.b) if xmp
       pdf.add_content "/Note <</MCID 0>> BDC"
@@ -709,7 +725,7 @@ class TaggingTest < Minitest::Test
       page = pdf.state.page.dictionary
       root = pdf.ref!(Type: :StructTreeRoot, RoleMap: {Note: role})
       element = pdf.ref!(Type: :StructElem, S: :Note, P: root, Pg: page, K: 0)
-      root.data.update(K: [element], ParentTree: pdf.ref!(Nums: [0, [element]]), ParentTreeNextKey: 1, **tree)
+      root.data.update(K: kids.call(element, pdf), ParentTree: pdf.ref!(Nums: parents.call(element)), ParentTreeNextKey: 1, **tree)
       page.data[:StructParents] = 0
       pdf.instance_variable_get(:@root).data.update(StructTreeRoot: root, MarkInfo: {Marked: true}) # the catalog
     end.render
