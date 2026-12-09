@@ -22,7 +22,8 @@ LIB_DIRECTORY = File.expand_path("../lib", __dir__)
 def measure(directory, merge)
   require "gamba"
   labels = Dir[File.join(directory, "*.pdf")].sort.map { File.binread(_1) }
-  return puts(JSON.generate(labels: labels.size)) unless merge
+  yjit = defined?(RubyVM::YJIT) ? RubyVM::YJIT.enabled? : false
+  return puts(JSON.generate(yjit:, labels: labels.size)) unless merge
 
   pdf = Gamba.combine(labels)
   GC.start
@@ -34,7 +35,7 @@ def measure(directory, merge)
     Gamba.combine(labels)
     Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
   end
-  puts JSON.generate(median_milliseconds: Measurement.median(durations.map { _1 * 1000 }).round(1), allocations:, bytes: pdf.bytesize)
+  puts JSON.generate(yjit:, median_milliseconds: Measurement.median(durations.map { _1 * 1000 }).round(1), allocations:, bytes: pdf.bytesize)
 end
 
 def write_labels(directory)
@@ -57,11 +58,16 @@ def write_labels(directory)
 end
 
 def run(directory, jit, mode)
-  command = [*Measurement::TIME_COMMAND, RbConfig.ruby, *jit, "-I", LIB_DIRECTORY, __FILE__, mode, directory]
+  command = [*Measurement::TIME_COMMAND, RbConfig.ruby, jit, "-I", LIB_DIRECTORY, __FILE__, mode, directory]
   output, report, status = Open3.capture3(*command)
   abort "#{command.join(" ")} failed (#{status}):\n#{report.scrub}" unless status.success?
 
-  JSON.parse(output.lines.last, symbolize_names: true).merge(peak_memory_megabytes: Measurement.peak_memory_megabytes(report))
+  measures = JSON.parse(output.lines.last, symbolize_names: true)
+  # A Ruby built without YJIT only warns on --yjit and runs the interpreter: its numbers would pass for YJIT's.
+  if measures.delete(:yjit) != (jit == "--yjit")
+    abort "#{command.join(" ")} did not run #{jit}: build Ruby with YJIT to measure it"
+  end
+  measures.merge(peak_memory_megabytes: Measurement.peak_memory_megabytes(report))
 end
 
 if %w[--merge --read].include?(ARGV.first)
@@ -71,14 +77,13 @@ end
 
 abort "Peak memory needs #{Measurement::TIME_COMMAND.first}" unless File.executable?(Measurement::TIME_COMMAND.first)
 abort "Prawn's data is missing: bundle exec rake corpus:fetch" unless File.directory?(DATA_DIRECTORY)
-# A Ruby built without YJIT only warns on --yjit and runs the interpreter: its numbers would pass for YJIT's.
-abort "#{RUBY_DESCRIPTION} was built without YJIT: build Ruby with YJIT to measure it" unless defined?(RubyVM::YJIT)
 
 Dir.mktmpdir("gamba-combine-bench") do |directory|
   write_labels(directory)
   label_bytes = Dir[File.join(directory, "*.pdf")].sum { File.size(_1) }
   puts "#{LABELS} labels, #{label_bytes} bytes, #{RUBY_DESCRIPTION}"
-  {"no JIT" => [], "YJIT" => ["--yjit"]}.each do |name, jit|
+  # --disable-yjit, as RUBY_YJIT_ENABLE or RUBYOPT would turn YJIT on in the row without JIT.
+  {"no JIT" => "--disable-yjit", "YJIT" => "--yjit"}.each do |name, jit|
     merges = []
     reads = []
     # Merging and reading take turns, so that a slower moment of the machine falls on both.
