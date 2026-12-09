@@ -60,6 +60,53 @@ class ParagraphJustificationTest < Minitest::Test
     end
   end
 
+  def test_a_paragraph_wrapped_line_by_line_stays_so_across_pages
+    text = "Alice opened #{"x" * 60} and then #{ALICE * 3}"
+    tall = lines_of(Prawn::Document.new(page_size: [300, 8000], margin: 50) { text text, align: :justify, justify: :paragraph }.render)
+    paged = lines_of(Prawn::Document.new(page_size: [300, 300], margin: 50) { text text, align: :justify, justify: :paragraph }.render)
+
+    assert_operator paged.size, :>, 2
+    assert_equal tall.flatten, paged.flatten
+  end
+
+  def test_a_word_hyphenated_over_several_lines_leaves_its_paragraph_planned
+    once = "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do."
+    text = "#{once} Alice thought of internationalization and incomprehensibilities. #{once}"
+    narrow = ->(**options) { lines_of(Prawn::Document.new { bounding_box([0, cursor], width: 102) { text text, align: :justify, hyphenate: "en", **options } }.render) }
+
+    refute_equal narrow.call, narrow.call(justify: :paragraph)
+  end
+
+  def test_a_text_as_wide_as_its_box_stays_on_one_line
+    native = Gamba.document { |document| document.stack { |stack| stack.text "Alice was here", width: :fit, align: :justify, justify: :paragraph } }
+    pdf = Prawn::Document.new
+    pdf.text_box "Alice opened the door", at: [0, 700], width: pdf.width_of("Alice opened the door"), align: :justify, justify: :paragraph
+
+    assert_equal [["Alice was here"]], lines_of(native.to_s)
+    assert_equal [["Alice opened the door"]], lines_of(pdf.render)
+  end
+
+  def test_a_colored_paragraph_breaks_across_pages_as_an_uncolored_one
+    spans = ->(color) { [{text: "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 4, size: 3}, {text: ALICE * 2}].map { _1.merge(color:) } }
+    [150, 153, 180, 321].each do |height|
+      paged = ->(color) { lines_of(Gamba.document(page_size: [280, height], margin: 40) { _1.text spans.call(color), align: :justify, justify: :paragraph }.to_s) }
+
+      assert_equal paged.call(nil), paged.call("aa0000"), height
+    end
+  end
+
+  def test_a_text_in_a_fallback_font_is_planned
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Gamba.last_resort_font = Pathname.new(FONT)
+    text = "Alice saw the arrow → on the bank. #{ALICE}"
+    planned = Gamba.document { _1.text text, align: :justify, justify: :paragraph }.to_s
+
+    assert_includes Gamba::PdfCheck.text_lines(planned).first.join(" "), "→"
+  ensure
+    Gamba.last_resort_font = nil
+  end
+
   def test_no_space_shrinks_below_nothing_on_a_line_in_several_sizes
     spans = Array.new(40) { |index| (index % 6 == 0) ? "word<font size='150'> </font>" : "<font size='3'>ab cd</font> " }.join
     smallest_space = Prawn::Document.new.font.compute_width_of(" ", size: 3)

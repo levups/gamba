@@ -166,8 +166,19 @@ module Gamba
 
             word = @word_prefix + segment
             word_width = width_of(word)
+            if @word_width_limit && word_width > @word_width_limit
+              # Measuring a paragraph: a word wider than a line breaks at one of its soft hyphens all the same, so it
+              # is measured again from the last one, which also keeps the words measured no longer than a line.
+              return false if @word_prefix.empty?
+
+              @word_start_width = @accumulated_width
+              @word_prefix = +""
+              word = segment
+              word_width = width_of(word)
+              return false if word_width > @word_width_limit
+            end
             @fit_width = @word_start_width + word_width
-            return false unless @fit_width <= @width && !(@word_width_limit && word_width > @word_width_limit)
+            return false unless @fit_width <= @width
 
             soft_hyphen = breaks.soft_hyphen
             if soft_hyphen && segment.end_with?(soft_hyphen)

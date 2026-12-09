@@ -77,7 +77,7 @@ module Gamba
               paragraph = unconsumed_paragraph
               kept_key, kept_lines = @document.send(:kept_paragraph_plan)
               @planned_lines = (kept_lines.dup if kept_key && kept_key == paragraph_plan_key(paragraph)) ||
-                Paragraph.lines(document: @document, fragments: paragraph, width: available_width, kerning: @kerning, hyphenated: !@hyphenation.nil?) || []
+                Paragraph.lines(document: @document, arranger: @arranger, fragments: paragraph, width: available_width, kerning: @kerning, hyphenated: !@hyphenation.nil?) || []
               @paragraph_consumed = 0
               @paragraph_length = visible_length(paragraph)
             end
@@ -96,7 +96,8 @@ module Gamba
           # the plan when it is given the rest of the paragraph, rather than measure it all again on every page. The
           # rest starts past the printed lines by the white space the line that did not fit dropped at its start.
           def keep_paragraph_plan
-            return if @planned_lines.nil? || @planned_lines.empty? || @arranger.finished?
+            # An empty plan is kept too: a paragraph wrapped line by line goes on so, and a last line needs none.
+            return if @planned_lines.nil? || @arranger.finished?
 
             paragraph = unconsumed_paragraph
             rest_start = @paragraph_length - visible_length(paragraph)
@@ -112,12 +113,15 @@ module Gamba
             fragments.sum { LineWrap.visible_length(_1[:text]) }
           end
 
-          # What the widths of a paragraph's words depend on, besides the text and formats of its fragments, which are
-          # compared without their soft hyphens: the next box hyphenates again the line this one gave back whole.
+          # The formats a fragment's width depends on. Colors, links and callbacks do not: a dry run drops colors.
+          MEASURED_FORMATS = %i[font size styles character_spacing direction exclude_trailing_white_space].freeze
+
+          # What the widths of a paragraph's words depend on: its fragments' text, compared without soft hyphens since
+          # the next box hyphenates again the line this one gave back whole, and their measured formats.
           def paragraph_plan_key(paragraph)
             fragments = paragraph.map do |fragment|
               soft_hyphen = LineWrap::BREAKS_BY_ENCODING[fragment[:text].encoding].soft_hyphen
-              fragment.except(:normalized_soft_hyphen).merge(text: soft_hyphen ? fragment[:text].delete(soft_hyphen) : fragment[:text])
+              fragment.slice(*MEASURED_FORMATS).merge(text: soft_hyphen ? fragment[:text].delete(soft_hyphen) : fragment[:text])
             end
             [available_width, @kerning, @hyphenation, @document.font, @document.font_size, @document.character_spacing, fragments]
           end

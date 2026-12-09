@@ -32,9 +32,10 @@ module Gamba
           # its spaces shrunk as far as they may: the wrapper measures a word broken at a soft hyphen afresh on the next
           # line, without the kerning across the break, so a line can come out a little wider than planned. nil when one
           # of its words is wider than a line: it is wrapped line by line, which breaks that word. Measuring stops at
-          # such a word, which the wrapper would measure again with each of its syllables.
-          def self.lines(document:, fragments:, width:, kerning:, hyphenated:)
-            arranger = Arranger.new(document, kerning:)
+          # such a word, which the wrapper would measure again with each of its syllables. The arranger is the box's own,
+          # cloned with the fonts it falls back to.
+          def self.lines(document:, arranger:, fragments:, width:, kerning:, hyphenated:)
+            arranger = arranger.clone
             arranger.format_array = fragments
             segments = []
             LineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:, segments:,
@@ -135,7 +136,8 @@ module Gamba
           # when it does not fit.
           def line_badness(start, line_end, width, last_line)
             slack = width - (line_end.end_width - start.start_width)
-            return (slack < FIT_MARGIN_POINTS) ? nil : 0 if last_line
+            # The last line is wrapped at the box's width, by the wrapper, which takes a line exactly as wide.
+            return (slack < -FIT_MARGIN_POINTS) ? nil : 0 if last_line
 
             if slack.negative?
               shrink = shrink(start, line_end)
