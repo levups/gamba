@@ -1735,7 +1735,7 @@ end
 
 #### `document.barcode(data, **options)` `container.barcode(data, **options)`
 
-A linear barcode drawn as vectors: Code 128 unless told, EAN-13, EAN-8, Code 39 or ITF-14. A check digit left out is added, and one given is checked. [More in the guide](https://levups.github.io/gamba/guide.html#barcodes).
+A linear barcode drawn as vectors, its `type` always given: `:code128`, `:ean13`, `:ean8`, `:code39` or `:itf14`. A check digit left out is added, and one given is checked. [More in the guide](https://levups.github.io/gamba/guide.html#barcodes).
 
 Options
 

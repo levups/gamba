@@ -331,8 +331,9 @@
       methods: ["Gamba::Document#barcode", "Gamba::Layout::Container#barcode"]
       alt: "An EAN-13 barcode with 4006381333931 under its bars"
       text: >-
-        A linear barcode drawn as vectors: Code 128 unless told, EAN-13, EAN-8, Code 39 or ITF-14. A check digit
-        left out is added, and one given is checked.
+        A linear barcode drawn as vectors, its <code>type</code> always given: <code>:code128</code>,
+        <code>:ean13</code>, <code>:ean8</code>, <code>:code39</code> or <code>:itf14</code>. A check digit left out
+        is added, and one given is checked.
       options: {Options: Gamba::Layout::Barcode::OPTIONS}
       example: |
         document.barcode "4006381333931", type: :ean13, height: 40, text: true

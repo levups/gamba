@@ -51,8 +51,12 @@ class ReferenceDocs
 
     def size
       _reference, page = reader.pages.first
-      left, bottom, right, top = reader.resolve(page[:MediaBox]).map { reader.resolve(_1) }
+      left, bottom, right, top = reader.resolve(page[:MediaBox]).map { reader.resolve(_1).to_f }
       [(right - left).round, (top - bottom).round]
+    end
+
+    def page_count
+      reader.pages.size
     end
 
     private
@@ -88,11 +92,11 @@ class ReferenceDocs
       end
     end
 
-    # A JPEG is embedded as it is: only Flate is decoded.
+    # A JPEG is embedded as it is: only Flate is decoded. Past the reader's decoding limit it raises rather than
+    # digest compressed bytes, which vary with the zlib Ruby is built with.
     def stream_bytes(stream)
-      reader.decoded(stream)
-    rescue Prawn::Errors::MalformedPDF
-      stream.data
+      flate_only = (Array(reader.resolve(stream.dictionary[:Filter])) - [Gamba::PDF::Core::Reader::FLATE]).empty?
+      flate_only ? reader.decoded(stream) : stream.data
     end
   end
 
@@ -285,6 +289,9 @@ class ReferenceDocs
   def example(entry)
     code = entry.fetch("example")
     example = Example.new(entry.fetch("id"), code, run(code, entry), entry.fetch("pages", 1))
+    unless example.page_count == example.pages
+      raise ArgumentError, "script/reference.yml, #{example.id}: its example draws #{example.page_count} pages, give pages: #{example.page_count}"
+    end
     @examples << example
     width, height = example.size
     images = example.image_names.each_with_index.map do |name, index|
