@@ -36,10 +36,9 @@ class NativeBreaksTest < Minitest::Test
   # Ten lines fit each page. The rest of this paragraph is ten lines as wrapped on the first page, but the line cut
   # there comes back without its soft hyphen and wraps in three: the next page breaks it again.
   def test_a_paragraph_whose_rest_wraps_longer_on_the_next_page_stays_within_its_margins
-    lines = [*(1..10).map { "line #{_1}" }, "sit amet\u00ADconsectetur elit", *(13..20).map { "line #{_1}" }]
-    pdf = Gamba.document(page_size: [300, 200], margin: 27.5) { |document| document.stack { _1.text lines.join("\n"), width: 90 } }.to_s
+    text = [paragraph(10), "sit amet\u00ADconsectetur elit", *(13..20).map { "line #{_1}" }].join("\n")
 
-    assert_equal [10, 10, 1], pages(pdf).map { |page| page.map(&:last).uniq.size }
+    assert_equal [10, 10, 1], lines_by_page(page_size: [300, 200], margin: 27.5) { |document| document.stack { _1.text text, width: 90 } }
   end
 
   def test_rules_apply_to_text_in_stacks_and_can_come_from_a_style
@@ -296,8 +295,8 @@ class NativeBreaksTest < Minitest::Test
     document
   end
 
-  def lines_by_page(&)
-    pages(Gamba.document(&).to_s).map { |page| page.map(&:last).uniq.size }.map { _1.zero? ? [] : _1 }
+  def lines_by_page(**options, &)
+    pages(Gamba.document(**options, &).to_s).map { |page| page.map(&:last).uniq.size }.map { _1.zero? ? [] : _1 }
   end
 
   def texts_by_page(&)
