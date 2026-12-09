@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "support/pdf_objects"
 require "gamba/prawn"
-require "open3"
-require "tempfile"
 
 # debug: true draws the margins, the outline of every box and the baselines of text over each page, and moves
 # nothing.
@@ -82,9 +81,7 @@ class NativeDebugTest < Minitest::Test
       end
     end
 
-    drawn_rectangles(document).each do |rectangles|
-      rectangles.each { |_left, bottom, _width, height| assert(height >= 0 && bottom >= 36 - 0.001, rectangles.inspect) }
-    end
+    assert_outlines_above_the_bottom_margin(document)
   end
 
   # The space below a last line that just fits runs past the bottom margin: the outline stops at the margin. The
@@ -103,12 +100,8 @@ class NativeDebugTest < Minitest::Test
       end
     ]
 
-    documents.each do |document|
-      drawn_rectangles(document).each do |rectangles|
-        rectangles.each { |_left, bottom, _width, height| assert(height >= 0 && bottom >= 36 - 0.001, rectangles.inspect) }
-      end
-    end
-    assert_equal [36.0, 36.0, 540.0, 720.0], rounded(drawn_rectangles(documents.first)).first[1]
+    documents.each { assert_outlines_above_the_bottom_margin(_1) }
+    assert_equal MARGIN, rounded(drawn_rectangles(documents.first)).first[1]
   end
 
   def test_boxes_kept_with_the_next_are_outlined_and_not_the_group_gamba_makes_of_them
@@ -153,7 +146,7 @@ class NativeDebugTest < Minitest::Test
       yielded.text "Report", role: :h1
     end
     document.to_s
-    rendered_again = uncompressed(document.to_s)
+    rendered_again = page_contents(document.to_s).join
 
     assert_equal 1, rendered_again.scan("0.6 0.6 0.6 SCN").size
     assert_match(%r{/Artifact BMC\n.*re\n.*EMC}m, rendered_again)
@@ -186,20 +179,22 @@ class NativeDebugTest < Minitest::Test
 
   # What each page draws from the margins' grey on, which the overlay starts with.
   def overlay(document)
-    pages = uncompressed(document.is_a?(Prawn::Document) ? document.render : document.to_s).split(/^%% Contents for page \d+$/).drop(1)
-    pages.map { |page| yield(page[/stream\n(.*?)endstream/m, 1].split("0.6 0.6 0.6 SCN\n").last) }
+    page_contents(document.is_a?(Prawn::Document) ? document.render : document.to_s).map { |content| yield(content.split("0.6 0.6 0.6 SCN\n").last) }
+  end
+
+  def page_contents(pdf)
+    objects = PdfObjects.new(pdf)
+    objects.pages.map { objects.content(_1) }
   end
 
   def rounded(pages)
     pages.map { |rectangles| rectangles.map { |rectangle| rectangle.map { _1.round(3) } } }
   end
 
-  def uncompressed(pdf)
-    Tempfile.create(["debug", ".pdf"]) do |file|
-      file.binmode
-      file.write(pdf)
-      file.close
-      Open3.capture2("qpdf", "--qdf", "--object-streams=disable", file.path, "-").first.b
+  # Every outline on every page is of positive height and above the bottom margin.
+  def assert_outlines_above_the_bottom_margin(document)
+    drawn_rectangles(document).each do |rectangles|
+      rectangles.each { |_left, bottom, _width, height| assert(height >= 0 && bottom >= 36 - 0.001, rectangles.inspect) }
     end
   end
 end

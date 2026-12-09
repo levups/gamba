@@ -17,11 +17,13 @@ module Gamba
       # The part of a flowing box on the page it is on: top is nil until the box goes on, on the next page.
       Part = Struct.new(:page, :top, :left, :width, :bounds, :within_margins, :cursor, :offset)
 
-      # debug: as Gamba.document and Prawn::Document#gamba take it.
-      def self.check(debug)
-        return if [nil, true, false].include?(debug)
+      # debug: as Gamba.document and Prawn::Document#gamba take it: once on, the document keeps its overlay.
+      def self.attach(prawn, debug)
+        unless [nil, true, false].include?(debug)
+          raise ArgumentError, "debug is #{debug.inspect}: give true to draw the margins, the boxes and the baselines over each page"
+        end
 
-        raise ArgumentError, "debug is #{debug.inspect}: give true to draw the margins, the boxes and the baselines over each page"
+        prawn.debug_overlay ||= new(prawn) if debug
       end
 
       def initialize(prawn)
@@ -72,7 +74,6 @@ module Gamba
           bottom = bottom_of(part)
           outline(part.left, part.top, part.width, part.top - bottom) unless empty?(part) || part.top <= bottom
           part.top = nil
-          part.page = nil
         end
       end
 

@@ -24,10 +24,8 @@ module Gamba
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
       debug = options.delete(:debug)
-      Layout::DebugOverlay.check(debug)
-
       @prawn = prawn || Prawn::Document.new(options)
-      @prawn.debug_overlay = Layout::DebugOverlay.new(@prawn) if debug
+      Layout::DebugOverlay.attach(@prawn, debug)
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
     end

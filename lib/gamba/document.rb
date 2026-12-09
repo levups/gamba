@@ -196,8 +196,7 @@ module Gamba
       def gamba(debug: false)
         # Gamba::Document, autoloaded, brings the overlay with it.
         @gamba ||= Gamba::Document.new(self)
-        Gamba::Layout::DebugOverlay.check(debug)
-        @debug_overlay ||= Gamba::Layout::DebugOverlay.new(self) if debug
+        Gamba::Layout::DebugOverlay.attach(self, debug)
         if block_given?
           yield @gamba
           # Boxes kept with a next one the block never added are placed before Prawn's code goes on.
