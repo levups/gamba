@@ -44,9 +44,7 @@ module Gamba
       @profile = read(profile)
       check_header
       @pdf_version = pdf_version_for(@profile.getbyte(8), @profile.getbyte(9) >> 4)
-      {identifier:, condition:, registry:, info:}.each do |name, value|
-        raise ArgumentError, "output_intent's #{name} is #{value.inspect}: give a string" if !value.nil? && (!value.is_a?(String) || value.empty?)
-      end
+      {identifier:, condition:, registry:, info:}.each { |name, value| check_text(name, value) }
       profile_name = description unless identifier && info
       @identifier = identifier || profile_name || "Custom"
       @condition = condition
@@ -70,10 +68,21 @@ module Gamba
         raise ArgumentError, "output_intent's profile is #{profile.inspect}: give the ICC profile's path or an IO"
       end
 
-      bytes = ImportedPage.bytes(profile)
+      # Pathname answers read, which would read it as text: its path is read as bytes.
+      bytes = ImportedPage.bytes(profile.is_a?(Pathname) ? profile.to_path : profile)
       raise ArgumentError, "output_intent's profile is empty" if bytes.empty?
 
       bytes
+    end
+
+    # Written as UTF-16 unless ASCII, so it must convert to Unicode.
+    def check_text(name, value)
+      return if value.nil?
+      raise ArgumentError, "output_intent's #{name} is #{value.inspect}: give a string" unless value.is_a?(String) && !value.empty?
+
+      value.encode(Encoding::UTF_16BE) unless value.ascii_only?
+    rescue EncodingError
+      raise ArgumentError, "output_intent's #{name} is #{value.inspect}: give a string in an encoding Ruby converts to Unicode, such as UTF-8"
     end
 
     def check_header

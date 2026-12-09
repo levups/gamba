@@ -83,6 +83,27 @@ class OutputIntentTest < Minitest::Test
     end
   end
 
+  def test_a_pathname_is_read_as_bytes_whatever_the_default_encodings
+    external, internal = Encoding.default_external, Encoding.default_internal
+    verbose, $VERBOSE = $VERBOSE, nil
+    Encoding.default_external, Encoding.default_internal = Encoding::ISO_8859_1, Encoding::UTF_8
+    pdf = with_profile_file(CmykProfile.bytes) { Prawn::Document.new(output_intent: Pathname.new(_1)).render }
+    Encoding.default_external, Encoding.default_internal = external, internal
+    objects = PdfObjects.new(pdf)
+
+    assert_equal CmykProfile.bytes, objects.stream(objects.value(objects.catalog.fetch("/OutputIntents").first)["/DestOutputProfile"])
+  ensure
+    Encoding.default_external, Encoding.default_internal = external, internal
+    $VERBOSE = verbose
+  end
+
+  def test_a_name_ruby_cannot_write_in_unicode_raises_at_once
+    ["Presse \xFF", "Presse coupée".b].each do |identifier|
+      error = assert_raises(ArgumentError) { Prawn::Document.new(output_intent: {profile: StringIO.new(CmykProfile.bytes), identifier:}) }
+      assert_match(/output_intent's identifier/, error.message)
+    end
+  end
+
   def test_a_document_without_one_writes_none
     pdf = Prawn::Document.new { text "alice" }.render
 
