@@ -48,7 +48,7 @@ module Gamba
 
   type header = { ?align: align, ?weight: weight, ?italic: bool, ?size: Numeric, ?color: color_or_none, ?background: color_or_none }
 
-  type cell = { ?padding: edges, ?size: Numeric, ?font: String, ?color: color_or_none, ?background: color_or_none, ?borders: Array[:top | :right | :bottom | :left], ?border_width: Numeric | Array[Numeric], ?border_color: color | Array[color] | nil, ?hyphenate: bool | String }
+  type cell = { ?padding: edges, ?size: Numeric, ?font: String, ?color: color_or_none, ?background: color_or_none, ?borders: Array[:top | :right | :bottom | :left], ?border_width: Numeric | Array[Numeric], ?border_color: String | [color, color] | [color, color, color] | [color, color, color, color] | nil, ?hyphenate: bool | String }
 
   # Where a signature shows, in points from the page's lower left corner.
   type appearance = { ?page: Integer, at: [Numeric, Numeric], ?width: Numeric, ?height: Numeric, ?size: Numeric }
@@ -127,7 +127,7 @@ module Gamba
                 ?keep_with_next: bool, ?role: text_role, ?lang: String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: Numeric,
                 ?hyphenate: bool | String, ?trim: :cap) -> self
 
-    def register_font: (String family, normal: file, ?bold: file?, ?italic: file?, ?bold_italic: file?, ?features: Array[Symbol]) -> self
+    def register_font: (String family, normal: String | ::_ToPath, ?bold: (String | ::_ToPath)?, ?italic: (String | ::_ToPath)?, ?bold_italic: (String | ::_ToPath)?, ?features: Array[Symbol]) -> self
 
     def fallback_fonts: (*String families) -> self
 
@@ -143,7 +143,7 @@ module Gamba
 
     def spot_color: (String name, ?cmyk: [Numeric, Numeric, Numeric, Numeric]?, ?rgb: String?, ?tint: Numeric) -> Gamba::SpotColor
 
-    def factur_x: (::Gamba::Invoice | String invoice, ?profile: Symbol, ?rules: Symbol, ?filename: String, ?description: String) -> self
+    def factur_x: (::Gamba::Invoice | String invoice, ?profile: Symbol, ?rules: Symbol?, ?filename: String, ?description: String) -> self
 
     def sign: (certificate: ::OpenSSL::X509::Certificate, ?key: ::OpenSSL::PKey::PKey?, ?signer: _Callable?, ?chain: Array[::OpenSSL::X509::Certificate],
                ?timestamp: String | _Callable | nil, ?reason: String?, ?location: String?, ?contact: String?, ?signed_at: Time,

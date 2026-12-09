@@ -41,7 +41,7 @@ type Gamba::column = { ?title: ::String, ?width: ::Numeric | :fit, ?min_width: :
 
 type Gamba::header = { ?align: ::Gamba::align, ?weight: ::Gamba::weight, ?italic: bool, ?size: ::Numeric, ?color: ::Gamba::color_or_none, ?background: ::Gamba::color_or_none }
 
-type Gamba::cell = { ?padding: ::Gamba::edges, ?size: ::Numeric, ?font: ::String, ?color: ::Gamba::color_or_none, ?background: ::Gamba::color_or_none, ?borders: ::Array[:top | :right | :bottom | :left], ?border_width: ::Numeric | ::Array[::Numeric], ?border_color: ::Gamba::color | ::Array[::Gamba::color] | nil, ?hyphenate: bool | ::String }
+type Gamba::cell = { ?padding: ::Gamba::edges, ?size: ::Numeric, ?font: ::String, ?color: ::Gamba::color_or_none, ?background: ::Gamba::color_or_none, ?borders: ::Array[:top | :right | :bottom | :left], ?border_width: ::Numeric | ::Array[::Numeric], ?border_color: ::String | [ ::Gamba::color, ::Gamba::color ] | [ ::Gamba::color, ::Gamba::color, ::Gamba::color ] | [ ::Gamba::color, ::Gamba::color, ::Gamba::color, ::Gamba::color ] | nil, ?hyphenate: bool | ::String }
 
 # Where a signature shows, in points from the page's lower left corner.
 type Gamba::appearance = { ?page: ::Integer, at: [ ::Numeric, ::Numeric ], ?width: ::Numeric, ?height: ::Numeric, ?size: ::Numeric }
@@ -108,7 +108,7 @@ class Gamba::Document
   def columns: (count: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign, ?gap: ::Gamba::gap, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering) { (::Gamba::Layout::Container columns) -> void } -> self
   def data_matrix: (::String data, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?size: ::Numeric, ?module_size: ::Numeric, ?quiet_zone: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::box_align) -> self
   def draw: (::Gamba::_Component component) -> self
-  def factur_x: (::Gamba::Invoice | ::String invoice, ?profile: ::Symbol, ?rules: ::Symbol, ?filename: ::String, ?description: ::String) -> self
+  def factur_x: (::Gamba::Invoice | ::String invoice, ?profile: ::Symbol, ?rules: ::Symbol?, ?filename: ::String, ?description: ::String) -> self
   def fallback_fonts: (*::String families) -> self
   def footer: (?gap: ::Numeric) { (::Gamba::Layout::Container footer, ::Gamba::Layout::Page page) -> void } -> self
   def grid: (columns: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign, ?gap: ::Gamba::gap, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering, ?keep_together: bool) { (::Gamba::Layout::Container grid) -> void } -> self
@@ -119,7 +119,7 @@ class Gamba::Document
   def pdf_page: (::Gamba::pdf | ::_ToPath | ::Gamba::_Downloadable source, ?page: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
   def prawn: () -> ::Prawn::Document
   def qr_code: (::String text, ?level: :l | :m | :q | :h, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?size: ::Numeric, ?module_size: ::Numeric, ?quiet_zone: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::box_align) -> self
-  def register_font: (::String family, normal: ::Gamba::file, ?bold: ::Gamba::file?, ?italic: ::Gamba::file?, ?bold_italic: ::Gamba::file?, ?features: ::Array[::Symbol]) -> self
+  def register_font: (::String family, normal: ::String | ::_ToPath, ?bold: (::String | ::_ToPath)?, ?italic: (::String | ::_ToPath)?, ?bold_italic: (::String | ::_ToPath)?, ?features: ::Array[::Symbol]) -> self
   def row: (?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign | :stretch, ?gap: ::Numeric, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering) { (::Gamba::Layout::Container row) -> void } -> self
   def sign: (certificate: ::OpenSSL::X509::Certificate, ?key: ::OpenSSL::PKey::PKey?, ?signer: ::Gamba::_Callable?, ?chain: ::Array[::OpenSSL::X509::Certificate], ?timestamp: ::String | ::Gamba::_Callable | nil, ?reason: ::String?, ?location: ::String?, ?contact: ::String?, ?signed_at: ::Time, ?appearance: ::Gamba::appearance?) -> self
   def spot_color: (::String name, ?cmyk: [ ::Numeric, ::Numeric, ::Numeric, ::Numeric ]?, ?rgb: ::String?, ?tint: ::Numeric) -> ::Gamba::SpotColor
