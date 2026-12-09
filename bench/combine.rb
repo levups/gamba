@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # Merges LABELS one-page shipping labels with Gamba.combine, as a carrier's batch: each label embeds a subset of the
-# same TrueType font, the same PNG logo and its own Code 128 barcode. The peak memory of a process that only reads the
-# labels sits next to the merging one's, so that the difference is what merging costs.
+# same TrueType font, the same PNG logo and its own Code 128 barcode. Peak memory comes from a process that merges
+# once, next to one that only reads the labels, so that the difference is what one merge costs.
 #
 #   bundle exec rake bench:combine      # LABELS=500 BENCH_ITERATIONS=10 BENCH_PROCESSES=5 by default
 
@@ -18,14 +18,23 @@ ITERATIONS = Integer(ENV.fetch("BENCH_ITERATIONS", "10"))
 PROCESSES = Integer(ENV.fetch("BENCH_PROCESSES", "5"))
 DATA_DIRECTORY = NativeBench::DATA_DIRECTORY
 LIB_DIRECTORY = File.expand_path("../lib", __dir__)
+MODES = %w[--time --merge --read].freeze
 
-def measure(directory, merge)
+def measure(directory, mode)
   require "gamba"
   labels = Dir[File.join(directory, "*.pdf")].sort.map { File.binread(_1) }
-  yjit = defined?(RubyVM::YJIT) ? RubyVM::YJIT.enabled? : false
-  return puts(JSON.generate(yjit:, labels: labels.size)) unless merge
+  jit = %w[YJIT ZJIT].find { |name| RubyVM.const_defined?(name) && RubyVM.const_get(name).enabled? }
+  measures =
+    case mode
+    when "--read" then {labels: labels.size}
+    when "--merge" then {bytes: Gamba.combine(labels).bytesize}
+    else time(labels)
+    end
+  puts JSON.generate(jit:, **measures)
+end
 
-  pdf = Gamba.combine(labels)
+def time(labels)
+  Gamba.combine(labels)
   GC.start
   allocations_before = GC.stat(:total_allocated_objects)
   Gamba.combine(labels)
@@ -35,7 +44,7 @@ def measure(directory, merge)
     Gamba.combine(labels)
     Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
   end
-  puts JSON.generate(yjit:, median_milliseconds: Measurement.median(durations.map { _1 * 1000 }).round(1), allocations:, bytes: pdf.bytesize)
+  {median_milliseconds: Measurement.median(durations.map { _1 * 1000 }).round(1), allocations:}
 end
 
 def write_labels(directory)
@@ -57,21 +66,22 @@ def write_labels(directory)
   end
 end
 
-def run(directory, jit, mode)
-  command = [*Measurement::TIME_COMMAND, RbConfig.ruby, jit, "-I", LIB_DIRECTORY, __FILE__, mode, directory]
+def run(directory, jit, flag, mode)
+  command = [*Measurement::TIME_COMMAND, RbConfig.ruby, flag, "-I", LIB_DIRECTORY, __FILE__, mode, directory]
   output, report, status = Open3.capture3(*command)
   abort "#{command.join(" ")} failed (#{status}):\n#{report.scrub}" unless status.success?
 
   measures = JSON.parse(output.lines.last, symbolize_names: true)
-  # A Ruby built without YJIT only warns on --yjit and runs the interpreter: its numbers would pass for YJIT's.
-  if measures.delete(:yjit) != (jit == "--yjit")
-    abort "#{command.join(" ")} did not run #{jit}: build Ruby with YJIT to measure it"
+  # A Ruby built without YJIT only warns on --yjit and runs the interpreter, and RUBY_ZJIT_ENABLE or RUBYOPT can turn
+  # ZJIT on: either way the numbers would pass for another row's.
+  if (ran = measures.delete(:jit)) != jit
+    abort "#{command.join(" ")} ran #{ran || "without JIT"}: build Ruby with YJIT, unset RUBY_ZJIT_ENABLE and RUBYOPT"
   end
   measures.merge(peak_memory_megabytes: Measurement.peak_memory_megabytes(report))
 end
 
-if %w[--merge --read].include?(ARGV.first)
-  measure(ARGV.fetch(1), ARGV.first == "--merge")
+if MODES.include?(ARGV.first)
+  measure(ARGV.fetch(1), ARGV.first)
   exit
 end
 
@@ -83,16 +93,14 @@ Dir.mktmpdir("gamba-combine-bench") do |directory|
   label_bytes = Dir[File.join(directory, "*.pdf")].sum { File.size(_1) }
   puts "#{LABELS} labels, #{label_bytes} bytes, #{RUBY_DESCRIPTION}"
   # --disable-yjit, as RUBY_YJIT_ENABLE or RUBYOPT would turn YJIT on in the row without JIT.
-  {"no JIT" => "--disable-yjit", "YJIT" => "--yjit"}.each do |name, jit|
-    merges = []
-    reads = []
-    # Merging and reading take turns, so that a slower moment of the machine falls on both.
-    PROCESSES.times do
-      merges << run(directory, jit, "--merge")
-      reads << run(directory, jit, "--read")
-    end
-    measures = Measurement.median_by_key(merges)
-    read_megabytes = Measurement.median(reads.map { _1[:peak_memory_megabytes] })
-    puts format("%-7s %s, peak memory reading only %s MB", name, measures.map { |key, value| "#{key} #{value}" }.join(", "), read_megabytes)
+  {nil => "--disable-yjit", "YJIT" => "--yjit"}.each do |jit, flag|
+    samples_by_mode = MODES.to_h { |mode| [mode, []] }
+    # The modes take turns, so that a slower moment of the machine falls on each.
+    PROCESSES.times { MODES.each { |mode| samples_by_mode[mode] << run(directory, jit, flag, mode) } }
+    timing, merging, reading = samples_by_mode.values.map { |samples| Measurement.median_by_key(samples) }
+    puts format(
+      "%-7s median %s ms, %s allocations, merged file %s bytes, peak memory merging once %s MB, reading only %s MB",
+      jit || "no JIT", timing[:median_milliseconds], timing[:allocations], merging[:bytes], merging[:peak_memory_megabytes], reading[:peak_memory_megabytes]
+    )
   end
 end
