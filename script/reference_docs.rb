@@ -32,9 +32,12 @@ class ReferenceDocs
   RESOLUTION = 144
   DESCRIPTION = "Every public method of Gamba’s own API, its signature and options read from the code, with an example and the page it draws."
 
-  # Keys a page's objects reach other pages by, and the encoding of a stream, which depends on the zlib Ruby is built
-  # with: left out of the digest.
-  DIGEST_SKIPPED_KEYS = %i[Parent P Length Filter DecodeParms].freeze
+  # Keys an annotation reaches its page by, and the encoding of a stream, which depends on the zlib Ruby is built with:
+  # left out of the digest. A page's /Parent is too, a field's is not.
+  DIGEST_SKIPPED_KEYS = %i[P Length Filter].freeze
+  # What MuPDF draws from outside the pages: form fields' defaults and appearances, and optional content.
+  DIGESTED_CATALOG_KEYS = %i[AcroForm OCProperties].freeze
+  TYPE_PAGE = Gamba::PDF::Core::Name.new(value: "Page")
 
   Example = Struct.new(:id, :code, :pdf, :pages) do
     def digest
@@ -42,6 +45,8 @@ class ReferenceDocs
         digest = Digest::SHA256.new << code.b
         visited = {}
         reader.pages.first(pages).each { |_reference, page| feed(digest, page, visited) }
+        catalog = reader.catalog
+        DIGESTED_CATALOG_KEYS.each { |key| feed(digest, {key => catalog[key]}, visited) }
         digest.hexdigest[0, 10]
       end
     end
@@ -78,25 +83,28 @@ class ReferenceDocs
       end
       case value
       when Hash
+        digest << "<<"
         value.each do |key, item|
-          next if DIGEST_SKIPPED_KEYS.include?(key)
+          next if DIGEST_SKIPPED_KEYS.include?(key) || (key == :Parent && value[:Type] == TYPE_PAGE)
 
           digest << "/#{key} "
           feed(digest, item, visited)
         end
+        digest << ">>"
       when Array
         digest << "["
         value.each { feed(digest, _1, visited) }
         digest << "]"
       when Gamba::PDF::Core::Reader::Stream
         feed(digest, value.dictionary, visited)
-        digest << "stream" << stream_bytes(value)
+        bytes = stream_bytes(value)
+        digest << "stream #{bytes.bytesize} " << bytes
       when Gamba::PDF::Core::Name
-        digest << "/#{value.value}".b
+        digest << "/#{value.value} ".b
       when Gamba::PDF::Core::Real
-        digest << value.source.to_s.b
+        digest << "#{value.source} ".b
       else
-        digest << value.inspect.b
+        digest << "#{value.inspect} ".b
       end
     end
 
@@ -111,7 +119,7 @@ class ReferenceDocs
   def initialize
     @sections = YAML.load_file(ENTRIES)
     @guide_anchors = File.read(GUIDE, encoding: Encoding::UTF_8).scan(/ id="([^"]+)"/).flatten
-    @lines_by_file = Hash.new { |lines, file| lines[file] = File.readlines(file) }
+    @lines_by_file = Hash.new { |lines, file| lines[file] = File.readlines(file, encoding: Encoding::UTF_8) }
     @examples = []
   end
 
@@ -153,7 +161,7 @@ class ReferenceDocs
     ids = (entries + @sections).map { _1.fetch("id") }
     repeated_ids = ids.tally.select { |_id, count| count > 1 }.keys
     # site.js fills the elements with these ids on whichever page has them.
-    reserved_ids = ids & ["main", *@sections.map { "#{_1.fetch("id")}-title" }, *File.read(SITE_SCRIPT).scan(/getElementById\("([^"]+)"\)/).flatten]
+    reserved_ids = ids & ["main", *@sections.map { "#{_1.fetch("id")}-title" }, *File.read(SITE_SCRIPT, encoding: Encoding::UTF_8).scan(/getElementById\("([^"]+)"\)/).flatten]
     unnamed_receivers = listed.filter_map { _1[/\A(.+?)#/, 1] }.uniq - RECEIVERS.keys
     unknown_anchors = entries.filter_map { _1["guide"] } - @guide_anchors
     problems = []
@@ -316,7 +324,7 @@ class ReferenceDocs
       "        </div>"
     ]
   rescue => exception
-    raise exception.class, "script/reference.yml, #{entry.fetch("id")}: #{exception.message}", exception.backtrace
+    raise ArgumentError, "script/reference.yml, #{entry.fetch("id")}: #{exception.message}", exception.backtrace
   end
 
   # Rouge, as docs:highlight writes it, is in the Gemfile's development group only: loaded here, not with the file.

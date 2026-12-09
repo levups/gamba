@@ -71,7 +71,52 @@ class ReferencePageTest < Minitest::Test
     assert_match(/\A\h{10}\z/, ReferenceDocs::Example.new("logo", "", pdf, 1).digest)
   end
 
+  def test_numbers_side_by_side_keep_their_own_digest
+    digests = ["12 3", "1 23"].map { ReferenceDocs::Example.new("box", "", minimal_pdf(media_box: "0 0 #{_1}"), 1).digest }
+
+    assert_equal 2, digests.uniq.size
+  end
+
+  def test_what_the_catalog_says_of_form_fields_is_in_the_digest
+    digests = %w[true false].map do |need_appearances|
+      ReferenceDocs::Example.new("form", "", minimal_pdf(catalog: "/AcroForm << /NeedAppearances #{need_appearances} >>"), 1).digest
+    end
+
+    assert_equal 2, digests.uniq.size
+  end
+
+  def test_an_example_raising_an_error_of_its_own_names_its_entry
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(ReferenceDocs::DATA_DIRECTORY)
+    entry = {"id" => "broken", "example" => "raise Gamba::Invoice::RuleViolation.new([])\n", "page" => [120, 60], "alt" => "Nothing"}
+
+    error = assert_raises(ArgumentError) { ReferenceDocs.new.send(:example, entry) }
+    assert_includes error.message, "script/reference.yml, broken:"
+    assert_kind_of Gamba::Invoice::RuleViolation, error.cause
+  end
+
+  def test_the_entries_are_checked_whatever_the_locale
+    external = Encoding.default_external
+    Encoding.default_external = Encoding::US_ASCII
+
+    assert_empty ReferenceDocs.new.problems
+  ensure
+    Encoding.default_external = external
+  end
+
   private
+
+  def minimal_pdf(media_box: "0 0 100 100", catalog: "")
+    objects = ["<< /Type /Catalog /Pages 2 0 R #{catalog} >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [#{media_box}] >>"]
+    pdf = +"%PDF-1.7\n"
+    offsets = objects.each_with_index.map do |object, index|
+      offset = pdf.bytesize
+      pdf << "#{index + 1} 0 obj\n#{object}\nendobj\n"
+      offset
+    end
+    xref = pdf.bytesize
+    pdf << "xref\n0 4\n0000000000 65535 f \n" << offsets.map { format("%010d 00000 n \n", _1) }.join
+    pdf << "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n#{xref}\n%%EOF\n"
+  end
 
   def chunk(type, content)
     [content.bytesize].pack("N") + type.b + content.b + [Zlib.crc32(type + content)].pack("N")
