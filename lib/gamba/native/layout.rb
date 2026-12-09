@@ -1920,17 +1920,10 @@ module Gamba
         raise ArgumentError, "align is #{align.inspect}#{Gamba::Suggestion.for(align, ALIGNMENTS)}: accepted alignments are #{ALIGNMENTS.map(&:inspect).join(", ")}"
       end
 
-      def self.check_justify(justify)
-        justifications = Prawn::Text::Formatted::Box::JUSTIFICATIONS
-        return if justify.nil? || justifications.include?(justify)
-
-        raise ArgumentError, "justify is #{justify.inspect}#{Gamba::Suggestion.for(justify, justifications)}: accepted justifications are #{justifications.map(&:inspect).join(", ")}"
-      end
-
       # What a table's columns, header and cells take that a text does too.
       def self.check_cell(options)
         check_align(options[:align])
-        check_justify(options[:justify])
+        Prawn::Text::Formatted::Box.check_justify(options[:justify])
         check_color(:color, options[:color])
         check_color(:background, options[:background])
       end

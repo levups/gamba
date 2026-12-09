@@ -18,6 +18,13 @@ module Gamba
 
           attr_reader :text, :at, :line_height, :ascender, :descender, :leading
 
+          # Raises on a justify: other than nil, :line and :paragraph, suggesting the nearest.
+          def self.check_justify(justify)
+            return if justify.nil? || JUSTIFICATIONS.include?(justify)
+
+            raise ArgumentError, "justify is #{justify.inspect}#{Gamba::Suggestion.for(justify, JUSTIFICATIONS)}: accepted justifications are #{JUSTIFICATIONS.map(&:inspect).join(", ")}"
+          end
+
           # Modules every new box of this class extends itself with: a subclass starts with its parent's.
           def self.extensions
             @extensions ||= []
@@ -225,10 +232,8 @@ module Gamba
           # justify: :paragraph chooses where the lines of a text aligned :justify break over each whole paragraph;
           # :line, as Prawn, fills each line in turn.
           def justify_paragraph?(justify)
-            return @align == :justify if justify == :paragraph
-            return false if justify.nil? || justify == :line
-
-            raise ArgumentError, "justify is #{justify.inspect}#{Gamba::Suggestion.for(justify, JUSTIFICATIONS)}: accepted justifications are #{JUSTIFICATIONS.map(&:inspect).join(", ")}"
+            self.class.check_justify(justify)
+            justify == :paragraph && @align == :justify
           end
 
           # hyphenate: names a language, or true for the document's lang:.

@@ -73,9 +73,10 @@ module Gamba
             while (fragment = @arranger.next_string)
               @fragment_output = +""
               if first_fragment_on_this_line?(fragment)
-                length = fragment.length
+                # lstrip! drops only one-byte characters: bytes count them without scanning the text.
+                bytesize = fragment.bytesize
                 fragment.lstrip!
-                @consumed_length += length - fragment.length
+                @consumed_length += bytesize - fragment.bytesize
                 drop_leading_soft_hyphens(fragment) if @hyphenated
               end
               next if empty_line?(fragment)

@@ -64,11 +64,11 @@ module Gamba
                 add_space_break(last_word, width, space_width, spaces) if last_word
               else
                 last_word = Break.new(offset, width, width, space_width, space_width, spaces, spaces, 0)
-                if breaks.soft_hyphen && text.end_with?(breaks.soft_hyphen)
-                  @breaks << last_word.tap { _1.end_width = fit_width }
+                soft_hyphen = breaks.soft_hyphen && text.end_with?(breaks.soft_hyphen)
+                if soft_hyphen || text.end_with?("-")
+                  last_word.end_width = fit_width if soft_hyphen
                   last_word.penalty = HYPHEN_PENALTY
-                elsif text.end_with?("-")
-                  @breaks << last_word.tap { _1.penalty = HYPHEN_PENALTY }
+                  @breaks << last_word
                 end
               end
               previous_width = width
@@ -128,8 +128,7 @@ module Gamba
 
           # Whether a line from start to line_end fits, its spaces shrunk, or before them its trailing ones.
           def reaches?(start, line_end, width)
-            reach = (line_end.end_width < line_end.start_width) ? line_end.end_width : line_end.start_width
-            reach - start.start_width - shrink(start, line_end) <= width
+            [line_end.end_width, line_end.start_width].min - start.start_width - shrink(start, line_end) <= width
           end
 
           # How far its spaces stretch or shrink, as TeX's badness, 0 for the last line, which is not justified; nil

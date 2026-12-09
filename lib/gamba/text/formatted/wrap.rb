@@ -76,10 +76,10 @@ module Gamba
             unless @planned_lines
               paragraph = unconsumed_paragraph
               kept_key, kept_lines = @document.send(:kept_paragraph_plan)
-              @planned_lines = (kept_lines.dup if kept_key == paragraph_plan_key(paragraph)) ||
+              @planned_lines = (kept_lines.dup if kept_key && kept_key == paragraph_plan_key(paragraph)) ||
                 Paragraph.lines(document: @document, fragments: paragraph, width: available_width, kerning: @kerning, hyphenated: !@hyphenation.nil?) || []
               @paragraph_consumed = 0
-              @paragraph_length = paragraph.sum { LineWrap.visible_length(_1[:text]) }
+              @paragraph_length = visible_length(paragraph)
             end
             line_end, width = @planned_lines.first
             [line_end - @paragraph_consumed, width] if line_end
@@ -99,13 +99,17 @@ module Gamba
             return if @planned_lines.nil? || @planned_lines.empty? || @arranger.finished?
 
             paragraph = unconsumed_paragraph
-            rest_start = @paragraph_length - paragraph.sum { LineWrap.visible_length(_1[:text]) }
+            rest_start = @paragraph_length - visible_length(paragraph)
             lines = @planned_lines.map { |line_end, width| [line_end - rest_start, width] }
             @document.send(:kept_paragraph_plan=, [paragraph_plan_key(paragraph), lines])
           end
 
           def unconsumed_paragraph
             @arranger.unconsumed.take_while { _1[:text] != "\n" }
+          end
+
+          def visible_length(fragments)
+            fragments.sum { LineWrap.visible_length(_1[:text]) }
           end
 
           # What the widths of a paragraph's words depend on, besides the text and formats of its fragments, which are
