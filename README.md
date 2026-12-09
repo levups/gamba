@@ -39,7 +39,7 @@ Outside Bundler, `require "gamba/prawn"` in place of `require "prawn"`, `require
 The gem ships RBS signatures in `sig/` for Prawn's API and Gamba's own, so editors and type checkers know each method
 and its parameters; nothing of them loads with `require "gamba"`. Gamba's own API is typed, each option with the values
 it takes, so Steep flags `document.text "Total", wieght: :bold` before it runs. Its signatures name `openssl` and `date`
-from the standard library: `library "openssl", "date"` in a Steepfile.
+from the standard library: `library "openssl", "date"` in a Steepfile. They need RBS 3.5 or later, as Steep has.
 
 ## A first document
 
@@ -210,7 +210,7 @@ so every viewer shows it the same way:
 ```ruby
 text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice Martin"
 check_box "terms", at: [0, 670], checked: true
-Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
+Gamba.fill(order_form, {"name" => "Alice Martin"}, flatten: true) # an existing form, filled then flattened
 ```
 
 PAdES signatures over the whole file, which Acrobat and Poppler verify, timestamped by the authority you name, with a

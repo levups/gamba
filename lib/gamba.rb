@@ -186,7 +186,7 @@ module Gamba
     Combine.new(page_size:, orientation:).call(sources)
   end
 
-  # A PDF form (bytes, or an IO) with its fields set: Gamba.fill(form, "name" => "Alice", "terms" => true). Fields go by
+  # A PDF form (bytes, or an IO) with its fields set: Gamba.fill(form, {"name" => "Alice", "terms" => true}). Fields go by
   # full name; a check box takes true or false, radio buttons and choices the value to choose. flatten: true draws the
   # values into the pages and leaves no form.
   def self.fill(pdf, values = {}, flatten: false, **named)

@@ -44,7 +44,7 @@ type Gamba::header = { ?align: ::Gamba::align, ?weight: ::Gamba::weight, ?italic
 type Gamba::cell = { ?padding: ::Gamba::edges, ?size: ::Numeric, ?font: ::String, ?color: ::Gamba::color_or_none, ?background: ::Gamba::color_or_none, ?borders: ::Array[:top | :right | :bottom | :left], ?border_width: ::Numeric | ::Array[::Numeric], ?border_color: ::Gamba::color | ::Array[::Gamba::color] | nil, ?hyphenate: bool | ::String }
 
 # Where a signature shows, in points from the page's lower left corner.
-type Gamba::appearance = { ?page: ::Integer, at: [ ::Numeric, ::Numeric ], width: ::Numeric, height: ::Numeric, ?size: ::Numeric }
+type Gamba::appearance = { ?page: ::Integer, at: [ ::Numeric, ::Numeric ], ?width: ::Numeric, ?height: ::Numeric, ?size: ::Numeric }
 
 # What Gamba.fill sets a field to: a text, a check box's state, or the option chosen.
 type Gamba::field_value = ::String | bool
@@ -92,7 +92,7 @@ end
 
 module Gamba
   def self.combine: (::Array[::Gamba::combined] sources, ?page_size: ::String | [ ::Numeric, ::Numeric ]?, ?orientation: (:portrait | :landscape)?) -> ::String
-  def self.document: (?page_size: ::String | [ ::Numeric, ::Numeric ], ?page_layout: :portrait | :landscape, ?margin: ::Numeric | ::Array[::Numeric], ?left_margin: ::Numeric, ?right_margin: ::Numeric, ?top_margin: ::Numeric, ?bottom_margin: ::Numeric, ?background: ::String, ?info: ::Hash[::Symbol, untyped], ?print_scaling: :none, ?pdf_a: bool | :a | :b | nil, ?pdf: :ua | false | nil, ?lang: ::String, ?background_pdf: ::String | false, ?background_pdf_page: ::Integer, ?watermark: ::Hash[::Symbol, untyped], ?bleed: ::Numeric, ?crop_marks: bool, ?fallback_fonts: ::Array[::String]) ?{ (::Gamba::Document document) -> void } -> ::Gamba::Document
+  def self.document: (?page_size: ::String | [ ::Numeric, ::Numeric ], ?page_layout: :portrait | :landscape, ?margin: ::Numeric | ::Array[::Numeric], ?left_margin: ::Numeric, ?right_margin: ::Numeric, ?top_margin: ::Numeric, ?bottom_margin: ::Numeric, ?background: ::String, ?info: ::Hash[::Symbol, untyped], ?print_scaling: :none, ?pdf_a: bool | :a | :b | nil, ?pdf: :ua | false | nil, ?lang: ::String, ?background_pdf: ::Gamba::pdf | ::_ToPath | ::Gamba::_Downloadable | false | nil, ?background_pdf_page: ::Integer, ?watermark: ::String | ::Hash[::Symbol, untyped] | false | nil, ?bleed: ::Numeric, ?crop_marks: bool, ?fallback_fonts: ::Array[::String]) ?{ (::Gamba::Document document) -> void } -> ::Gamba::Document
   def self.eager_load!: () -> void
   def self.fill: (::Gamba::pdf pdf, ?::Hash[::String, ::Gamba::field_value] values, ?flatten: bool, **::Gamba::field_value named) -> ::String
   def self.last_resort_font: () -> ::String?
@@ -113,10 +113,10 @@ class Gamba::Document
   def footer: (?gap: ::Numeric) { (::Gamba::Layout::Container footer, ::Gamba::Layout::Page page) -> void } -> self
   def grid: (columns: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign, ?gap: ::Gamba::gap, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering, ?keep_together: bool) { (::Gamba::Layout::Container grid) -> void } -> self
   def header: (?gap: ::Numeric) { (::Gamba::Layout::Container header, ::Gamba::Layout::Page page) -> void } -> self
-  def image: (::Gamba::file source, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
+  def image: (::Gamba::file | ::Gamba::_Downloadable source, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
   def missing_glyphs: () { (::String character) -> ::String } -> self
   def page_break: () -> self
-  def pdf_page: (::Gamba::pdf | ::_ToPath source, ?page: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
+  def pdf_page: (::Gamba::pdf | ::_ToPath | ::Gamba::_Downloadable source, ?page: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
   def prawn: () -> ::Prawn::Document
   def qr_code: (::String text, ?level: :l | :m | :q | :h, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?size: ::Numeric, ?module_size: ::Numeric, ?quiet_zone: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::box_align) -> self
   def register_font: (::String family, normal: ::Gamba::file, ?bold: ::Gamba::file?, ?italic: ::Gamba::file?, ?bold_italic: ::Gamba::file?, ?features: ::Array[::Symbol]) -> self
@@ -126,7 +126,7 @@ class Gamba::Document
   def stack: (?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign, ?gap: ::Numeric, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering, ?keep_together: bool, ?header: bool) { (::Gamba::Layout::Container stack) -> void } -> self
   def style: (::Symbol name, ?font: ::String, ?size: ::Numeric, ?weight: ::Gamba::weight, ?italic: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::align, ?leading: ::Numeric, ?line_height: ::Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: ::Integer, ?orphans: ::Integer, ?keep_with_next: bool, ?role: ::Gamba::text_role, ?lang: ::String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: ::Numeric, ?hyphenate: bool | ::String, ?trim: :cap) -> self
   def svg: (::String | ::_ToPath | ::Gamba::_Readable | ::Gamba::_Downloadable source, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill, ?warnings: :warn | :raise | :ignore, ?enable_web_requests: bool, ?enable_file_requests_with_root: ::String?, ?cache_images: bool, ?fallback_font_name: ::String?, ?color_mode: :rgb | :cmyk, ?language: ::String) -> self
-  def table: (::Array[untyped] rows, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: ::String, ?lang: ::String, ?columns: ::Hash[::Symbol, ::Gamba::column], ?header: ::Gamba::header | bool, ?stripes: ::Array[::Gamba::color], ?cell: ::Gamba::cell) ?{ (untyped table) -> void } -> self
+  def table: (::Enumerable[untyped] rows, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: ::String, ?lang: ::String, ?columns: ::Hash[::Symbol | ::String, ::Gamba::column], ?header: ::Gamba::header | bool, ?stripes: ::Array[::Gamba::color], ?cell: ::Gamba::cell) ?{ (untyped table) -> void } -> self
   def text: (::Gamba::content content, ?style: ::Symbol?, ?font: ::String, ?size: ::Numeric, ?weight: ::Gamba::weight, ?italic: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::align, ?leading: ::Numeric, ?line_height: ::Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: ::Integer, ?orphans: ::Integer, ?keep_with_next: bool, ?role: ::Gamba::text_role, ?lang: ::String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: ::Numeric, ?hyphenate: bool | ::String, ?trim: :cap) -> self
   def text_width: (::Gamba::content content, ?style: ::Symbol?, ?font: ::String, ?size: ::Numeric, ?weight: ::Gamba::weight, ?italic: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::align, ?leading: ::Numeric, ?line_height: ::Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: ::Integer, ?orphans: ::Integer, ?keep_with_next: bool, ?role: ::Gamba::text_role, ?lang: ::String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: ::Numeric, ?hyphenate: bool | ::String, ?trim: :cap) -> ::Numeric
   def to_s: () -> ::String
@@ -147,7 +147,7 @@ class Gamba::Invoice < ::Data
   def due_on: () -> untyped
   def exemptions: () -> untyped
   def grand_total: () -> untyped
-  def initialize: (number: ::String, issued_on: ::Date, seller: ::Hash[::Symbol, untyped], buyer: ::Hash[::Symbol, untyped], lines: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Line], ?type: :invoice | :credit_note, ?currency: ::String, ?allowances: ::Array[::Hash[::Symbol, untyped]], ?charges: ::Array[::Hash[::Symbol, untyped]], ?due_on: ::Date?, ?delivered_on: ::Date?, ?deliver_to: ::Hash[::Symbol, untyped]?, ?period: ::Range[::Date]?, ?buyer_reference: ::String?, ?order_reference: ::String?, ?preceding_invoice: ::String | ::Hash[::Symbol, untyped] | nil, ?notes: ::Array[::String | { text: ::String, ?subject: ::String }], ?payment: ::Hash[::Symbol, untyped]?, ?payment_terms: ::String?, ?exemptions: ::Hash[::Symbol, ::String | { ?reason: ::String, ?code: ::String }], ?paid: ::String | ::Numeric) -> void
+  def initialize: (number: ::String, issued_on: ::Date, seller: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Party, buyer: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Party, lines: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Line], ?type: :invoice | :credit_note, ?currency: ::String, ?allowances: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Adjustment], ?charges: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Adjustment], ?due_on: ::Date?, ?delivered_on: ::Date?, ?deliver_to: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Delivery | nil, ?period: ::Range[::Date]?, ?buyer_reference: ::String?, ?order_reference: ::String?, ?preceding_invoice: ::String | ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Reference | nil, ?notes: ::Array[::String | { text: ::String, ?subject: ::String } | ::Gamba::Invoice::Note], ?payment: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Payment | nil, ?payment_terms: ::String?, ?exemptions: ::Hash[::Symbol, ::String | { ?reason: ::String, ?code: ::String } | ::Gamba::Invoice::Exemption], ?paid: ::String | ::Numeric) -> void
   def issued_on: () -> untyped
   def line_total: () -> untyped
   def lines: () -> untyped
@@ -167,7 +167,28 @@ class Gamba::Invoice < ::Data
   def type: () -> untyped
   def violations: (?rules: untyped) -> untyped
   def self.from_xml: (untyped xml) -> untyped
-  def self.new: (number: ::String, issued_on: ::Date, seller: ::Hash[::Symbol, untyped], buyer: ::Hash[::Symbol, untyped], lines: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Line], ?type: :invoice | :credit_note, ?currency: ::String, ?allowances: ::Array[::Hash[::Symbol, untyped]], ?charges: ::Array[::Hash[::Symbol, untyped]], ?due_on: ::Date?, ?delivered_on: ::Date?, ?deliver_to: ::Hash[::Symbol, untyped]?, ?period: ::Range[::Date]?, ?buyer_reference: ::String?, ?order_reference: ::String?, ?preceding_invoice: ::String | ::Hash[::Symbol, untyped] | nil, ?notes: ::Array[::String | { text: ::String, ?subject: ::String }], ?payment: ::Hash[::Symbol, untyped]?, ?payment_terms: ::String?, ?exemptions: ::Hash[::Symbol, ::String | { ?reason: ::String, ?code: ::String }], ?paid: ::String | ::Numeric) -> instance
+  def self.new: (number: ::String, issued_on: ::Date, seller: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Party, buyer: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Party, lines: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Line], ?type: :invoice | :credit_note, ?currency: ::String, ?allowances: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Adjustment], ?charges: ::Array[::Hash[::Symbol, untyped] | ::Gamba::Invoice::Adjustment], ?due_on: ::Date?, ?delivered_on: ::Date?, ?deliver_to: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Delivery | nil, ?period: ::Range[::Date]?, ?buyer_reference: ::String?, ?order_reference: ::String?, ?preceding_invoice: ::String | ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Reference | nil, ?notes: ::Array[::String | { text: ::String, ?subject: ::String } | ::Gamba::Invoice::Note], ?payment: ::Hash[::Symbol, untyped] | ::Gamba::Invoice::Payment | nil, ?payment_terms: ::String?, ?exemptions: ::Hash[::Symbol, ::String | { ?reason: ::String, ?code: ::String } | ::Gamba::Invoice::Exemption], ?paid: ::String | ::Numeric) -> instance
+end
+
+class Gamba::Invoice::Adjustment < ::Data
+  def amount: () -> untyped
+  def reason: () -> untyped
+  def reason_code: () -> untyped
+  def vat_category: () -> untyped
+  def vat_rate: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
+end
+
+class Gamba::Invoice::Delivery < ::Data
+  def address: () -> untyped
+  def name: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
+end
+
+class Gamba::Invoice::Exemption < ::Data
+  def code: () -> untyped
+  def reason: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
 end
 
 class Gamba::Invoice::Line < ::Data
@@ -185,6 +206,38 @@ class Gamba::Invoice::Line < ::Data
   def self.new: (*untyped, **untyped) -> instance
 end
 
+class Gamba::Invoice::Note < ::Data
+  def subject: () -> untyped
+  def text: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
+end
+
+class Gamba::Invoice::Party < ::Data
+  def address: () -> untyped
+  def electronic_address: () -> untyped
+  def legal_id: () -> untyped
+  def name: () -> untyped
+  def tax_registration: () -> untyped
+  def trading_name: () -> untyped
+  def vat: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
+end
+
+class Gamba::Invoice::Payment < ::Data
+  def account_name: () -> untyped
+  def bic: () -> untyped
+  def iban: () -> untyped
+  def means: () -> untyped
+  def reference: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
+end
+
+class Gamba::Invoice::Reference < ::Data
+  def issued_on: () -> untyped
+  def number: () -> untyped
+  def self.new: (*untyped, **untyped) -> instance
+end
+
 class Gamba::Layout::Canvas
   def line: ([ ::Numeric, ::Numeric ] from, [ ::Numeric, ::Numeric ] to, ?line_width: ::Numeric, ?color: ::Gamba::color_or_none, ?dash: ::Numeric | [ ::Numeric, ::Numeric ], ?opacity: ::Numeric) -> self
   def rectangle: ([ ::Numeric, ::Numeric ] top_left, ::Numeric width, ::Numeric height, ?line_width: ::Numeric, ?color: ::Gamba::color_or_none, ?dash: ::Numeric | [ ::Numeric, ::Numeric ], ?opacity: ::Numeric) -> self
@@ -196,13 +249,13 @@ class Gamba::Layout::Container < ::Gamba::Layout::Node
   def data_matrix: (::String data, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?size: ::Numeric, ?module_size: ::Numeric, ?quiet_zone: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::box_align) -> self
   def draw: (::Gamba::_Component component) -> self
   def grid: (columns: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign, ?gap: ::Gamba::gap, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering, ?keep_together: bool) { (::Gamba::Layout::Container grid) -> void } -> self
-  def image: (::Gamba::file source, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
-  def pdf_page: (::Gamba::pdf | ::_ToPath source, ?page: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
+  def image: (::Gamba::file | ::Gamba::_Downloadable source, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
+  def pdf_page: (::Gamba::pdf | ::_ToPath | ::Gamba::_Downloadable source, ?page: ::Integer, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill) -> self
   def qr_code: (::String text, ?level: :l | :m | :q | :h, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?size: ::Numeric, ?module_size: ::Numeric, ?quiet_zone: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::box_align) -> self
   def row: (?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign | :stretch, ?gap: ::Numeric, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering) { (::Gamba::Layout::Container row) -> void } -> self
   def stack: (?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: ::Gamba::container_role, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?min_height: ::Numeric, ?valign: ::Gamba::valign, ?gap: ::Numeric, ?padding: ::Gamba::edges, ?background: ::Gamba::color_or_none, ?border_width: ::Numeric, ?border_color: ::Gamba::color_or_none, ?radius: ::Numeric, ?numbering: ::Gamba::numbering, ?keep_together: bool, ?header: bool) { (::Gamba::Layout::Container stack) -> void } -> self
   def svg: (::String | ::_ToPath | ::Gamba::_Readable | ::Gamba::_Downloadable source, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: ::String, ?lang: ::String, ?height: ::Numeric, ?align: ::Gamba::box_align, ?fit: :contain | :fill, ?warnings: :warn | :raise | :ignore, ?enable_web_requests: bool, ?enable_file_requests_with_root: ::String?, ?cache_images: bool, ?fallback_font_name: ::String?, ?color_mode: :rgb | :cmyk, ?language: ::String) -> self
-  def table: (::Array[untyped] rows, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: ::String, ?lang: ::String, ?columns: ::Hash[::Symbol, ::Gamba::column], ?header: ::Gamba::header | bool, ?stripes: ::Array[::Gamba::color], ?cell: ::Gamba::cell) ?{ (untyped table) -> void } -> self
+  def table: (::Enumerable[untyped] rows, ?width: ::Numeric, ?grow: ::Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: ::String, ?lang: ::String, ?columns: ::Hash[::Symbol | ::String, ::Gamba::column], ?header: ::Gamba::header | bool, ?stripes: ::Array[::Gamba::color], ?cell: ::Gamba::cell) ?{ (untyped table) -> void } -> self
   def text: (::Gamba::content content, ?style: ::Symbol?, ?width: ::Numeric | :fit | nil, ?grow: ::Numeric?, ?font: ::String, ?size: ::Numeric, ?weight: ::Gamba::weight, ?italic: bool, ?color: ::Gamba::color_or_none, ?align: ::Gamba::align, ?leading: ::Numeric, ?line_height: ::Numeric, ?inline_format: bool, ?wrap: :balance, ?widows: ::Integer, ?orphans: ::Integer, ?keep_with_next: bool, ?role: ::Gamba::text_role, ?lang: ::String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: ::Numeric, ?hyphenate: bool | ::String, ?trim: :cap) -> self
 end
 

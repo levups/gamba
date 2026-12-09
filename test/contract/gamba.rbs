@@ -51,7 +51,7 @@ module Gamba
   type cell = { ?padding: edges, ?size: Numeric, ?font: String, ?color: color_or_none, ?background: color_or_none, ?borders: Array[:top | :right | :bottom | :left], ?border_width: Numeric | Array[Numeric], ?border_color: color | Array[color] | nil, ?hyphenate: bool | String }
 
   # Where a signature shows, in points from the page's lower left corner.
-  type appearance = { ?page: Integer, at: [Numeric, Numeric], width: Numeric, height: Numeric, ?size: Numeric }
+  type appearance = { ?page: Integer, at: [Numeric, Numeric], ?width: Numeric, ?height: Numeric, ?size: Numeric }
 
   # What Gamba.fill sets a field to: a text, a check box's state, or the option chosen.
   type field_value = String | bool
@@ -87,7 +87,8 @@ module Gamba
   def self.document: (?page_size: String | [Numeric, Numeric], ?page_layout: :portrait | :landscape, ?margin: Numeric | Array[Numeric],
                       ?left_margin: Numeric, ?right_margin: Numeric, ?top_margin: Numeric, ?bottom_margin: Numeric, ?background: String,
                       ?info: Hash[Symbol, untyped], ?print_scaling: :none, ?pdf_a: bool | :a | :b | nil, ?pdf: :ua | false | nil, ?lang: String,
-                      ?background_pdf: String | false, ?background_pdf_page: Integer, ?watermark: Hash[Symbol, untyped], ?bleed: Numeric,
+                      ?background_pdf: pdf | ::_ToPath | _Downloadable | false | nil, ?background_pdf_page: Integer,
+                      ?watermark: String | Hash[Symbol, untyped] | false | nil, ?bleed: Numeric,
                       ?crop_marks: bool, ?fallback_fonts: Array[String]) ?{ (Gamba::Document document) -> void } -> Gamba::Document
 
   def self.eager_load!: () -> void
@@ -157,15 +158,36 @@ module Gamba
 
   # An invoice as data. Its parts are Hashes of the keywords Gamba::Invoice's classes take, or those classes.
   class Invoice
-    def initialize: (number: String, issued_on: ::Date, seller: Hash[Symbol, untyped], buyer: Hash[Symbol, untyped],
+    def initialize: (number: String, issued_on: ::Date, seller: Hash[Symbol, untyped] | Party, buyer: Hash[Symbol, untyped] | Party,
                      lines: Array[Hash[Symbol, untyped] | Line], ?type: :invoice | :credit_note, ?currency: String,
-                     ?allowances: Array[Hash[Symbol, untyped]], ?charges: Array[Hash[Symbol, untyped]], ?due_on: ::Date?,
-                     ?delivered_on: ::Date?, ?deliver_to: Hash[Symbol, untyped]?, ?period: Range[::Date]?, ?buyer_reference: String?,
-                     ?order_reference: String?, ?preceding_invoice: String | Hash[Symbol, untyped] | nil,
-                     ?notes: Array[String | { text: String, ?subject: String }], ?payment: Hash[Symbol, untyped]?, ?payment_terms: String?,
-                     ?exemptions: Hash[Symbol, String | { ?reason: String, ?code: String }], ?paid: String | Numeric) -> void
+                     ?allowances: Array[Hash[Symbol, untyped] | Adjustment], ?charges: Array[Hash[Symbol, untyped] | Adjustment], ?due_on: ::Date?,
+                     ?delivered_on: ::Date?, ?deliver_to: Hash[Symbol, untyped] | Delivery | nil, ?period: Range[::Date]?, ?buyer_reference: String?,
+                     ?order_reference: String?, ?preceding_invoice: String | Hash[Symbol, untyped] | Reference | nil,
+                     ?notes: Array[String | { text: String, ?subject: String } | Note], ?payment: Hash[Symbol, untyped] | Payment | nil,
+                     ?payment_terms: String?, ?exemptions: Hash[Symbol, String | { ?reason: String, ?code: String } | Exemption], ?paid: String | Numeric) -> void
+
+    class Adjustment
+    end
+
+    class Delivery
+    end
+
+    class Exemption
+    end
 
     class Line
+    end
+
+    class Note
+    end
+
+    class Party
+    end
+
+    class Payment
+    end
+
+    class Reference
     end
   end
 
@@ -179,13 +201,13 @@ module Gamba
     # grow is refused on the document, and width and grow on the cells of a grid or columns: one signature serves
     # them all here, so the code raises where RBS cannot tell them apart.
     module Builder
-      def table: (Array[untyped] rows, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: String,
-                  ?lang: String, ?columns: Hash[Symbol, column], ?header: header | bool, ?stripes: Array[color], ?cell: cell) ?{ (untyped table) -> void } -> self
+      def table: (Enumerable[untyped] rows, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: String,
+                  ?lang: String, ?columns: Hash[Symbol | String, column], ?header: header | bool, ?stripes: Array[color], ?cell: cell) ?{ (untyped table) -> void } -> self
 
-      def image: (file source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String, ?lang: String,
+      def image: (file | _Downloadable source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String, ?lang: String,
                   ?height: Numeric, ?align: box_align, ?fit: :contain | :fill) -> self
 
-      def pdf_page: (pdf | ::_ToPath source, ?page: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact,
+      def pdf_page: (pdf | ::_ToPath | _Downloadable source, ?page: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact,
                      ?alt: String, ?lang: String, ?height: Numeric, ?align: box_align, ?fit: :contain | :fill) -> self
 
       def svg: (String | ::_ToPath | _Readable | _Downloadable source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool,
