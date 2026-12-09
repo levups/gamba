@@ -24,6 +24,8 @@ def measure(directory, mode)
   require "gamba"
   labels = Dir[File.join(directory, "*.pdf")].sort.map { File.binread(_1) }
   jit = %w[YJIT ZJIT].find { |name| RubyVM.const_defined?(name) && RubyVM.const_get(name).enabled? }
+  # Loads the merging code and its encodings in every mode, so that reading only does not weigh 1.5 MB less for it.
+  Gamba.combine(labels.first(1))
   measures =
     case mode
     when "--read" then {labels: labels.size}
