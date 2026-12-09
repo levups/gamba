@@ -119,15 +119,18 @@ module Gamba
             while (segment = scanner.scan(breaks.scan_pattern))
               if @hyphenated
                 fits = syllable_fits?(segment, breaks, character_spacing)
-              elsif segment == zero_width_space || (without_zero_width_spaces && (measured = segment.delete(zero_width_space)).empty?)
-                fits = @accumulated_width <= @width
               else
-                segment_width = @document.width_of(without_zero_width_spaces ? measured : segment, @width_options) + @spacing_after_line
-                if (fits = @accumulated_width + segment_width <= @width)
-                  @accumulated_width += segment_width
-                  # A soft hyphen is dropped within a line, and the spacing after it.
-                  @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) + character_spacing if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
-                  @spacing_after_line = character_spacing
+                measured = (without_zero_width_spaces && segment.include?(zero_width_space)) ? segment.delete(zero_width_space) : segment
+                if segment == zero_width_space || measured.empty?
+                  fits = @accumulated_width <= @width
+                else
+                  segment_width = @document.width_of(measured, @width_options) + @spacing_after_line
+                  if (fits = @accumulated_width + segment_width <= @width)
+                    @accumulated_width += segment_width
+                    # A soft hyphen is dropped within a line, and the spacing after it.
+                    @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) + character_spacing if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
+                    @spacing_after_line = character_spacing
+                  end
                 end
               end
               if fits

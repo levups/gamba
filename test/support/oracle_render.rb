@@ -362,25 +362,25 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
 
       character_spacing = @document.character_spacing
       tokenize(fragment).each do |segment|
-        shy = soft_hyphen(segment.encoding)
-        zwsp = zero_width_space(segment.encoding)
-        measured = (zwsp && !character_spacing.zero? && segment.include?(zwsp)) ? segment.delete(zwsp) : segment
-        unspaced_width = (segment == zwsp) ? 0 : @document.width_of(segment, kerning: @kerning)
+        soft_hyphen_character = soft_hyphen(segment.encoding)
+        zero_width_space_character = zero_width_space(segment.encoding)
+        measured = (zero_width_space_character && !character_spacing.zero? && segment.include?(zero_width_space_character)) ? segment.delete(zero_width_space_character) : segment
+        unspaced_width = (segment == zero_width_space_character) ? 0 : @document.width_of(segment, kerning: @kerning)
         unspaced_fits = @unspaced_width + unspaced_width <= @width
-        if segment == zwsp || measured.empty?
+        if segment == zero_width_space_character || measured.empty?
           fits = @accumulated_width <= @width
         else
           segment_width = @document.width_of(measured, kerning: @kerning) + @spacing_after_line
           if (fits = @accumulated_width + segment_width <= @width)
             @accumulated_width += segment_width
-            @accumulated_width -= @document.width_of(shy, kerning: @kerning) + character_spacing if segment[-1] == shy
+            @accumulated_width -= @document.width_of(soft_hyphen_character, kerning: @kerning) + character_spacing if segment[-1] == soft_hyphen_character
             @spacing_after_line = character_spacing
           end
         end
         PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS" unless fits == unspaced_fits
         if unspaced_fits
           @unspaced_width += unspaced_width
-          @unspaced_width -= @document.width_of(shy, kerning: @kerning) if segment[-1] == shy
+          @unspaced_width -= @document.width_of(soft_hyphen_character, kerning: @kerning) if segment[-1] == soft_hyphen_character
         end
         if fits
           @fragment_output += segment
@@ -397,14 +397,14 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
 
     def append_char(char)
       unspaced_width = @document.width_of(char)
-      char_width = unspaced_width + @spacing_after_line
-      fits = @accumulated_width + char_width <= @width
+      character_width = unspaced_width + @spacing_after_line
+      fits = @accumulated_width + character_width <= @width
       unspaced_fits = @unspaced_width + unspaced_width <= @width
       PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS" unless fits == unspaced_fits
       @unspaced_width += unspaced_width if unspaced_fits
       return false unless fits
 
-      @accumulated_width += char_width
+      @accumulated_width += character_width
       @fragment_output << char
       @spacing_after_line = @document.character_spacing
       true

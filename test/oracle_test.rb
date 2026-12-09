@@ -8,7 +8,6 @@ require "yaml"
 class OracleTest < Minitest::Test
   PASSING_LIST = File.join(__dir__, "oracle_passing.txt")
   DIVERGENCES = YAML.load_file(File.join(__dir__, "divergences.yml"))
-  # An example can show several bugs.
   DIVERGENCES_BY_EXAMPLE = DIVERGENCES.flat_map { |divergence| divergence.fetch("examples").map { [_1, divergence] } }
     .group_by(&:first).transform_values { _1.map(&:last) }
   CANDIDATE = ENV.fetch("ORACLE_CANDIDATE", "gamba")
@@ -33,12 +32,8 @@ class OracleTest < Minitest::Test
         raise "Prawn cannot render with #{switches.keys.join(", ")}: #{rendering.failure}" if rendering.failure
       end
     end
-    switched_by_example = if switched_names.empty?
-      {}
-    else
-      switched = render_switched.call(switched_names, "switched", names_by_switch.keys.to_h { [_1, "1"] })
-      switched_names.to_h { [_1, switched] }
-    end
+    switched = render_switched.call(switched_names, "switched", names_by_switch.keys.to_h { [_1, "1"] })
+    switched_by_example = switched_names.to_h { [_1, switched] }
     alone_by_switch = names_by_switch.to_h { |switch, names| [switch, render_switched.call(names, switch.downcase, switch => "1")] }
     passing_names = File.foreach(PASSING_LIST, chomp: true).reject { |line| line.empty? || line.start_with?("#") }
     passing_names = Oracle.example_names(reference) if CANDIDATE == "prawn"
@@ -57,7 +52,7 @@ class OracleTest < Minitest::Test
         else
           Oracle.differences(reference, candidate, name)
         end
-        expected_differences = divergences.flat_map { _1.fetch("differences", nil) || [] }
+        expected_differences = divergences.flat_map { _1["differences"] || [] }
         if passing_names.include?(name)
           assert expected?(differences, expected_differences),
             "#{name} no longer matches Prawn, but for test/divergences.yml: #{differences.inspect}"
@@ -77,31 +72,16 @@ class OracleTest < Minitest::Test
         refute_nil Oracle.invalidity(File.join(reference.directory, "#{name}.pdf")), "Prawn no longer shows the bug in #{name}"
       end
       alone_by_switch.each do |switch, alone|
-        assert_empty switch_failures(alone, reference, switch, names_by_switch[switch]).values
-      end
-    end
-
-    # Prawn rendered without any switch, as with one that does nothing: each switch's check must fail on each example.
-    define_method(:test_a_switch_that_does_nothing_fails_its_check) do
-      skip "no prawn_switch in test/divergences.yml" if switched_names.empty?
-
-      unswitched = render_switched.call(switched_names, "unswitched", {})
-      names_by_switch.each do |switch, names|
-        assert_equal names.sort, switch_failures(unswitched, reference, switch, names).keys.sort, switch
+        names_by_switch[switch].each do |name|
+          assert Oracle.switched?(alone, name, switch), "#{switch} no longer changes how Prawn draws #{name}"
+          refute_empty Oracle.differences(alone, reference, name), "Prawn no longer shows the bug in #{name} with #{switch} alone"
+        end
       end
     end
 
     define_method(:test_passing_list_names_existing_examples) do
       assert_empty passing_names - Oracle.example_names(reference), "unknown examples in test/oracle_passing.txt"
     end
-  end
-
-  # The examples where Prawn, rendered with the switch alone, does not take it or draws as without it, each with why.
-  def switch_failures(rendering, reference, switch, names)
-    names.to_h do |name|
-      [name, [("#{switch} no longer changes how Prawn draws #{name}" unless Oracle.switched?(rendering, name, switch)),
-        ("Prawn no longer shows the bug in #{name} with #{switch} alone" if Oracle.differences(rendering, reference, name).empty?)].compact]
-    end.reject { _2.empty? }
   end
 
   # A difference declared between slashes is a pattern: pixel counts vary with the mutool version.

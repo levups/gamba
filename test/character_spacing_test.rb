@@ -10,7 +10,7 @@ class CharacterSpacingTest < Minitest::Test
   LEFT = 50
   WIDTH = 200
   # pdftotext rounds the positions it prints.
-  TOLERANCE = 0.01
+  TOLERANCE = Gamba::PdfCheck::POSITION_TOLERANCE
 
   def setup
     skip "pdftotext is not installed" unless system("pdftotext", "-v", err: File::NULL)
@@ -54,8 +54,8 @@ class CharacterSpacingTest < Minitest::Test
 
   def assert_inside(words, message, width: WIDTH)
     refute_empty words, message
-    assert_operator words.map { _1[0] }.min, :>=, LEFT - TOLERANCE, message
-    assert_operator words.map { _1[1] }.max, :<=, LEFT + width + TOLERANCE, message
+    assert_operator words.map(&:first).min, :>=, LEFT - TOLERANCE, message
+    assert_operator words.map(&:last).max, :<=, LEFT + width + TOLERANCE, message
   end
 
   # Where the ink of each word starts and ends, without the spacing after its last letter.
