@@ -15,7 +15,6 @@ module Gamba
     end
 
     def matrix_for_pdf(matrix)
-      # The first two rows, transposed and flattened.
       [matrix.a, matrix.d, matrix.b, matrix.e, matrix.c, matrix.f]
     end
 

@@ -53,8 +53,8 @@ class SvgMatrixTest < Minitest::Test
     yield
   rescue ExceptionForMatrix::ErrNotRegular
     nil
-  rescue ArgumentError => error
-    error
+  rescue ArgumentError => exception
+    exception
   end
 
   def assert_same_numbers(expected, actual, *inputs)

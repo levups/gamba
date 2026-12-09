@@ -12,8 +12,7 @@ class GemspecTest < Minitest::Test
     assert_empty license_files - shipped
   end
 
-  # SVG reads its stylesheets with its own parser, which removed css_parser and addressable, and multiplies its own
-  # matrices, which removed matrix: REXML, which reads the SVG, is left.
+  # SVG parses its own CSS and multiplies its own matrices: only REXML, which reads the SVG, is left.
   def test_runtime_dependencies_are_the_ones_svg_needs
     dependencies = Dir.chdir(ROOT) { Gem::Specification.load("gamba.gemspec").runtime_dependencies.map(&:name) }
 

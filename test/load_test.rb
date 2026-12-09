@@ -24,7 +24,7 @@ class LoadTest < Minitest::Test
     RUBY
   end
 
-  # The gemspec no longer lists matrix: SVG, gradients and patterns included, nothing may load it.
+  # The gemspec does not list matrix: nothing in SVG, gradients and patterns included, may load it.
   def test_svg_draws_without_the_matrix_gem
     assert_equal "nil", ruby(<<~RUBY)
       require "gamba"

@@ -215,13 +215,9 @@ module Gamba
       end
     end
 
-    # The corners in gradient space, or nil when the matrix flattens the gradient and has no inverse.
     def bounding_box_corners(matrix)
-      if bounding_box
-        gradient_matrix.inverse&.then { transformed_corners(_1, *bounding_box) }
-      else
-        matrix.inverse&.then { transformed_corners(_1, *prawn_bounding_box) }
-      end
+      inverse, box = bounding_box ? [gradient_matrix.inverse, bounding_box] : [matrix.inverse, prawn_bounding_box]
+      transformed_corners(inverse, *box) if inverse
     end
 
     def prawn_bounding_box
