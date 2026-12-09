@@ -47,7 +47,13 @@ module Gamba
       @scanner = StringScanner.new(data)
       @document = REXML::Document.new
       @context = @document
-      @namespaces = [{"xml" => XML_NAMESPACE}]
+      # The prefixes in scope, and for each open element the ones it rebound, with their previous URI.
+      @namespaces = {"xml" => XML_NAMESPACE}
+      @rebound_prefixes = []
+      # 2026-12: REXML 3.4's parser forgets to restore the prefixes an element with content rebound once it ends, and
+      # checks attributes for namespace conflicts against that map: kept as well, so that a conflict in either map goes
+      # to REXML.
+      @rexml_namespaces = {"xml" => XML_NAMESPACE}
     end
 
     def parse
@@ -88,8 +94,11 @@ module Gamba
       raise Unsupported if @root && outside_root?
 
       prefixes = [scanner[1]] if scanner[1]
-      scope = @namespaces.last
+      namespaces = @namespaces
+      rexml_namespaces = @rexml_namespaces
       value_by_name = {}
+      previous_by_prefix = nil
+      rexml_previous_by_prefix = nil
       expanded_names = nil
       closed = false
       loop do
@@ -117,32 +126,38 @@ module Gamba
           # REXML refuses to bind xmlns, and xml to any other namespace.
           raise Unsupported if local_name == "xmlns" || local_name == "xml"
 
-          scope = scope.dup if scope.equal?(@namespaces.last)
-          scope[local_name] = value
+          (previous_by_prefix ||= {})[local_name] = namespaces[local_name]
+          (rexml_previous_by_prefix ||= {})[local_name] = rexml_namespaces[local_name]
+          namespaces[local_name] = value
+          rexml_namespaces[local_name] = value
         elsif prefix
           (prefixes ||= []) << prefix unless prefix == "xml"
-          # Two attributes of one name in one namespace, as REXML resolves them while it reads the tag: a prefix not
-          # declared yet has none.
-          expanded_name = [scope[prefix], local_name]
+          # Two attributes of one name in one namespace, as REXML resolves them while it reads the tag. A prefix
+          # declared further on in the tag has no namespace yet, and may clash with an unprefixed name: REXML decides.
+          uri = namespaces[prefix] or raise Unsupported
           expanded_names ||= {}
-          raise Unsupported if expanded_names.key?(expanded_name)
+          expanded_name = [uri, local_name]
+          rexml_expanded_name = [:rexml, rexml_namespaces[prefix], local_name]
+          raise Unsupported if expanded_names.key?(expanded_name) || expanded_names.key?(rexml_expanded_name)
 
           expanded_names[expanded_name] = true
-        elsif expanded_names&.key?([nil, local_name])
-          raise Unsupported
+          expanded_names[rexml_expanded_name] = true
         end
         value_by_name[attribute] = value
       end
-      raise Unsupported if prefixes&.any? { !scope.key?(_1) }
+      raise Unsupported if prefixes&.any? { !namespaces.key?(_1) }
 
       @root = true
       element = @context.add_element(name)
       attributes = element.attributes
       value_by_name.each { |attribute, value| attributes[attribute] = REXML::Attribute.new(attribute, value) }
-      return if closed
-
-      @namespaces << scope
-      @context = element
+      if closed
+        restore(namespaces, previous_by_prefix)
+        restore(rexml_namespaces, rexml_previous_by_prefix)
+      else
+        @rebound_prefixes << previous_by_prefix
+        @context = element
+      end
     end
 
     def end_tag
@@ -152,8 +167,14 @@ module Gamba
       scanner.skip(SPACES)
       raise Unsupported unless scanner.skip(">")
 
-      @namespaces.pop
+      restore(@namespaces, @rebound_prefixes.pop)
       @context = @context.parent
+    end
+
+    def restore(namespaces, previous_by_prefix)
+      previous_by_prefix&.each do |prefix, uri|
+        uri ? namespaces[prefix] = uri : namespaces.delete(prefix)
+      end
     end
 
     # XML 1.0 §2.5: a comment holds no "--", so the first one must close it, as "-->". Anything else, such as "--->"
@@ -196,8 +217,9 @@ module Gamba
     end
 
     def doctype
-      raise Unsupported if @root || @document.doctype || !@scanner.scan(DOCTYPE)
+      raise Unsupported if @root || @doctype || !@scanner.scan(DOCTYPE)
 
+      @doctype = true
       scanner = @scanner
       if scanner[3]
         REXML::DocType.new([scanner[1], "SYSTEM", scanner[4], nil], @document)
@@ -213,7 +235,7 @@ module Gamba
         raise Unsupported unless BLANK.match?(text)
 
         # REXML keeps the blanks before the root, but drops those after a DOCTYPE or the root.
-        @document.add(REXML::Text.new(text, @document.whitespace, nil, true)) unless @root || @document.doctype
+        @document.add(REXML::Text.new(text, @document.whitespace, nil, true)) unless @root || @doctype
       else
         @context.add(REXML::Text.new(text, @context.whitespace, nil, true))
       end

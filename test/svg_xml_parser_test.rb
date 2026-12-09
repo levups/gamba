@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require_relative "support/rexml_trees"
 require "gamba/svg"
+require "timeout"
 
 # Prawn::SVG::XMLParser against REXML::Document.new: the same tree, node for node, or the same error, on prawn-svg's
 # samples, on the forms each branch of the parser takes or leaves to REXML, and on samples mutated from a seed.
@@ -67,6 +68,9 @@ class SvgXmlParserTest < Minitest::Test
     "one name in one namespace" => %(#{SVG}<g xmlns:a="https://example.com/" xmlns:b="https://example.com/" a:x="1" b:x="2"/></svg>),
     "prefix declared after its use" => %(<svg x:a="1" a="2" xmlns:x="https://example.com/"/>),
     "prefix declared after its use, second" => %(<svg a="2" x:a="1" xmlns:x="https://example.com/"/>),
+    "prefix rebound by an element with content" => %(<svg xmlns:a="https://example.com/a" xmlns:b="https://example.com/b"><g xmlns:b="https://example.com/a"></g><rect a:x="1" b:x="2"/></svg>),
+    "prefix rebound by an empty element" => %(<svg xmlns:a="https://example.com/a" xmlns:b="https://example.com/b"><g xmlns:b="https://example.com/a"/><rect a:x="1" b:x="2"/></svg>),
+    "prefix declared by a sibling with content" => %(<svg><g xmlns:x="https://example.com/x"></g><x:g/></svg>),
     "non-ASCII names" => %(<svg xmlns="http://www.w3.org/2000/svg"><café été="1"/><gé:a xmlns:gé="https://example.com/"/></svg>),
     "duplicate attribute" => %(#{SVG}<rect width="1" width="2"/></svg>),
     "character references" => %(#{SVG}<text title="&lt;&#65;&#x42;&quot;">&gt;&amp;&#233;</text></svg>),
@@ -138,7 +142,47 @@ class SvgXmlParserTest < Minitest::Test
     assert_empty differences, "seed #{SEED}"
   end
 
+  # Nested elements declaring, rebinding and using a few prefixes, which the samples seldom do.
+  def test_random_namespace_declarations_parse_as_rexml_parses_them
+    random = Random.new(SEED)
+    differences = CASES.times.filter_map do |index|
+      data = namespaced_document(random)
+      "case #{index}: #{data}" unless RexmlTrees.outcome { REXML::Document.new(data) } == RexmlTrees.outcome { Parser.parse(data) }
+    end
+    assert_empty differences, "seed #{SEED}"
+  end
+
+  def test_prefixes_declared_at_each_level_parse_in_linear_time
+    data = "<svg>#{Array.new(20_000) { %(<g xmlns:p#{_1}="https://example.com/">) }.join}#{"</g>" * 20_000}</svg>"
+    Timeout.timeout(10) { Parser.parse(data) }
+  end
+
+  def test_nodes_before_the_root_parse_in_linear_time
+    Timeout.timeout(10) { Parser.parse("<!---->\n" * 20_000 + "<svg/>") }
+  end
+
   private
+
+  def namespaced_document(random)
+    prefixes = %w[a b c]
+    uris = %w[https://example.com/1 https://example.com/2]
+    element = lambda do |depth|
+      prefix = prefixes.sample(random:) if random.rand < 0.3
+      name = prefix ? "#{prefix}:g" : "g"
+      attributes = Array.new(random.rand(0..4)) do
+        case random.rand(3)
+        when 0 then %(xmlns:#{prefixes.sample(random:)}="#{uris.sample(random:)}")
+        when 1 then %(#{prefixes.sample(random:)}:x="1")
+        else %(x="1")
+        end
+      end.uniq { _1.split("=").first }
+      attributes.prepend(*prefixes.sample(random.rand(0..3), random:).map { %(xmlns:#{_1}="#{uris.sample(random:)}") }) if depth == 0
+      attributes.uniq! { _1.split("=").first }
+      children = (depth < 3) ? Array.new(random.rand(0..3)) { element.call(depth + 1) }.join : ""
+      (children.empty? && random.rand < 0.5) ? "<#{name} #{attributes.join(" ")}/>" : "<#{name} #{attributes.join(" ")}>#{children}</#{name}>"
+    end
+    element.call(0)
+  end
 
   def mutate(data, random)
     data = data.byteslice(0, random.rand(200..3000)) if random.rand < 0.3
