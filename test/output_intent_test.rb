@@ -44,7 +44,7 @@ class OutputIntentTest < Minitest::Test
     objects = PdfObjects.new(document.to_s)
     intent = objects.value(objects.catalog.fetch("/OutputIntents").first)
 
-    assert_equal "u:sRGB IEC61966-2.1", intent["/OutputConditionIdentifier"]
+    assert_equal "u:#{Gamba::PdfA::SrgbProfile::DESCRIPTION}", intent["/OutputConditionIdentifier"]
     assert_equal 3, objects.value(intent["/DestOutputProfile"])["/N"]
   end
 
