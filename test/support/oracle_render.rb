@@ -57,6 +57,8 @@ module PrawnSwitch
   RESUMED_STATE = %i[fill_color fill_pattern stroke_color stroke_pattern line_width cap_style join_style dash blend_mode].freeze
   # Gamba's PDF::Core::GraphicState::DEFAULT_TEXT_STATE, which Prawn's pdf-core lacks.
   DEFAULT_TEXT_STATE = {text_rendering_mode: :fill, character_spacing: 0, word_spacing: 0, horizontal_text_scaling: 100, rise: 0}.freeze
+  # Gamba's Prawn::Text::Formatted::LineWrap::SPACED_WIDTH_TOLERANCE_POINTS.
+  SPACED_WIDTH_TOLERANCE_POINTS = 0.000001
 
   class << self
     # The switches that changed what Prawn draws for the example being rendered.
@@ -345,8 +347,9 @@ if ENV["ORACLE_SKIP_UNKNOWN_TEXT_RENDERING_MODE"]
 end
 
 # ORACLE_CHARACTER_SPACING_BETWEEN_WORDS: like Gamba, a line being wrapped counts the character spacing after the
-# last glyph of each word it measures before the next one, and none after a soft hyphen dropped within the line or
-# a zero-width space, which is never drawn. Prawn's own width runs alongside, to tell where a line breaks elsewhere.
+# last glyph of each word it measures before the next one of the same fragment, and none after a soft hyphen dropped
+# within the line or a zero-width space, which is never drawn. Prawn's own width runs alongside, to tell where a line
+# breaks elsewhere.
 if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
   Prawn::Text::Formatted::LineWrap.prepend(Module.new do
     private
@@ -361,6 +364,8 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
       return super if fragment == "" || fragment == "\n"
 
       character_spacing = @document.character_spacing
+      @spacing_after_line = 0
+      @fit_width = character_spacing.zero? ? @width : @width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
       tokenize(fragment).each do |segment|
         soft_hyphen_character = soft_hyphen(segment.encoding)
         zero_width_space_character = zero_width_space(segment.encoding)
@@ -368,13 +373,18 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
         unspaced_width = (segment == zero_width_space_character) ? 0 : @document.width_of(segment, kerning: @kerning)
         unspaced_fits = @unspaced_width + unspaced_width <= @width
         if segment == zero_width_space_character || measured.empty?
-          fits = @accumulated_width <= @width
+          fits = @accumulated_width <= @fit_width
         else
           segment_width = @document.width_of(measured, kerning: @kerning) + @spacing_after_line
-          if (fits = @accumulated_width + segment_width <= @width)
+          if (fits = @accumulated_width + segment_width <= @fit_width)
             @accumulated_width += segment_width
-            @accumulated_width -= @document.width_of(soft_hyphen_character, kerning: @kerning) + character_spacing if segment[-1] == soft_hyphen_character
-            @spacing_after_line = character_spacing
+            if segment[-1] == soft_hyphen_character
+              lone_soft_hyphen = segment == soft_hyphen_character
+              @accumulated_width -= @document.width_of(soft_hyphen_character, kerning: @kerning) + (lone_soft_hyphen ? @spacing_after_line : character_spacing)
+              @spacing_after_line = character_spacing unless lone_soft_hyphen
+            else
+              @spacing_after_line = character_spacing
+            end
           end
         end
         PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS" unless fits == unspaced_fits
@@ -398,7 +408,7 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
     def append_char(char)
       unspaced_width = @document.width_of(char)
       character_width = unspaced_width + @spacing_after_line
-      fits = @accumulated_width + character_width <= @width
+      fits = @accumulated_width + character_width <= @fit_width
       unspaced_fits = @unspaced_width + unspaced_width <= @width
       PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS" unless fits == unspaced_fits
       @unspaced_width += unspaced_width if unspaced_fits

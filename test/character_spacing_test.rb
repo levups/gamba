@@ -50,6 +50,62 @@ class CharacterSpacingTest < Minitest::Test
     assert_inside words, "a word wider than its box"
   end
 
+  def test_lines_of_several_fragments_stay_inside_their_box
+    text = TEXT.split(" ").each_with_index.map { |word, index| index.odd? ? "<b>#{word}</b>" : word }.join(" ")
+    [-1, 1].product(%i[left right]).each do |spacing, align|
+      words = words_of do
+        text_box text, at: [LEFT, 700], width: WIDTH, align:, character_spacing: spacing, size: 10, inline_format: true
+      end
+
+      assert_inside words, "character_spacing #{spacing}, align #{align}"
+    end
+  end
+
+  def test_a_line_of_several_fragments_fits_a_box_as_wide_as_its_fragments
+    pdf = Prawn::Document.new
+    pdf.character_spacing(2) do
+      width = pdf.width_of("Alice ") + pdf.width_of("was", style: :bold) + pdf.width_of(" here")
+      rest = pdf.formatted_text_box([{text: "Alice "}, {text: "was", styles: [:bold]}, {text: " here"}], at: [0, 700], width:, height: 14)
+
+      assert_empty rest
+    end
+  end
+
+  def test_text_fits_a_box_as_wide_as_its_width_of
+    pdf = Prawn::Document.new
+    text = "had of into into bank"
+    [0.1, 1, 2].each do |spacing|
+      pdf.character_spacing(spacing) do
+        rest = pdf.text_box(text, at: [0, 700], width: pdf.width_of(text, size: 9), height: 12, size: 9)
+
+        assert_equal "", rest, "character_spacing #{spacing}"
+      end
+    end
+  end
+
+  def test_hyphenated_lines_with_zero_width_spaces_stay_inside_their_box
+    font_file = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(font_file)
+
+    text = TEXT.split(" ").join(" ​")
+    [-1, -2].each do |spacing|
+      words = words_of do
+        font font_file
+        text_box text, at: [LEFT, 700], width: WIDTH, character_spacing: spacing, size: 10, hyphenate: "en"
+      end
+
+      assert_inside words, "character_spacing #{spacing}"
+    end
+  end
+
+  def test_a_soft_hyphen_opening_a_line_leaves_it_empty
+    box = Prawn::Text::Formatted::Box.new([{text: "­"}, {text: " Alice was here"}], document: Prawn::Document.new, at: [0, 700],
+      width: WIDTH, character_spacing: 2)
+    box.render
+
+    assert_equal "Alice was here", box.text
+  end
+
   private
 
   def assert_inside(words, message, width: WIDTH)
