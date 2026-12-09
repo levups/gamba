@@ -76,9 +76,11 @@ class ReferenceDocs
 
     def feed(digest, value, visited)
       if value.is_a?(Gamba::PDF::Core::Reader::Ref)
-        return digest << "R" if visited[value.number]
+        # A reference seen before is written as the order it was first reached in, so that swapping two of them
+        # changes the digest.
+        return digest << "R#{visited[value.number]} " if visited.key?(value.number)
 
-        visited[value.number] = true
+        visited[value.number] = visited.size
         value = reader.resolve(value)
       end
       case value

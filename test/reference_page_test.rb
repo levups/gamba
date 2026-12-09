@@ -77,6 +77,15 @@ class ReferencePageTest < Minitest::Test
     assert_equal 2, digests.uniq.size
   end
 
+  def test_which_object_a_repeated_reference_reaches_is_in_the_digest
+    digests = ["4 0 R", "5 0 R"].map do |again|
+      pdf = minimal_pdf(page: "/Resources << /Fonts [4 0 R 5 0 R #{again}] >>", objects: ["<< /Name /alice >>", "<< /Name /bob >>"])
+      ReferenceDocs::Example.new("fonts", "", pdf, 1).digest
+    end
+
+    assert_equal 2, digests.uniq.size
+  end
+
   def test_what_the_catalog_says_of_form_fields_is_in_the_digest
     digests = %w[true false].map do |need_appearances|
       ReferenceDocs::Example.new("form", "", minimal_pdf(catalog: "/AcroForm << /NeedAppearances #{need_appearances} >>"), 1).digest
@@ -105,8 +114,8 @@ class ReferencePageTest < Minitest::Test
 
   private
 
-  def minimal_pdf(media_box: "0 0 100 100", catalog: "")
-    objects = ["<< /Type /Catalog /Pages 2 0 R #{catalog} >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [#{media_box}] >>"]
+  def minimal_pdf(media_box: "0 0 100 100", catalog: "", page: "", objects: [])
+    objects = ["<< /Type /Catalog /Pages 2 0 R #{catalog} >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [#{media_box}] #{page} >>", *objects]
     pdf = +"%PDF-1.7\n"
     offsets = objects.each_with_index.map do |object, index|
       offset = pdf.bytesize
@@ -114,8 +123,8 @@ class ReferencePageTest < Minitest::Test
       offset
     end
     xref = pdf.bytesize
-    pdf << "xref\n0 4\n0000000000 65535 f \n" << offsets.map { format("%010d 00000 n \n", _1) }.join
-    pdf << "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n#{xref}\n%%EOF\n"
+    pdf << "xref\n0 #{objects.size + 1}\n0000000000 65535 f \n" << offsets.map { format("%010d 00000 n \n", _1) }.join
+    pdf << "trailer\n<< /Size #{objects.size + 1} /Root 1 0 R >>\nstartxref\n#{xref}\n%%EOF\n"
   end
 
   def chunk(type, content)
