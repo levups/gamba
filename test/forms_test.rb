@@ -46,6 +46,9 @@ class FormsTest < Minitest::Test
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.text_field "name", at: [0, 700], width: 100, height: 20, value: "Ελένη" }
     assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, comb: true }
     assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, value: "123456", max_length: 5 }
+    [0, -2, 2.5, "5"].each do |max_length|
+      assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, comb: true, max_length: }
+    end
     assert_raises(ArgumentError) { document.text_field "", at: [0, 700], width: 100, height: 20 }
     assert_raises(ArgumentError) { document.radio_buttons "size", buttons: {"s" => [0, 0]}, selected: "xl" }
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
@@ -101,6 +104,16 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba.fill(form, "size" => "xl") }
     assert_raises(ArgumentError) { Gamba.fill(form, "country" => "Spain") }
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.fill(form, "name" => "Ελένη") }
+  end
+
+  def test_fill_draws_a_comb_with_an_unusable_max_length_on_one_line
+    [0, 2.5, PDF::Core::LiteralString.new("5")].each do |max_length|
+      form = Prawn::Document.new { text_field("code", at: [0, 700], width: 100, height: 20, comb: true, max_length: 4).data[:MaxLen] = max_length }.render
+      filled = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(Gamba.fill(form, "code" => "AB")), "-").first.b
+
+      refute_match(/\b(NaN|Inf)\b/, filled, max_length.inspect)
+      assert_includes filled, "(AB) Tj", max_length.inspect
+    end
   end
 
   def test_combined_forms_keep_their_fields_renamed_where_two_share_a_name
@@ -177,6 +190,9 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.check_box "agree", grow: 1 }
     assert_raises(ArgumentError) { document.check_box "agree", checked: "yes" }
     assert_raises(ArgumentError) { document.radio_button "size", value: "s", selected: 1 }
+    assert_raises(ArgumentError) { document.text_field "code", comb: true, max_length: 0 }
+    assert_raises(ArgumentError) { document.text_field "name", width: -50 }
+    assert_raises(ArgumentError) { document.check_box "agree", width: 4 }
 
     document.radio_button "size", value: "s", selected: true
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
@@ -255,6 +271,35 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.text_field "name", value: "Bob" }
     assert_raises(ArgumentError) { document.radio_button "name", value: "a" }
     assert_raises(ArgumentError) { document.text_field "size" }
+    assert_raises(ArgumentError) { document.text_field "name", value: "Alice", size: 20 }
+  end
+
+  def test_native_fields_join_a_password_field_only_with_the_same_value
+    document = Gamba.document
+    document.text_field "pin", value: "1234", password: true
+    document.text_field "pin", value: "1234", password: true
+
+    assert_raises(ArgumentError) { document.text_field "pin", value: "987654", password: true }
+  end
+
+  def test_a_native_radio_button_joins_prawns_group_named_by_a_symbol
+    document = Gamba.document
+    document.prawn.radio_buttons :size, buttons: {"s" => [0, 700]}
+    document.radio_button "size", value: "m", selected: true
+
+    assert_equal [["size", "/m"]] * 2, acro_form_fields(document.to_s).map { _1.values_at("fullname", "value") }
+    assert_equal 1, qpdf_objects(document.to_s).values.count { _1.dig("value", "/FT") == "/Btn" }
+  end
+
+  def test_a_native_field_left_no_width_in_its_row_cannot_fit
+    document = Gamba.document
+
+    assert_raises(Prawn::Errors::CannotFit) do
+      document.row do |row|
+        row.text "Name", width: document.prawn.bounds.width
+        row.text_field "name", value: "Alice"
+      end
+    end
   end
 
   private

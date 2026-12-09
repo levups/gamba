@@ -117,7 +117,9 @@ module Gamba
       text = value.to_s
       field[:dictionary][:V] = @appearances.string(text)
       shown = flags.anybits?(Forms::PASSWORD) ? "*" * text.length : text
-      cells = field[:MaxLen] if flags.anybits?(Forms::COMB)
+      max_length = value_of(field[:MaxLen])
+      # A crafted file's MaxLen may be anything: the value is then drawn on one line, not in cells.
+      cells = max_length if flags.anybits?(Forms::COMB) && max_length.is_a?(Integer) && max_length.positive?
       each_widget(field) do |widget, width, height|
         widget[:AP] = {N: @appearances.text(shown, width, height, font_size(field, widget), multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end

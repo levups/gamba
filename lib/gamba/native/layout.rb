@@ -1111,6 +1111,7 @@ module Gamba
       def initialize(name, **)
         Gamba::Forms.check_name(name)
         super(**)
+        check_points(:width, given_width) if given_width
         @name = name
       end
 
@@ -1120,7 +1121,9 @@ module Gamba
 
       private
 
-      def measure(_prawn, _width)
+      def measure(_prawn, width)
+        raise Prawn::Errors::CannotFit, "#{description} has #{width.round(1)} pt of width left: give the boxes beside it less" unless width.positive?
+
         @height
       end
 
@@ -1196,6 +1199,8 @@ module Gamba
       def initialize(name, size: DEFAULT_SIZE, **)
         super(name, **)
         check_points(:size, size)
+        raise ArgumentError, "width is #{given_width.inspect}: #{description} is #{size} pt wide, give at least that" if given_width && given_width < size
+
         @height = size
       end
 
@@ -1231,9 +1236,9 @@ module Gamba
         raise ArgumentError, "value is \"Off\": it names the state of a button turned off, give another" if value == "Off"
         check_boolean(:selected, selected)
 
-        super(name, **)
         @value = value
         @selected = selected
+        super(name, **)
       end
 
       private

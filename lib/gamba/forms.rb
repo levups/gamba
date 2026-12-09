@@ -34,6 +34,7 @@ module Gamba
     end
 
     def self.check_text(value, comb:, max_length:)
+      raise ArgumentError, "max_length is #{max_length.inspect}: give the number of characters, above 0" if max_length && !(max_length.is_a?(Integer) && max_length.positive?)
       raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
       raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
     end
@@ -51,7 +52,7 @@ module Gamba
       field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
       shown = password ? value && ("*" * value.length) : value
-      add_field(name, at, width, height, field) do |form_width, form_height|
+      add_field(name, at, width, height, field, secret: (value if password)) do |form_width, form_height|
         text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length)
       end
     end
@@ -144,7 +145,7 @@ module Gamba
 
     def add_to_form(name, field)
       acro_form[:Fields] << field
-      form_fields[name] ||= field
+      form_fields[name.to_s] ||= field
       field
     end
 
@@ -161,24 +162,30 @@ module Gamba
     end
 
     # The field and its widget in one dictionary, its appearance the block's: a form, or forms by state.
-    def add_field(name, corner, width, height, field, &)
+    # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
+    def add_field(name, corner, width, height, field, secret: nil, &)
       Forms.check_name(name)
       check_forms_allowed
       field = {T: field_text(name), **field.compact}
+      settings = [PDF::Core.pdf_object(field.except(:T)), secret]
       existing = form_fields[name] if @joining_fields
-      return join_field(name, existing, corner, width, height, field, &) if existing
+      return join_field(name, existing, settings, corner, width, height, field, &) if existing
 
       widget = form_widget(corner, width, height, **field)
       appearance = yield(width, height)
       widget.data[:AP] = {N: appearance}
+      settings_by_name[name] ||= settings
       add_to_form(name, widget)
     end
 
+    # What each field was first written with, its widget's settings included, for those written again to match.
+    def settings_by_name
+      @settings_by_name ||= {}
+    end
+
     # One more widget for the field name, unless one is already drawn here.
-    def join_field(name, existing, corner, width, height, field)
-      kept = existing.data.slice(*FIELD_KEYS)
-      given = field.slice(*FIELD_KEYS)
-      unless PDF::Core.pdf_object(kept.except(:T)) == PDF::Core.pdf_object(given.except(:T))
+    def join_field(name, existing, settings, corner, width, height, field)
+      unless settings_by_name[name] == settings
         raise ArgumentError, "a field named #{name.inspect} is already written, of another kind or with other settings or value: give each field its own name, or the same settings"
       end
 
