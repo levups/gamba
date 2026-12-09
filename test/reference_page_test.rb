@@ -3,8 +3,6 @@
 require_relative "test_helper"
 require_relative "../script/reference_docs"
 
-# docs/reference.html is what script/reference_docs.rb writes from the code as it is: every method of
-# test/contract/gamba.yml has its entry, every example runs, and each image is named after what its example draws now.
 class ReferencePageTest < Minitest::Test
   def test_every_method_of_the_contract_has_its_entry
     assert_empty ReferenceDocs.new.problems
