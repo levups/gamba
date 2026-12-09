@@ -136,12 +136,13 @@ class LayoutFuzzTest < Minitest::Test
     prawn = document.prawn
     left, bottom, right, top = margin_box(prawn)
     prawn.debug_overlay.instance_variable_get(:@outlines).each do |page, outlines|
-      return "an outline on page #{page} of #{prawn.page_count}" unless page.between?(1, prawn.page_count)
+      number = prawn.pages.index { _1.equal?(page) }
+      return "an outline on a page not in the document" unless number
 
       outline = outlines.find do |x, y, width, height|
         height.negative? || width.negative? || x < left - TOLERANCE || x + width > right + TOLERANCE || y > top + TOLERANCE || y - height < bottom - TOLERANCE
       end
-      return "page #{page}: the outline #{outline.map { _1.round(2) }} leaves the margins #{[left, bottom, right, top]}" if outline
+      return "page #{number + 1}: the outline #{outline.map { _1.round(2) }} leaves the margins #{[left, bottom, right, top]}" if outline
     end
     nil
   rescue Prawn::Errors::CannotFit

@@ -14,8 +14,9 @@ module Gamba
       BASELINE_WIDTH = 0.25
       MARGIN_DASH = 2
 
-      # The part of a flowing box on the page it is on: top is nil until the box goes on, on the next page.
-      Part = Struct.new(:page, :top, :left, :width, :bounds, :within_margins, :cursor, :offset)
+      # The part of a flowing box on the page it is on: top is nil until the box goes on, on the next page. offset
+      # is where the box started in the page's content, nil once it went on to another page.
+      Part = Struct.new(:page, :top, :left, :width, :bounds, :within_margins, :offset)
 
       # debug: as Gamba.document and Prawn::Document#gamba take it: once on, the document keeps its overlay.
       def self.attach(prawn, debug)
@@ -28,8 +29,9 @@ module Gamba
 
       def initialize(prawn)
         @prawn = prawn
-        @outlines = Hash.new { |outlines, page| outlines[page] = [] }
-        @baselines = Hash.new { |baselines, page| baselines[page] = [] }
+        # By page, not number: Prawn code may insert or delete pages before the document is rendered.
+        @outlines = Hash.new { |outlines, page| outlines[page] = [] }.compare_by_identity
+        @baselines = Hash.new { |baselines, page| baselines[page] = [] }.compare_by_identity
         @parts = []
       end
 
@@ -38,7 +40,7 @@ module Gamba
       # is outlined there only.
       def flow(cursor, left, width)
         bounds = @prawn.bounds
-        part = Part.new(@prawn.page_number, cursor.y, left, width, bounds, bounds.equal?(@prawn.margin_box), cursor, content_size)
+        part = Part.new(@prawn.page, cursor.y, left, width, bounds, bounds.equal?(@prawn.margin_box), content_size)
         @parts.push(part)
         result = yield
         resume(part)
@@ -53,15 +55,24 @@ module Gamba
       # A box placed whole, at a place its container chose. A gap can leave the cursor below the room before the next
       # box moves to the next page: nothing of the box is on this one.
       def outline(left, top, width, height)
-        return if height.negative?
+        return if height.negative? || @prawn.page.in_stamp_stream?
 
-        @outlines[@prawn.page_number] << [left, top, width, height]
+        @outlines[@prawn.page] << [left, top, width, height]
       end
 
-      # A fragment of text drawn from x to the right, its baseline at y, relative to the bounds it is drawn in.
+      # A fragment of text drawn from x to the right, its baseline at y, relative to the bounds it is drawn in. A
+      # stamp is drawn on pages unknown here.
       def baseline(x, width, y)
+        return if @prawn.page.in_stamp_stream?
+
         bounds = @prawn.bounds
-        @baselines[@prawn.page_number] << [bounds.absolute_left + x, bounds.absolute_bottom + y, width]
+        @baselines[@prawn.page] << [bounds.absolute_left + x, bounds.absolute_bottom + y, width]
+      end
+
+      # A stack's decoration, drawn beneath what the page holds of it once that is known, is not what the boxes
+      # flowing in it drew.
+      def inserted(offset, bytesize)
+        @parts.each { |part| part.offset += bytesize if part.page.equal?(@prawn.page) && part.offset&.>=(offset) }
       end
 
       # Called by the document before it leaves the current page: each box flowing on it ends there, at the bottom
@@ -69,7 +80,7 @@ module Gamba
       def leaving_page
         @parts.each do |part|
           resume(part)
-          next unless part.page == @prawn.page_number
+          next unless part.page.equal?(@prawn.page)
 
           bottom = bottom_of(part)
           outline(part.left, part.top, part.width, part.top - bottom) unless empty?(part) || part.top <= bottom
@@ -84,7 +95,7 @@ module Gamba
         @drawn = true
         (1..@prawn.page_count).each do |page_number|
           @prawn.go_to_page(page_number)
-          @prawn.tag_artifact { @prawn.canvas { draw_page(page_number) } }
+          @prawn.tag_artifact { @prawn.canvas { draw_page(@prawn.page) } }
         end
       end
 
@@ -94,14 +105,14 @@ module Gamba
       def resume(part)
         return if part.top
 
-        part.page = @prawn.page_number
+        part.page = @prawn.page
         part.top = room(part).absolute_top
-        part.cursor = nil
+        part.offset = nil
       end
 
-      # Nothing drawn yet and the cursor where the part started: the box went to the next page whole.
+      # Nothing drawn since the part started, even if the cursor moved: the box went to the next page whole.
       def empty?(part)
-        part.cursor && part.cursor.y == part.top && content_size == part.offset
+        content_size == part.offset
       end
 
       # The margin box is made anew on each page: a box flowing in it flows in the current one.
@@ -118,15 +129,15 @@ module Gamba
         @prawn.page.content_stream.bytesize
       end
 
-      def draw_page(page_number)
+      def draw_page(page)
         @prawn.save_graphics_state do
           @prawn.line_width = LINE_WIDTH
           draw_margins
           @prawn.stroke_color = BOX_COLOR
-          @outlines[page_number].each { |left, top, width, height| @prawn.stroke_rectangle([left, top], width, height) }
+          @outlines[page].each { |left, top, width, height| @prawn.stroke_rectangle([left, top], width, height) }
           @prawn.line_width = BASELINE_WIDTH
           @prawn.stroke_color = BASELINE_COLOR
-          @baselines[page_number].each { |x, y, width| @prawn.stroke_horizontal_line(x, x + width, at: y) }
+          @baselines[page].each { |x, y, width| @prawn.stroke_horizontal_line(x, x + width, at: y) }
         end
       end
 

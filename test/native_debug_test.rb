@@ -152,6 +152,67 @@ class NativeDebugTest < Minitest::Test
     assert_match(%r{/Artifact BMC\n.*re\n.*EMC}m, rendered_again)
   end
 
+  # The border drawn beneath the first part, as the page ends, is not the moved box drawing.
+  def test_a_box_moved_whole_out_of_a_bordered_stack_is_outlined_on_the_next_page_only
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.stack(border_width: 1, padding: 5) do |stack|
+        stack.text Array.new(45, "Alice").join("\n")
+        stack.stack(height: 200) { _1.text "Bob" }
+      end
+    end
+    first_page, second_page = rounded(drawn_rectangles(document))
+
+    assert_equal 1, first_page.count { _1[2] == 530 }, first_page.inspect
+    assert(second_page.any? { _1[2] == 530 && _1[3] == 200 })
+  end
+
+  # Its top padding moves the cursor, but nothing of it is drawn before its heading goes to the next page.
+  def test_a_bordered_stack_moved_whole_by_a_kept_heading_is_outlined_on_the_next_page_only
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.text Array.new(45, "Alice").join("\n")
+      yielded.stack(border_width: 1, padding: 10) do |stack|
+        stack.text "Heading", keep_with_next: true
+        stack.stack(height: 100) { _1.text "Bob" }
+      end
+    end
+
+    assert_equal 2, drawn_rectangles(document).first.size
+  end
+
+  def test_outlines_stay_with_their_page_when_prawn_code_inserts_one_before_it
+    prawn = Prawn::Document.new do |pdf|
+      pdf.gamba(debug: true) { _1.text "Alice" }
+      pdf.start_new_page
+      pdf.gamba { _1.text "Bob", size: 40 }
+      pdf.go_to_page(1)
+      pdf.start_new_page
+    end
+    _first, inserted, last = drawn_rectangles(prawn)
+
+    assert_equal 1, inserted.size
+    assert_equal 2, last.size
+  end
+
+  def test_text_drawn_in_a_stamp_has_no_baseline
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.prawn.repeat(:even) { yielded.prawn.text "Carol" }
+      yielded.text "Alice"
+    end
+
+    assert_equal 1, drawn_lines(document).first.size
+  end
+
+  def test_a_stack_header_drawn_again_is_outlined_on_each_page
+    document = Gamba.document(debug: true) do |yielded|
+      yielded.stack(header: true) do |stack|
+        stack.text "Header"
+        stack.text Array.new(70, "Alice").join("\n")
+      end
+    end
+
+    rounded(drawn_rectangles(document)).each { assert_includes _1, [36.0, (756.0 - LINE_ADVANCE).round(3), 540.0, LINE_ADVANCE] }
+  end
+
   def test_debug_takes_true_or_false
     error = assert_raises(ArgumentError) { Gamba.document(debug: :yes) }
 

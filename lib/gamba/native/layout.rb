@@ -142,6 +142,7 @@ module Gamba
       end
 
       def draw_header
+        @document.debug_overlay&.outline(@left, outer.absolute_top, @header_width, @header.height(@document, @header_width))
         @header.paint(@document, @left, outer.absolute_top, @header_width)
       end
     end
@@ -1243,7 +1244,9 @@ module Gamba
         stream = prawn.page.content_stream
         start = stream.bytesize
         decorate(prawn, left, top, width, height, graphic_state)
-        stream.insert(offset, stream.slice!(start..))
+        decoration = stream.slice!(start..)
+        stream.insert(offset, decoration)
+        prawn.debug_overlay&.inserted(offset, decoration.bytesize)
       end
 
       # Its decoration's height: told, stretched to a line of a grid, its min_height, or else its content's.
