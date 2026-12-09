@@ -661,6 +661,11 @@ class TaggingTest < Minitest::Test
     assert_nil titled.call(source.call(:H), source.call(:H1))
     # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
     assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))
+    # Empty cells go, which would move "$2.00" under the name column.
+    table = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "alice"}))
+    table.table([{name: "alice", total: ""}, {name: "", total: "$2.00"}])
+
+    assert_nil titled.call(table.to_s)
   end
 
   # ISO 32000-1 §14.7.2: an element's kids, the root's included, are an array, direct or indirect, or a single kid.

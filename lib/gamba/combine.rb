@@ -147,7 +147,7 @@ module Gamba
 
     # The source's structure tree under one root shared by all sources, its elements in order after the earlier
     # sources'; each copied page and annotation gets a new key in the parent tree, and what sits on pages left out goes.
-    # Whether the structure came over whole: elements kept, every parent tree key reached from a page or annotation
+    # Whether the structure came over whole: every element kept, every parent tree key reached from a page or annotation
     # copied (a form XObject's would point nowhere), no IDs or attribute classes, which are not merged, and no
     # unnumbered headings, which PDF/UA forbids mixing with numbered ones or repeating under one root. nil for an
     # untagged source.
@@ -171,12 +171,13 @@ module Gamba
       role_map = role_map.is_a?(Hash) ? @copier.copy(role_map) : {}
       @copier.finish
       renames = merge_role_map(role_map)
+      @pruned = false
       kept = kids.select { prune_structure(_1, 0) }
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
-      !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) && !tree.key?(:ClassMap) &&
-        !structure_types(kept, [], 0).include?(:H)
+      !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
+        !tree.key?(:ClassMap) && !structure_types(kept, [], 0).include?(:H)
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -250,6 +251,8 @@ module Gamba
         else false
         end
       end
+      # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
+      @pruned ||= kept.size < kids.size
       data[:K] = kept
       !kept.empty?
     end
@@ -335,7 +338,8 @@ module Gamba
     # claims nothing.
     def pdf_ua_descriptions(reader)
       metadata = reader.resolve(reader.catalog[:Metadata])
-      return unless metadata.is_a?(PDF::Core::Reader::Stream)
+      # A stream longer than MAX_XMP_BYTES would decode to more: it claims nothing, left undecoded.
+      return unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
 
       xml = reader.decoded(metadata)
       return if xml.bytesize > MAX_XMP_BYTES || !xml.include?(PdfA::PDFUA_NAMESPACE)

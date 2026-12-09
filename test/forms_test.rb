@@ -103,6 +103,17 @@ class FormsTest < Minitest::Test
     assert_equal %w[u:alice u:bob u:carol], acro_form_fields(filled).map { _1["value"] }.sort
   end
 
+  # A breve (0x18 in PDFDocEncoding) is not in Helvetica's Windows-1252: another option shows it as "?".
+  def test_a_list_box_draws_an_option_helvetica_cannot_and_sets_another
+    form = Prawn::Document.new do
+      widget = choice_field "colour", at: [0, 700], width: 100, height: 40, options: %w[Red Blue], list: true
+      widget.data[:Opt] = [PDF::Core::LiteralString.new("Red"), PDF::Core::LiteralString.new("x\x18y".b)]
+    end.render
+    filled = Gamba.fill(form, "colour" => "Red")
+
+    assert_equal "u:Red", acro_form_fields(filled).first["value"]
+  end
+
   def test_combined_forms_keep_their_fields_renamed_where_two_share_a_name
     alice = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, value: "Alice" }.render
     bob = Prawn::Document.new do

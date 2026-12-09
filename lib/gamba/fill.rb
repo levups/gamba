@@ -40,8 +40,21 @@ module Gamba
         text_field_appearance(value, width, height, size, multiline:, cells:)
       end
 
+      # A list box shows every option the file gives: a character of another option that Helvetica cannot draw
+      # shows as "?", and only the value set, the caller's own, raises.
       def list(options, value, width, height, size)
-        list_appearance(options, value, width, height, size)
+        list_appearance(options.map { (_1 == value) ? _1 : drawable(_1) }, value, width, height, size)
+      end
+
+      def drawable(text)
+        text.each_char.map { drawable_character?(_1) ? _1 : "?" }.join
+      end
+
+      def drawable_character?(character)
+        form_text(character)
+        true
+      rescue Prawn::Errors::IncompatibleStringEncoding
+        false
       end
 
       def string(text)
