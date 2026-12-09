@@ -356,7 +356,7 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
 
     def initialize_line(options)
       super
-      @spacing_after_line = 0
+      @fit_width = @width
       @unspaced_width = 0
     end
 
@@ -365,7 +365,7 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
 
       character_spacing = @document.character_spacing
       @spacing_after_line = 0
-      @fit_width = character_spacing.zero? ? @width : @width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
+      @fit_width = @width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS unless character_spacing.zero?
       tokenize(fragment).each do |segment|
         soft_hyphen_character = soft_hyphen(segment.encoding)
         zero_width_space_character = zero_width_space(segment.encoding)

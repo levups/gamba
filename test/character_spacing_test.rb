@@ -69,6 +69,11 @@ class CharacterSpacingTest < Minitest::Test
 
       assert_empty rest
     end
+    text = "<font character_spacing='1'>of had</font> pictures sister sister"
+    pdf.font_size(10)
+    rest = pdf.text_box(text, at: [0, 700], width: pdf.width_of(text, inline_format: true), height: 13, inline_format: true)
+
+    assert_empty rest, "a spaced fragment before an unspaced one"
   end
 
   def test_text_fits_a_box_as_wide_as_its_width_of

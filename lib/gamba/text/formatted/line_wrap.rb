@@ -110,10 +110,13 @@ module Gamba
 
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
             character_spacing = @document.character_spacing
-            # Each fragment is drawn where the widths of those before it end, without the spacing after their last glyph.
+            # Character spacing follows every glyph, the last one of a word too, but a word measured alone counts it
+            # only between its own glyphs: the spacing after the last glyph goes before the next word. Not before the
+            # next fragment, drawn where the widths of those before it end, without that spacing.
             @spacing_after_line = 0
-            # Measured word by word, spaced text sums to a hair more than its own width_of: a box that wide still takes it.
-            @fit_width = character_spacing.zero? ? @width : @width + SPACED_WIDTH_TOLERANCE_POINTS
+            # Measured word by word, spaced text sums to a hair more than its own width_of: a line that wide still fits,
+            # unspaced fragments after it too.
+            @fit_width = @width + SPACED_WIDTH_TOLERANCE_POINTS unless character_spacing.zero?
             zero_width_space = breaks.zero_width_space
             # A zero-width space is never drawn, so no spacing follows it: white space holding one is measured without it.
             without_zero_width_spaces = zero_width_space && !character_spacing.zero?
@@ -194,9 +197,7 @@ module Gamba
             @disable_wrap_by_char = options[:disable_wrap_by_char]
             @hyphenated = options[:hyphenated]
             @accumulated_width = 0
-            # Character spacing follows every glyph, the last one of a word too, but a word measured alone counts it
-            # only between its own glyphs: the spacing after the last glyph on the line goes before the next word.
-            @spacing_after_line = 0
+            @fit_width = @width
             @line_empty = true
             @line_contains_more_than_one_word = false
             @arranger = options[:arranger]
