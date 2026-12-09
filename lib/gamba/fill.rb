@@ -16,7 +16,7 @@ module Gamba
     DEFAULT_SIZE = 10
     # A default appearance names a font, a size and a colour: a few dozen bytes. Past these, its size is the default.
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
-    MAX_FONT_SIZE = 1000
+    MAX_FONT_SIZE_POINTS = 1000
 
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
     class Appearances
@@ -173,7 +173,7 @@ module Gamba
       tokens = appearance.split
       index = tokens.rindex("Tf")
       size = Float(tokens[index - 1].delete_suffix("."), exception: false) if index&.positive?
-      (size&.finite? && size.positive? && size <= MAX_FONT_SIZE) ? size : DEFAULT_SIZE
+      (size&.positive? && size <= MAX_FONT_SIZE_POINTS) ? size : DEFAULT_SIZE
     end
 
     def strip_actions(field)

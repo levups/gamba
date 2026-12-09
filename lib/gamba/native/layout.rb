@@ -1115,7 +1115,7 @@ module Gamba
       end
 
       def paint(prawn, left, top, width)
-        write(prawn, relative(prawn, left, top), width)
+        prawn.send(:joining_fields) { write(prawn, relative(prawn, left, top), width) }
       end
 
       private
@@ -1124,18 +1124,20 @@ module Gamba
         @height
       end
 
-      def check_size(size)
-        raise ArgumentError, "size is #{size.inspect}: give a font size in points, above 0" unless size.is_a?(Numeric) && size.finite? && size.positive?
+      def check_points(option, value)
+        raise ArgumentError, "#{option} is #{value.inspect}: give a number of points, above 0" unless value.is_a?(Numeric) && value.finite? && value.positive?
+      end
+
+      def check_boolean(option, value)
+        raise ArgumentError, "#{option} is #{value.inspect}: give true or false" unless [true, false].include?(value)
       end
 
       # The height given, or that of lines of text at size within the field's padding; one line gets room above
       # and below, as Prawn's examples draw it.
       def field_height(height, size, lines)
-        if height
-          raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" unless height.is_a?(Numeric) && height.finite? && height.positive?
-
-          return height
-        end
+        check_points(:size, size)
+        check_points(:height, height) if height
+        return height if height
         return size * 2 if lines == 1
 
         (2 * Gamba::Forms::PADDING) + (lines * size * LEADING)
@@ -1156,7 +1158,6 @@ module Gamba
         raise ArgumentError, "value is #{value.inspect}: give a String" unless value.nil? || value.is_a?(String)
 
         Gamba::Forms.check_text(value, comb:, max_length:)
-        check_size(size)
         @height = field_height(height, size, multiline ? MULTILINE_LINES : 1)
         @options = {value:, size:, multiline:, password:, comb:, max_length:}
       end
@@ -1164,7 +1165,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.send(:joining_fields) { prawn.text_field(@name, at: corner, width:, height: @height, **@options) }
+        prawn.text_field(@name, at: corner, width:, height: @height, **@options)
       end
     end
 
@@ -1176,7 +1177,6 @@ module Gamba
       def initialize(name, options:, height: nil, value: nil, size: DEFAULT_SIZE, list: false, **)
         super(name, **)
         Gamba::Forms.check_choice(options, value)
-        check_size(size)
         @height = field_height(height, size, list ? options.size : 1)
         @options = {options:, value:, size:, list:}
       end
@@ -1184,19 +1184,18 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.send(:joining_fields) { prawn.choice_field(@name, at: corner, width:, height: @height, **@options) }
+        prawn.choice_field(@name, at: corner, width:, height: @height, **@options)
       end
     end
 
     # A square field as wide and high as its size, drawn at the left of its box.
     class SquareField < Field
-      # As wide as its size: it does not grow.
       OPTIONS = (Field::OPTIONS - %i[grow] + %i[size]).freeze
       DEFAULT_SIZE = 12
 
       def initialize(name, size: DEFAULT_SIZE, **)
         super(name, **)
-        check_size(size)
+        check_points(:size, size)
         @height = size
       end
 
@@ -1210,7 +1209,7 @@ module Gamba
       OPTIONS = (SquareField::OPTIONS + %i[checked]).freeze
 
       def initialize(name, checked: false, **)
-        raise ArgumentError, "checked is #{checked.inspect}: give true or false" unless [true, false].include?(checked)
+        check_boolean(:checked, checked)
 
         super(name, **)
         @checked = checked
@@ -1219,7 +1218,7 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.send(:joining_fields) { prawn.check_box(@name, at: corner, size: @height, checked: @checked) }
+        prawn.check_box(@name, at: corner, size: @height, checked: @checked)
       end
     end
 
@@ -1230,7 +1229,7 @@ module Gamba
       def initialize(name, value:, selected: false, **)
         raise ArgumentError, "value is #{value.inspect}: give the non-empty String the button sends" unless value.is_a?(String) && !value.empty?
         raise ArgumentError, "value is \"Off\": it names the state of a button turned off, give another" if value == "Off"
-        raise ArgumentError, "selected is #{selected.inspect}: give true or false" unless [true, false].include?(selected)
+        check_boolean(:selected, selected)
 
         super(name, **)
         @value = value
