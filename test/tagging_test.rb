@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require_relative "support/pdf_objects"
 require "gamba/prawn"
+require "timeout"
 require_relative "../bench/native_bench"
 
 # Tagged PDF, PDF/UA-1 and PDF/A-3a: a structure tree read back with qpdf, checked by veraPDF when installed
@@ -606,6 +607,57 @@ class TaggingTest < Minitest::Test
     assert_includes reader.metadata, "\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC"
   end
 
+  def test_a_title_in_utf_8_reads_as_utf_8_and_one_that_does_not_decode_gives_way_to_the_xmp_title
+    dc_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li xml:lang="x-default">alice</rdf:li></rdf:Alt></dc:title>)
+    xmp = xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{dc_title}</rdf:Description>"))
+    titled = ->(title) { PdfObjects.new(Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: PDF::Core::LiteralString.new(title.b)}, xmp:)])).info["/Title"] }
+
+    assert_equal "u:Caf\u00E9", titled.call("\xEF\xBB\xBFCaf\xC3\xA9")
+    assert_equal "u:alice", titled.call("\xFE\xFF\x00\x41\x00")
+    assert_equal "u:alice", titled.call("\xFE\xFF\xD8\x00")
+  end
+
+  def test_metadata_that_cannot_be_read_safely_claims_nothing_and_combines
+    nested = "#{"<a>" * 10_000}<pdfuaid:part>1</pdfuaid:part>#{"</a>" * 10_000}"
+    deep = xmp_packet(%(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">#{nested}</rdf:Description>))
+    entities = (1..9).map { %(<!ENTITY e#{_1} "#{"&e#{_1 - 1};" * 10}">) }.join
+    dc_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li>&e9;</rdf:li></rdf:Alt></dc:title>)
+    bomb = xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{dc_title}</rdf:Description>"))
+      .sub("<x:xmpmeta", %(<!DOCTYPE x:xmpmeta [<!ENTITY e0 "alice">#{entities}]><x:xmpmeta))
+    sources = {
+      "nested 10,000 deep" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: deep),
+      "an entity bomb" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: bomb),
+      "an unsupported filter" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), metadata: {Filter: :ASCIIHexDecode}),
+      "damaged Flate" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: "http://www.aiim.org/pdfua/ns/id/ damaged", metadata: {Filter: :FlateDecode})
+    }
+
+    sources.each do |form, pdf|
+      Timeout.timeout(10) { assert_nil PdfObjects.new(Gamba.combine([pdf])).info["/Title"], form }
+    end
+  end
+
+  def test_a_structure_not_carried_over_whole_claims_nothing
+    source = ->(**tree) { custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), tree:) }
+    titled = ->(*sources) { PdfObjects.new(Gamba.combine(sources)).info["/Title"] }
+
+    assert_equal "u:alice", titled.call(source.call, source.call)
+    assert_nil titled.call({pdf: source.call, pages: [1, 1]})
+    assert_nil titled.call(source.call(ClassMap: {Wide: {O: :Layout, Width: 400}}))
+    assert_nil titled.call(source.call(IDTree: {Names: [PDF::Core::LiteralString.new("TH_1"), {}]}))
+  end
+
+  def test_parts_whose_headings_skip_a_level_claim_nothing
+    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "report"}))
+    document.text "Report", role: :h1
+    document.page_break
+    document.text "Details", role: :h2
+    document.text "A paragraph."
+    first, second = Gamba.split(document.to_s).map { PdfObjects.new(_1).info["/Title"] }
+
+    assert_equal "u:report", first
+    assert_nil second
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
     document = dejavu(Gamba.document(**TAGGED))
@@ -648,16 +700,16 @@ class TaggingTest < Minitest::Test
 
   # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given, with the XMP
   # packet given as its metadata.
-  def custom_role_pdf(role, text, info: {}, xmp: nil)
+  def custom_role_pdf(role, text, info: {}, xmp: nil, metadata: {}, tree: {})
     Prawn::Document.new(info:) do |pdf|
-      pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML}, xmp.b) if xmp
+      pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML, **metadata}, xmp.b) if xmp
       pdf.add_content "/Note <</MCID 0>> BDC"
       pdf.text text
       pdf.add_content "EMC"
       page = pdf.state.page.dictionary
       root = pdf.ref!(Type: :StructTreeRoot, RoleMap: {Note: role})
       element = pdf.ref!(Type: :StructElem, S: :Note, P: root, Pg: page, K: 0)
-      root.data.update(K: [element], ParentTree: pdf.ref!(Nums: [0, [element]]), ParentTreeNextKey: 1)
+      root.data.update(K: [element], ParentTree: pdf.ref!(Nums: [0, [element]]), ParentTreeNextKey: 1, **tree)
       page.data[:StructParents] = 0
       pdf.instance_variable_get(:@root).data.update(StructTreeRoot: root, MarkInfo: {Marked: true}) # the catalog
     end.render

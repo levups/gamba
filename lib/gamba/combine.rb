@@ -68,7 +68,7 @@ module Gamba
       root.data[:Outlines] = outline_root(@outline_items) unless @outline_items.empty?
       root.data[:AcroForm] = form_dictionary if @form
       finish_structure(root) if @structure
-      finish_pdf_ua(root, info) if @pdf_ua_title
+      finish_pdf_ua(root, info) if @pdf_ua_title && headings_nest?
       finish_catalog(root)
       PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
     ensure
@@ -138,17 +138,20 @@ module Gamba
 
       copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
-      note_pdf_ua(reader, copy_structure(reader, copies))
+      tree = copy_structure(reader, copies)
+      # The structure comes whole when no page is copied twice, both copies then sharing one set of elements, and
+      # nothing hangs on IDs or attribute classes, which are not merged.
+      note_pdf_ua(reader, tree && numbers.uniq.size == numbers.size && !tree.key?(:IDTree) && !tree.key?(:ClassMap))
       reader.version
     end
 
     # The source's structure tree under one root shared by all sources, its elements in order after the earlier
     # sources'; each copied page and annotation gets a new key in the parent tree, and what sits on pages left out goes.
-    # Whether the source is tagged.
+    # The source's structure tree root, nil for an untagged source.
     def copy_structure(reader, copies)
       tree_reference = reader.catalog[:StructTreeRoot]
       tree = reader.resolve(tree_reference)
-      return false unless tree.is_a?(Hash)
+      return unless tree.is_a?(Hash)
 
       @structure ||= {root: reference({}), kids: [], nums: [], role_map: {}, lang: reader.resolve(reader.catalog[:Lang])}
       @copier.place(tree_reference.number, @structure[:root]) if tree_reference.is_a?(PDF::Core::Reader::Ref)
@@ -166,7 +169,7 @@ module Gamba
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
-      true
+      tree
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -256,12 +259,12 @@ module Gamba
       root.data[:Lang] = structure[:lang] if structure[:lang]
     end
 
-    # PDF/UA-1 when every source giving pages is tagged and says so: the merged file then says so too, titled as its
-    # first source. Once one does not, the metadata of those after it goes unread.
-    def note_pdf_ua(reader, tagged)
+    # PDF/UA-1 when every source giving pages is tagged, its structure carried over whole, and says so: the merged
+    # file then says so too, titled as its first source. Once one does not, the metadata of those after it goes unread.
+    def note_pdf_ua(reader, whole_structure)
       return if @pdf_ua_title == false
 
-      xmp = pdf_ua_xmp(reader) if tagged
+      xmp = pdf_ua_xmp(reader) if whole_structure
       title = pdf_ua_title(reader, xmp) if xmp
       @pdf_ua_title = title ? (@pdf_ua_title || title) : false
     end
@@ -269,42 +272,98 @@ module Gamba
     # The title of a source whose metadata declares PDF/UA-1, from its information dictionary or else from its XMP
     # dc:title.
     def pdf_ua_title(reader, xmp)
+      usable_title(info_title(reader)) || usable_title(xmp_title(xmp))
+    end
+
+    # The source's information dictionary /Title as UTF-8; nil when it has none, or one that does not decode.
+    def info_title(reader)
       info = reader.resolve(reader.trailer[:Info])
       title = info.is_a?(Hash) && reader.resolve(info[:Title])
-      [(decode(title) if title.is_a?(String)), xmp_title(xmp)].find { _1 && !_1.strip.empty? && !_1.match?(PdfA::XML_FORBIDDEN_CHARACTERS) }
+      decode(title) if title.is_a?(String)
     rescue Prawn::Errors::MalformedPDF, EncodingError
       nil
     end
 
-    # The source's XMP metadata parsed, when it declares PDF/UA-1: pdfuaid:part, in its namespace, as an element or
-    # as an attribute.
+    def usable_title(text)
+      text if text&.valid_encoding? && !text.strip.empty? && !text.match?(PdfA::XML_FORBIDDEN_CHARACTERS)
+    end
+
+    # The elements of the source's XMP metadata, parsed, when it declares PDF/UA-1: pdfuaid:part, in its namespace,
+    # as an element or as an attribute. Metadata that does not decode or parse claims nothing, and neither does a
+    # packet with a document type declaration, which XMP never needs and an entity bomb does.
     def pdf_ua_xmp(reader)
       metadata = reader.resolve(reader.catalog[:Metadata])
       return unless metadata.is_a?(PDF::Core::Reader::Stream)
 
       xml = reader.decoded(metadata)
-      return if xml.bytesize > MAX_XMP_BYTES || !xml.include?(PdfA::PDFUA_NAMESPACE)
+      return if xml.bytesize > MAX_XMP_BYTES || !xml.include?(PdfA::PDFUA_NAMESPACE) || xml.include?("<!DOCTYPE")
 
       root = REXML::Document.new(xml.dup.force_encoding(Encoding::UTF_8)).root
       return unless root
 
-      part = ->(name, namespace, value) { name == "part" && namespace == PdfA::PDFUA_NAMESPACE && value.to_s.strip == "1" }
-      declared = REXML::XPath.match(root, "descendant-or-self::*").any? do |element|
-        part.call(element.name, element.namespace, element.text) ||
-          element.attributes.each_attribute.any? { part.call(_1.name, _1.namespace, _1.value) }
+      elements = xmp_elements(root, 0, [])
+      elements if elements.any? do |element|
+        (pdf_ua_part?(element) && element.text.to_s.strip == "1") ||
+          element.attributes.each_attribute.any? { pdf_ua_part?(_1) && _1.value.strip == "1" }
       end
-      root if declared
-    rescue REXML::ParseException, RuntimeError
+    rescue Prawn::Errors::MalformedPDF, REXML::ParseException, RuntimeError
       nil
     end
 
+    # An element and those beneath it in document order, MAX_NAME_TREE_DEPTH levels down at most: a real packet
+    # nests a handful, and REXML climbs every level above an element to find its namespace.
+    def xmp_elements(element, depth, found)
+      found << element
+      element.each_element { xmp_elements(_1, depth + 1, found) } if depth < MAX_NAME_TREE_DEPTH
+      found
+    end
+
+    # The name first: the namespace is the costly part.
+    def pdf_ua_part?(node)
+      node.name == "part" && node.namespace == PdfA::PDFUA_NAMESPACE
+    end
+
     # The XMP dc:title, its x-default alternative first.
-    def xmp_title(root)
-      title = REXML::XPath.match(root, "descendant::*").find { _1.name == "title" && _1.namespace == DUBLIN_CORE_NAMESPACE }
+    def xmp_title(elements)
+      title = elements.find { _1.name == "title" && _1.namespace == DUBLIN_CORE_NAMESPACE }
       return unless title
 
-      items = REXML::XPath.match(title, "descendant::*").select { _1.name == "li" && _1.namespace == RDF_NAMESPACE }
+      items = xmp_elements(title, 0, []).select { _1.name == "li" && _1.namespace == RDF_NAMESPACE }
       (items.find { _1.attributes["xml:lang"] == "x-default" } || items.first)&.text
+    end
+
+    # Whether the headings, in reading order, open with an h1 and never skip a level, as PDF/UA asks and Gamba checks
+    # as it writes a document: leaving pages out can break that.
+    def headings_nest?
+      last = 0
+      heading_levels(@structure[:kids], [], 0).all? { |level| (level <= last + 1).tap { last = level } }
+    end
+
+    def heading_levels(elements, levels, depth)
+      return levels unless depth < MAX_NAME_TREE_DEPTH
+
+      (elements.is_a?(Array) ? elements : [elements]).each do |element|
+        data = value_of(element)
+        next unless data.is_a?(Hash) && !content_reference?(data)
+
+        level = Tagging::HEADING_LEVELS[standard_type(data[:S])]
+        levels << level if level
+        heading_levels(data[:K], levels, depth + 1)
+      end
+      levels
+    end
+
+    # A structure type as a Symbol, a custom one read through the role map as the standard type it stands for.
+    def standard_type(type)
+      names = []
+      while type.is_a?(PDF::Core::Name) || type.is_a?(Symbol)
+        name = type.is_a?(Symbol) ? type : type.value.to_sym
+        break if names.include?(name)
+
+        names << name
+        type = @structure[:role_map][name]
+      end
+      names.last
     end
 
     # What PDF/UA-1 asks of the catalog beyond the structure: the title shown, and XMP metadata naming the part.
@@ -329,10 +388,11 @@ module Gamba
       root.data[:Metadata] = metadata
     end
 
-    # A PDF text string as UTF-8: UTF-16 with its byte order mark, PDFDocEncoding otherwise.
+    # A PDF text string as UTF-8: UTF-16 or, since PDF 2.0, UTF-8 with its byte order mark, PDFDocEncoding otherwise.
     def decode(text)
       bytes = text.b
       return bytes.byteslice(2..).force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if bytes.start_with?("\xFE\xFF".b)
+      return bytes.byteslice(3..).force_encoding(Encoding::UTF_8).scrub if bytes.start_with?("\xEF\xBB\xBF".b)
 
       bytes.each_byte.map { PDF_DOC_ENCODING[_1] }.join
     end
