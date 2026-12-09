@@ -9,7 +9,7 @@ group :development, :test do
   gem "minitest"
   gem "railties" # test/rails boots an application on it
   gem "rake"
-  gem "rbs", require: false # test/signatures_test.rb validates sig/gamba.rbs
+  gem "rbs", ">= 4.0", require: false # test/signatures_test.rb validates sig/gamba.rbs
   gem "rspec-core" # test/testing_test.rb runs Gamba's matchers in RSpec
   gem "rspec-expectations"
   gem "rubocop-performance", require: false

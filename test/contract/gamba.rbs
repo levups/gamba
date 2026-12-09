@@ -38,28 +38,33 @@ module Gamba
 
   type content = String | Array[String | span]
 
-  # A PDF or a font: its bytes in a String, or an IO.
+  # A PDF: its bytes in a String, or an IO.
   type pdf = String | _Readable
 
-  # A file: its path, or its bytes in an IO.
-  type file = String | ::_ToPath | _Readable
+  # An image file: its path, or an IO, which is rewound before it is read.
+  type file = String | ::_ToPath | _Rewindable
 
   type column = { ?title: String, ?width: Numeric | :fit, ?min_width: Numeric, ?align: align, ?weight: weight, ?italic: bool, ?size: Numeric, ?color: color_or_none, ?header: bool }
 
   type header = { ?align: align, ?weight: weight, ?italic: bool, ?size: Numeric, ?color: color_or_none, ?background: color_or_none }
 
-  type cell = { ?padding: edges, ?size: Numeric, ?font: String, ?color: color_or_none, ?background: color_or_none, ?borders: Array[:top | :right | :bottom | :left], ?border_width: Numeric | Array[Numeric], ?border_color: String | [color, color] | [color, color, color] | [color, color, color, color] | nil, ?hyphenate: bool | String }
+  type cell = { ?padding: edges | [Numeric, Numeric, Numeric],?size: Numeric, ?font: String, ?color: color_or_none, ?background: color_or_none, ?borders: Array[:top | :right | :bottom | :left], ?border_width: Numeric | Array[Numeric], ?border_color: String | [color, color] | [color, color, color] | [color, color, color, color] | nil, ?hyphenate: bool | String }
 
   # Where a signature shows, in points from the page's lower left corner.
   type appearance = { ?page: Integer, at: [Numeric, Numeric], ?width: Numeric, ?height: Numeric, ?size: Numeric }
 
   # What Gamba.fill sets a field to: a text, a check box's state, or the option chosen.
-  type field_value = String | bool
+  type field_value = String | Symbol | bool
 
   type combined = pdf | { pdf: pdf, ?pages: Integer | Range[Integer] | Array[Integer], ?rotate: Integer, ?outline: String }
 
   interface _Readable
     def read: () -> String?
+  end
+
+  interface _Rewindable
+    def read: () -> String?
+    def rewind: () -> untyped
   end
 
   # What draw takes: anything answering call, which receives the document or the container it is drawn in.
@@ -82,7 +87,7 @@ module Gamba
     def download: () -> String
   end
 
-  def self.combine: (Array[combined] sources, ?page_size: String | [Numeric, Numeric]?, ?orientation: (:portrait | :landscape)?) -> String
+  def self.combine: (Array[combined] sources, ?page_size: String | Symbol | [Numeric, Numeric] | nil, ?orientation: (:portrait | :landscape)?) -> String
 
   def self.document: (?page_size: String | [Numeric, Numeric], ?page_layout: :portrait | :landscape, ?margin: Numeric | Array[Numeric],
                       ?left_margin: Numeric, ?right_margin: Numeric, ?top_margin: Numeric, ?bottom_margin: Numeric, ?background: String,
@@ -93,7 +98,7 @@ module Gamba
 
   def self.eager_load!: () -> void
 
-  def self.fill: (pdf pdf, ?Hash[String, field_value] values, ?flatten: bool, **field_value named) -> String
+  def self.fill: (pdf pdf, ?Hash[String | Symbol, field_value] values, ?flatten: bool, **field_value named) -> String
 
   def self.last_resort_font: () -> String?
 
@@ -201,45 +206,45 @@ module Gamba
     # grow is refused on the document, and width and grow on the cells of a grid or columns: one signature serves
     # them all here, so the code raises where RBS cannot tell them apart.
     module Builder
-      def table: (Enumerable[untyped] rows, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: String,
-                  ?lang: String, ?columns: Hash[Symbol | String, column], ?header: header | bool, ?stripes: Array[color], ?cell: cell) ?{ (untyped table) -> void } -> self
+      def table: (Enumerable[untyped] rows, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: :table | :artifact, ?alt: String?,
+                  ?lang: String?, ?columns: Hash[Symbol | String, column], ?header: header | bool, ?stripes: Array[color], ?cell: cell) ?{ (untyped table) -> void } -> self
 
-      def image: (file | _Downloadable source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String, ?lang: String,
-                  ?height: Numeric, ?align: box_align, ?fit: :contain | :fill) -> self
+      def image: (file | _Downloadable source, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String?, ?lang: String?,
+                  ?height: Numeric?, ?align: box_align, ?fit: :contain | :fill) -> self
 
-      def pdf_page: (pdf | ::_ToPath | _Downloadable source, ?page: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact,
-                     ?alt: String, ?lang: String, ?height: Numeric, ?align: box_align, ?fit: :contain | :fill) -> self
+      def pdf_page: (pdf | ::_ToPath | _Downloadable source, ?page: Integer, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: :figure | :artifact,
+                     ?alt: String?, ?lang: String?, ?height: Numeric?, ?align: box_align, ?fit: :contain | :fill) -> self
 
-      def svg: (String | ::_ToPath | _Readable | _Downloadable source, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool,
-                ?role: :figure | :artifact, ?alt: String, ?lang: String, ?height: Numeric, ?align: box_align, ?fit: :contain | :fill,
+      def svg: (String | ::_ToPath | _Readable | _Downloadable source, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool,
+                ?role: :figure | :artifact, ?alt: String?, ?lang: String?, ?height: Numeric?, ?align: box_align, ?fit: :contain | :fill,
                 ?warnings: :warn | :raise | :ignore, ?enable_web_requests: bool, ?enable_file_requests_with_root: String?, ?cache_images: bool,
                 ?fallback_font_name: String?, ?color_mode: :rgb | :cmyk, ?language: String) -> self
 
-      def barcode: (String data, type: :code128 | :ean13 | :ean8 | :code39 | :itf14, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool,
-                    ?role: :figure | :artifact, ?alt: String, ?lang: String, ?module_size: Numeric, ?height: Numeric, ?text: bool,
+      def barcode: (String data, type: :code128 | :ean13 | :ean8 | :code39 | :itf14, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool,
+                    ?role: :figure | :artifact, ?alt: String?, ?lang: String?, ?module_size: Numeric, ?height: Numeric, ?text: bool,
                     ?text_size: Numeric, ?color: color_or_none, ?quiet_zone: bool, ?align: box_align) -> self
 
-      def qr_code: (String text, ?level: :l | :m | :q | :h, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact,
-                    ?alt: String, ?lang: String, ?size: Numeric, ?module_size: Numeric, ?quiet_zone: bool, ?color: color_or_none, ?align: box_align) -> self
+      def qr_code: (String text, ?level: :l | :m | :q | :h, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: :figure | :artifact,
+                    ?alt: String?, ?lang: String?, ?size: Numeric, ?module_size: Numeric, ?quiet_zone: bool, ?color: color_or_none, ?align: box_align) -> self
 
-      def data_matrix: (String data, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String,
-                        ?lang: String, ?size: Numeric, ?module_size: Numeric, ?quiet_zone: bool, ?color: color_or_none, ?align: box_align) -> self
+      def data_matrix: (String data, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: :figure | :artifact, ?alt: String?,
+                        ?lang: String?, ?size: Numeric, ?module_size: Numeric, ?quiet_zone: bool, ?color: color_or_none, ?align: box_align) -> self
 
-      def stack: (?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String, ?height: Numeric,
-                  ?min_height: Numeric, ?valign: valign, ?gap: Numeric, ?padding: edges, ?background: color_or_none, ?border_width: Numeric,
-                  ?border_color: color_or_none, ?radius: Numeric, ?numbering: numbering, ?keep_together: bool, ?header: bool) { (Gamba::Layout::Container stack) -> void } -> self
+      def stack: (?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: container_role, ?alt: String?, ?lang: String?, ?height: Numeric?,
+                  ?min_height: Numeric?, ?valign: valign, ?gap: Numeric, ?padding: edges, ?background: color_or_none, ?border_width: Numeric?,
+                  ?border_color: color_or_none, ?radius: Numeric?, ?numbering: numbering?, ?keep_together: bool, ?header: bool) { (Gamba::Layout::Container stack) -> void } -> self
 
-      def row: (?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String, ?height: Numeric,
-                ?min_height: Numeric, ?valign: valign | :stretch, ?gap: Numeric, ?padding: edges, ?background: color_or_none, ?border_width: Numeric,
-                ?border_color: color_or_none, ?radius: Numeric, ?numbering: numbering) { (Gamba::Layout::Container row) -> void } -> self
+      def row: (?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: container_role, ?alt: String?, ?lang: String?, ?height: Numeric?,
+                ?min_height: Numeric?, ?valign: valign | :stretch, ?gap: Numeric, ?padding: edges, ?background: color_or_none, ?border_width: Numeric?,
+                ?border_color: color_or_none, ?radius: Numeric?, ?numbering: numbering?) { (Gamba::Layout::Container row) -> void } -> self
 
-      def grid: (columns: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String,
-                 ?height: Numeric, ?min_height: Numeric, ?valign: valign, ?gap: gap, ?padding: edges, ?background: color_or_none, ?border_width: Numeric,
-                 ?border_color: color_or_none, ?radius: Numeric, ?numbering: numbering, ?keep_together: bool) { (Gamba::Layout::Container grid) -> void } -> self
+      def grid: (columns: Integer, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: container_role, ?alt: String?, ?lang: String?,
+                 ?height: Numeric?, ?min_height: Numeric?, ?valign: valign, ?gap: gap, ?padding: edges, ?background: color_or_none, ?border_width: Numeric?,
+                 ?border_color: color_or_none, ?radius: Numeric?, ?numbering: numbering?, ?keep_together: bool) { (Gamba::Layout::Container grid) -> void } -> self
 
-      def columns: (count: Integer, ?width: Numeric, ?grow: Numeric, ?keep_with_next: bool, ?role: container_role, ?alt: String, ?lang: String,
-                    ?height: Numeric, ?min_height: Numeric, ?valign: valign, ?gap: gap, ?padding: edges, ?background: color_or_none, ?border_width: Numeric,
-                    ?border_color: color_or_none, ?radius: Numeric, ?numbering: numbering) { (Gamba::Layout::Container columns) -> void } -> self
+      def columns: (count: Integer, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?role: container_role, ?alt: String?, ?lang: String?,
+                    ?height: Numeric?, ?min_height: Numeric?, ?valign: valign, ?gap: gap, ?padding: edges, ?background: color_or_none, ?border_width: Numeric?,
+                    ?border_color: color_or_none, ?radius: Numeric?, ?numbering: numbering?) { (Gamba::Layout::Container columns) -> void } -> self
 
       def draw: (_Component component) -> self
     end

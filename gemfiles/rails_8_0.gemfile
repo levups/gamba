@@ -8,7 +8,7 @@ gem "brotli", platforms: :mri, require: false
 gem "minitest"
 gem "railties", "~> 8.0.0"
 gem "rake"
-gem "rbs", require: false
+gem "rbs", ">= 4.0", require: false
 gem "rspec-core"
 gem "rspec-expectations"
 gem "rubocop-performance", require: false
