@@ -207,6 +207,11 @@ class NativeBoxesTest < Minitest::Test
       end
     end
     shrunk = table_error([{a: "word " * 100, b: "x"}], columns: {a: {width: :fit}, b: {width: :fit, min_width: 400}})
+    header_only = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.table([{a: "x" * 50, b: "y"}], columns: {a: {width: :fit}, b: {width: :fit, min_width: 400}}) { |table| table.row(0).column(0).width = 40 }
+      end
+    end
     finer = table_error([{a: "x", b: "y"}], columns: {a: {width: 270}, b: {width: 270.000004}})
     fit_in_block = assert_raises(Prawn::Errors::CannotFit) do
       Gamba.document do |document|
@@ -230,6 +235,8 @@ class NativeBoxesTest < Minitest::Test
       "lower the min_width of :a, or narrow :b in the table's block", fit_after_probe.message
     assert_equal "a table needs 921.3 pt, its box has 540.0 pt: :a takes 521.3 pt at least, :b is held at 400.0 pt by its min_width; " \
       "give the cells a smaller size or less padding, or lower the min_width of :b", shrunk.message
+    assert_equal "a table needs 710.0 pt, its box has 540.0 pt: :b is held at 400.0 pt by its min_width, :a takes 310.0 pt at least; " \
+      "lower the min_width of :b, or give the cells a smaller size or less padding", header_only.message
   end
 
   def test_prawns_table_keeps_its_own_message_about_a_width_too_small

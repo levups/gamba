@@ -170,7 +170,7 @@ module Gamba
       def table(prawn, width)
         return @table if @table_width == width
 
-        @block_widths = []
+        @block_widths = {}
         @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
         @made = nil
@@ -210,20 +210,24 @@ module Gamba
         elsif options.nil? then :fixed
         elsif options[:width].is_a?(Numeric) && (options[:width] - minimum).abs < Prawn::FLOAT_PRECISION then :told
         elsif options[:width] == :fit && options[:min_width] && (options[:min_width] - minimum).abs < Prawn::FLOAT_PRECISION then :min_width
-        elsif options[:width] == :fit then @block_widths.include?(index) ? :block : :content
+        elsif options[:width] == :fit && (block_width = @block_widths[index]) && (block_width - minimum).abs < Prawn::FLOAT_PRECISION then :block
+        elsif options[:width] == :fit then :content
         else :block
         end
         [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
       end
 
-      # Runs the table's block, and notes the columns whose cells it gives a width of their own, in the probe or the
-      # table it sizes.
+      # Runs the table's block, and notes the widest width it gives cells of each column, in the probe or the table it
+      # sizes: the block holds a column only at that width.
       def styled_widths(table)
         widths = -> { (0...table.column_length).map { |index| table.column(index).map { _1.instance_variable_get(:@width) } } }
         before = widths.call
         yield
         after = widths.call
-        @block_widths |= before.each_index.reject { |index| before[index] == after[index] }
+        before.each_with_index do |widths, index|
+          set = widths.zip(after[index]).filter_map { |old, new| new if new && new != old }.max
+          @block_widths[index] = [@block_widths[index], set].compact.max if set
+        end
       end
 
       def column_need(kind, minimum)
