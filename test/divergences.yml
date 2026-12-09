@@ -129,7 +129,7 @@
   examples:
     - svg_css_selector_xpath_cannot_write
 - bug: An SVG gradient in userSpaceOnUse that leaves out x1, y1, x2 or y2, or fx and fy with cx and cy, writes null into its shading's /Coords
-  proof: 'SVG 1.1 §13.2.2 defaults x1, y1 and y2 to 0% and x2 to 100%, and §13.2.3 cx, cy and r to 50% and fx and fy to cx and cy, percentages of the viewport in userSpaceOnUse; ISO 32000-1 §8.7.4.5.3, Tables 80 and 81, makes /Coords an array of numbers. prawn-svg defaults them only in objectBoundingBox, and readers draw its null as 0: a linear gradient without x2 runs along the wrong axis, or collapses, and a radial one without cx draws a cone from the top left corner. Gamba gives them their defaults, as browsers draw them'
+  proof: 'SVG 1.1 §13.2.2 defaults x1, y1 and y2 to 0% and x2 to 100%, and §13.2.3 cx, cy and r to 50% and fx and fy to cx and cy, percentages of the viewport in userSpaceOnUse; ISO 32000-1 §8.7.4.5.3 and §8.7.4.5.4, Tables 80 and 81, make /Coords an array of numbers. prawn-svg defaults them only in objectBoundingBox, and readers draw its null as 0: a linear gradient without x2 runs along the wrong axis, or collapses, and a radial one without cx draws a cone from the top left corner. Gamba gives them their defaults, as browsers draw them'
   prawn_issue:
   examples:
     - svg_gradient_default_coordinates
