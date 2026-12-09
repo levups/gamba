@@ -271,7 +271,7 @@ module Gamba
               style_columns(table)
               mark_row_headers(table)
               style(table.row(0), @header) if @header
-              styled_widths(table) { @styling&.call(table) }
+              styled_widths(table) { @styling.call(table) } if @styling
               check_faces(table)
             end
           end
