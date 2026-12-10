@@ -282,6 +282,7 @@ module Gamba
           end
           @before_render_callbacks.each { _1.call(self) }
           finalize_tagging if tagged?
+          finalize_output_intent if @output_intent
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
           signature = prepare_signature if @signing
