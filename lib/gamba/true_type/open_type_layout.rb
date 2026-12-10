@@ -20,9 +20,11 @@ module Gamba
       MAXIMUM_COVERED_GLYPHS = 0x10000
       # The glyphs all the coverage tables a font's features read may name together, plus a few per byte of its
       # layout tables: a large font reads large tables, while a small crafted one pointing many lookups or subtables
-      # at one large coverage would otherwise take hours to read.
+      # at one large coverage would otherwise take hours to read. The ceiling, about half a second of reading, is
+      # above the 5.3 million glyphs DecoType Nastaleeq's 15 MB GPOS reads for kern.
       COVERED_GLYPHS_BUDGET = 0x100000
       COVERED_GLYPHS_PER_TABLE_BYTE = 4
+      COVERED_GLYPHS_CEILING = 0x800000
 
       # Each character's glyph, single substitutions applied: the font's own map without them.
       attr_reader :glyph_by_code
@@ -30,7 +32,8 @@ module Gamba
       def initialize(file, features)
         @file = file
         @features = features.map(&:to_s)
-        @covered_glyphs_left = COVERED_GLYPHS_BUDGET + (COVERED_GLYPHS_PER_TABLE_BYTE * ["GSUB", "GPOS"].sum { |tag| file.table(tag)&.bytesize.to_i })
+        table_bytes = ["GSUB", "GPOS"].sum { |tag| file.table(tag)&.bytesize.to_i }
+        @covered_glyphs_left = [COVERED_GLYPHS_BUDGET + (COVERED_GLYPHS_PER_TABLE_BYTE * table_bytes), COVERED_GLYPHS_CEILING].min
         @glyph_by_code, @ligature_glyph_by_code, @substitute_by_ligature = read_single_substitutions
         @ligatures_by_first_glyph = read_ligatures
         @pair_lookups = read_pair_lookups
@@ -286,6 +289,7 @@ module Gamba
       def lookup_subtables(table, lookup_index, type, extension_type)
         lookup = lookup_offset(table, lookup_index)
         lookup_type, _flags, subtable_count = table.unpack("@#{lookup} n3")
+        spend(subtable_count)
         table.unpack("@#{lookup + 6} n#{subtable_count}").filter_map do |offset|
           subtable = lookup + offset
           if lookup_type == extension_type

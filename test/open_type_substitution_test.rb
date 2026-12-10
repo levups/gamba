@@ -150,6 +150,23 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_equal 21, layout.glyph_by_code[65]
   end
 
+  # 3,000 lookups overlapping in a run of [1, 0, 9000] words, each listing 9,000 subtables of empty coverage.
+  def test_overlapping_lookups_listing_many_subtables_raise_at_once
+    count = 3000
+    table = gsub({"smcp" => [*0...count]}, []).byteslice(0...-2)
+    table += [count, *Array.new(count) { |index| 2 + (2 * count) + (6 * index) }].pack("n*") + ([1, 0, 9000] * (count + 3100)).pack("n*")
+
+    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
+  end
+
+  # 130 subtables over one whole-font coverage, padded with 4 MB the budget grows with: the ceiling still holds.
+  def test_padded_tables_reading_one_large_coverage_over_and_over_raise
+    whole_font = [2, 1, 0, 0xFFFF, 0].pack("n*")
+    table = gsub({"smcp" => [0]}, [[1, Array.new(130) { [1, 6, 1].pack("n3") + whole_font }]]) + ("\0" * 4_000_000)
+
+    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
+  end
+
   def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
     offsets = Array.new(200, 2 + (2 * 200))
     long_ligature = [1, 8, 1, 14].pack("n*") + coverage([1]) + [200, *offsets].pack("n*") + [9, 0xFFFF, *Array.new(0xFFFE, 2)].pack("n*")
