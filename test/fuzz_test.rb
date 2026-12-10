@@ -65,7 +65,7 @@ class FuzzTest < Minitest::Test
     end
     return if crashed.empty?
 
-    Oracle.render("prawn", crashed, File.join(DIRECTORY, "prawn-past-crash"), {"ORACLE_PAST_GRAPHIC_STATE_CRASH" => "1", **PRAWN_SWITCHES})
+    Oracle.render("prawn", crashed, File.join(DIRECTORY, "prawn-past-crash"), {**Oracle::PAST_GRAPHIC_STATE_CRASH, **PRAWN_SWITCHES})
   end
 
   # Documents Gamba draws differently from Prawn, without a crash it fixes, rendered again by Prawn with the switches
@@ -76,6 +76,6 @@ class FuzzTest < Minitest::Test
     end
     return if differing.empty? || PRAWN_SWITCHES.empty?
 
-    Oracle.render("prawn", differing, File.join(DIRECTORY, "prawn-switched"), PRAWN_SWITCHES)
+    Oracle.render("prawn", differing, File.join(DIRECTORY, "prawn-switched"), {**Oracle::PAST_GRAPHIC_STATE_CRASH, **PRAWN_SWITCHES})
   end
 end
