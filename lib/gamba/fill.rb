@@ -16,7 +16,7 @@ module Gamba
     DEFAULT_SIZE = 10
     # A default appearance names a font, a size and a colour: a few dozen bytes. Past these, its size is the default.
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
-    MAX_FONT_SIZE = 1000
+    MAX_FONT_SIZE_POINTS = 1000
 
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
     class Appearances
@@ -115,9 +115,17 @@ module Gamba
     def fill_text(field, value)
       flags = field[:Ff].to_i
       text = value.to_s
-      field[:dictionary][:V] = @appearances.string(text)
-      shown = flags.anybits?(Forms::PASSWORD) ? "*" * text.length : text
-      cells = field[:MaxLen] if flags.anybits?(Forms::COMB)
+      password = flags.anybits?(Forms::PASSWORD)
+      # A password is drawn as asterisks and never stored (ISO 32000-1 §12.7.4.3, Table 228), as text_field does.
+      if password
+        field[:dictionary].delete(:V)
+      else
+        field[:dictionary][:V] = @appearances.string(text)
+      end
+      shown = password ? "*" * text.length : text
+      max_length = value_of(field[:MaxLen])
+      # A crafted file's MaxLen may be anything: the value is then drawn on one line, not in cells.
+      cells = max_length if flags.anybits?(Forms::COMB) && max_length.is_a?(Integer) && max_length.positive?
       each_widget(field) do |widget, width, height|
         widget[:AP] = {N: @appearances.text(shown, width, height, font_size(field, widget), multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end
@@ -165,15 +173,16 @@ module Gamba
     # The size of the widget's default appearance, or its field's, which it inherits (ISO 32000-1 §12.7.3.3); 10
     # where it lets viewers choose.
     # Read token by token, in time linear in its length: a pattern scanning for the number before Tf rescans each
-    # run of digits from every position, quadratic on a crafted one.
+    # run of digits from every position, quadratic on a crafted one. Tokens end at PDF whitespace and delimiters, and
+    # a comment runs to the end of its line (ISO 32000-1 §7.2.2, §7.2.3).
     def font_size(field, widget)
       appearance = (value_of(widget[:DA]) || field[:DA]).to_s.b
       return DEFAULT_SIZE if appearance.bytesize > MAX_DEFAULT_APPEARANCE_BYTES
 
-      tokens = appearance.split
+      tokens = appearance.gsub(/%[^\r\n]*/, " ").scan(%r{/?[^\0\t\n\f\r ()<>\[\]{}/%]+})
       index = tokens.rindex("Tf")
       size = Float(tokens[index - 1].delete_suffix("."), exception: false) if index&.positive?
-      (size&.finite? && size.positive? && size <= MAX_FONT_SIZE) ? size : DEFAULT_SIZE
+      (size&.positive? && size <= MAX_FONT_SIZE_POINTS) ? size : DEFAULT_SIZE
     end
 
     def strip_actions(field)

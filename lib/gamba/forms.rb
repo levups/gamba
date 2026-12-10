@@ -36,6 +36,7 @@ module Gamba
     end
 
     def self.check_text(value, comb:, max_length:)
+      raise ArgumentError, "max_length is #{max_length.inspect}: give the number of characters, above 0" if max_length && !(max_length.is_a?(Integer) && max_length.positive?)
       raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
       raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
     end
@@ -59,7 +60,7 @@ module Gamba
       field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
       shown = password ? value && ("*" * value.length) : value
-      add_field(name, at, width, height, field, tooltip) do |form_width, form_height|
+      add_field(name, at, width, height, field, tooltip, secret: (value if password)) do |form_width, form_height|
         text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length)
       end
     end
@@ -158,13 +159,13 @@ module Gamba
 
     def add_to_form(name, field)
       acro_form[:Fields] << field
-      form_fields[name] ||= field
+      form_fields[name.to_s] ||= field
       field
     end
 
     def radio_widget(name, parent, state, corner, size, on)
-      widget = form_widget("the radio button #{state.to_s.inspect} of #{name.inspect}", corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)}) do |button|
-        button.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
+      widget = form_widget("the radio button #{state.to_s.inspect} of #{name.inspect}", corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)}) do
+        {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}
       end
       parent.data[:Kids] << widget
       widget
@@ -182,30 +183,38 @@ module Gamba
     end
 
     # The field and its widget in one dictionary, its appearance the block's: a form, or forms by state.
-    def add_field(name, corner, width, height, field, tooltip, &)
+    # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
+    def add_field(name, corner, width, height, field, tooltip, secret: nil, &)
       Forms.check_name(name)
       check_forms_allowed(name, tooltip)
       field = {T: field_text(name), TU: tooltip && field_text(tooltip), **field}.compact
+      settings = [PDF::Core.pdf_object(field.except(:T)), secret]
       existing = form_fields[name] if @joining_fields
-      return join_field(name, existing, corner, width, height, field, &) if existing
+      return join_field(name, existing, settings, corner, width, height, field, &) if existing
 
-      widget = form_widget("the field #{name.inspect}", corner, width, height, **field) { _1.data[:AP] = {N: yield(width, height)} }
+      widget = form_widget("the field #{name.inspect}", corner, width, height, **field) { yield(width, height) }
+      settings_by_name[name] = settings unless form_fields.key?(name)
       add_to_form(name, widget)
     end
 
+    # What each field of form_fields was written with, its widget's settings included, for those joining it to match:
+    # none for radio buttons.
+    def settings_by_name
+      @settings_by_name ||= {}
+    end
+
     # One more widget for the field name, unless one is already drawn here.
-    def join_field(name, existing, corner, width, height, field)
-      kept = existing.data.slice(*FIELD_KEYS)
-      given = field.slice(*FIELD_KEYS)
-      unless PDF::Core.pdf_object(kept.except(:T)) == PDF::Core.pdf_object(given.except(:T))
+    def join_field(name, existing, settings, corner, width, height, field)
+      unless settings_by_name[name] == settings
         raise ArgumentError, "a field named #{name.inspect} is already written, of another kind or with other settings or value: give each field its own name, or the same settings"
       end
 
       drawn = drawn_here(existing.data[:Kids] || [existing], widget_rectangle(corner, width, height))
       return drawn if drawn
 
+      appearance = yield(width, height)
       parent = existing.data[:Kids] ? existing : split_field(name, existing)
-      widget = form_widget("the field #{name.inspect}", corner, width, height, Parent: parent, **field.except(*FIELD_KEYS)) { _1.data[:AP] = {N: yield(width, height)} }
+      widget = form_widget("the field #{name.inspect}", corner, width, height, Parent: parent, **field.except(*FIELD_KEYS), AP: {N: appearance})
       parent.data[:Kids] << widget
       widget
     end
@@ -232,20 +241,21 @@ module Gamba
       [left, top - height, left + width, top]
     end
 
-    # A widget annotation on the page, in its own Form element when the document is tagged. The block gives it its
-    # appearance before it joins the page: one whose value cannot be drawn raises, and leaves the page, the form
-    # and the structure as they were, its object emptied.
+    # A widget annotation on the page, in its own Form element when the document is tagged.
     def form_widget(description, corner, width, height, **entries)
-      rectangle = widget_rectangle(corner, width, height)
       tag_widget(description) do
-        widget = ref!(Type: :Annot, Subtype: :Widget, Rect: rectangle, F: PRINT, P: page.dictionary, **entries)
+        widget = ref!(Type: :Annot, Subtype: :Widget, Rect: widget_rectangle(corner, width, height), F: PRINT, P: page.dictionary, **entries)
+        annotations = (page.dictionary.data[:Annots] ||= [])
+        # Drawn where it always was, keeping the bytes Prawn's calls write, but before the widget goes on the page
+        # and in the structure: an appearance that raises, a value the font cannot draw, leaves no widget there,
+        # its object emptied.
         begin
-          yield widget
+          widget.data[:AP] = {N: yield} if block_given?
         rescue
           widget.data.clear
           raise
         end
-        (page.dictionary.data[:Annots] ||= []) << widget
+        annotations << widget
         widget
       end
     end
