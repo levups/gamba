@@ -33,9 +33,11 @@ module Gamba
       raise ArgumentError, "name is #{name.inspect}: give a non-empty String" unless name.is_a?(String) && !name.empty?
     end
 
-    def self.check_text(value, comb:, max_length:)
+    def self.check_text(value, comb:, max_length:, multiline:, password:)
       raise ArgumentError, "max_length is #{max_length.inspect}: give the number of characters, above 0" if max_length && !(max_length.is_a?(Integer) && max_length.positive?)
       raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
+      # ISO 32000-1 Table 228: Comb may be set only with Multiline and Password clear.
+      raise ArgumentError, "comb takes neither multiline nor password" if comb && (multiline || password)
       raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
     end
 
@@ -47,7 +49,7 @@ module Gamba
     # A text field: one line, or multiline: true; password: true shows asterisks; comb: true spreads max_length
     # characters over as many cells. value is the text shown and sent.
     def text_field(name, at:, width:, height:, value: nil, size: 10, multiline: false, password: false, comb: false, max_length: nil)
-      Forms.check_text(value, comb:, max_length:)
+      Forms.check_text(value, comb:, max_length:, multiline:, password:)
       flags = (multiline ? MULTILINE : 0) | (password ? PASSWORD : 0) | (comb ? COMB : 0)
       field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
@@ -171,9 +173,9 @@ module Gamba
       existing = form_fields[name] if @joining_fields
       return join_field(name, existing, settings, corner, width, height, field, &) if existing
 
-      widget = form_widget(corner, width, height, **field)
+      # Drawn first: a value the font cannot draw raises before a widget is on the page.
       appearance = yield(width, height)
-      widget.data[:AP] = {N: appearance}
+      widget = form_widget(corner, width, height, **field, AP: {N: appearance})
       settings_by_name[name] = settings unless form_fields.key?(name)
       add_to_form(name, widget)
     end

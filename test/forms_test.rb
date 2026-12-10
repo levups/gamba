@@ -54,6 +54,8 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700] }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
+    %i[password multiline].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :at => [0, 700], :width => 100, :height => 20, :comb => true, :max_length => 4, option => true } }
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.render), "-").first.b, "/Widget"
   end
 
   def test_fill_sets_values_and_draws_them_with_new_appearances
@@ -196,6 +198,7 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.check_box "agree", width: 4 }
     %i[multiline password comb].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :value => "1234", :max_length => 4, option => "no" } }
     assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], list: 1 }
+    %i[password multiline].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :comb => true, :max_length => 4, option => true } }
 
     document.radio_button "size", value: "s", selected: true
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }

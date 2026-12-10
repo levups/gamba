@@ -1161,7 +1161,7 @@ module Gamba
         raise ArgumentError, "value is #{value.inspect}: give a String" unless value.nil? || value.is_a?(String)
 
         {multiline:, password:, comb:}.each { |option, setting| check_boolean(option, setting) }
-        Gamba::Forms.check_text(value, comb:, max_length:)
+        Gamba::Forms.check_text(value, comb:, max_length:, multiline:, password:)
         @height = field_height(height, size, multiline ? MULTILINE_LINES : 1)
         @options = {value:, size:, multiline:, password:, comb:, max_length:}
       end
