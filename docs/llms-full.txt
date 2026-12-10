@@ -221,10 +221,11 @@ Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and si
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
-Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
+Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, and the
+press's ICC profile as output intent:
 
 ```ruby
-Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc") do
   fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
 end
 ```
@@ -778,7 +779,7 @@ The [migration page](https://levups.github.io/gamba/migration.html) takes one in
 
 | Prawn | Native |
 | --- | --- |
-| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `info` and `pdf_a` are the same keywords |
+| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `output_intent`, `info` and `pdf_a` are the same keywords |
 | `text "…", style: :bold` | `document.text "…", weight: :bold`, and `italic: true` |
 | `font`, `font_size` and `fill_color`, set then reset | A `style`, or the attributes of one `text`; `register_font` for `font_families.update` |
 | `move_down`, `pad`, `indent` | The `gap` and `padding` of a stack |
@@ -1023,7 +1024,7 @@ document.sign(certificate:, key:, reason: "Approval", location: "Paris")
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
 ```
 
-#### Spot colours, bleed and crop marks
+#### Spot colours, bleed, crop marks and output intents
 
 `spot_color` names an ink a press prints on a plate of its own, such as a brand’s Pantone, with the CMYK (`cmyk:`) or RGB (`rgb:`) colour screens and proofs show for it, and a `tint` from 0 to 1. Give it to `fill_color` and `stroke_color`, or to `color:` and `background:` in Gamba’s own API. Each ink is one Separation colour space; a name keeps the alternate it was first given, and gradients refuse spot colours. Under PDF/A, an ink takes an RGB alternate.
 
@@ -1040,6 +1041,12 @@ For a press, `bleed:` (in points, 9 for 3 mm) grows each page beyond its trimmed
 Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
   canvas { fill_rectangle [-9, 165], 273, 174 } # the whole card, bleed included
 end
+```
+
+`output_intent:` names the printing condition the file is made for, by its ICC profile: a path, an IO or an Active Storage attachment, or a hash that also takes the condition’s registered `identifier` (such as `"FOGRA39"`) with its `registry`, a `condition` and an `info` line. The profile is embedded as the document’s output intent, the one preflight tools and proofs print its CMYK, RGB or gray colours as; the identifier defaults to the profile’s own description. A CMYK, RGB or gray printer or display profile of ICC version 2 or 4 is taken, anything else raises. PDF/A writes its own sRGB intent, so a document takes one or the other.
+
+```ruby
+Gamba.document(output_intent: {profile: "PSOcoated_v3.icc", identifier: "FOGRA51", registry: "http://www.color.org"})
 ```
 
 #### Invoices as data
