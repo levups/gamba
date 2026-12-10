@@ -137,13 +137,13 @@
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
 - bug: An SVG viewBox holding fewer than four numbers, such as an empty one, raises NoMethodError
-  proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba reads them as 0, as prawn-svg reads a viewBox of words, and draws what prawn-svg draws with such a viewBox: the document and a marker are refused with a warning, as is a nested svg with no width or height of its own, where prawn-svg raised TypeError, since SVG 1.1 §7.7 says a viewBox of zero width "disables rendering of the element"'
+  proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba reads them as 0, as prawn-svg reads a viewBox of words, and draws what prawn-svg draws with such a viewBox: the document and a marker are refused with a warning, and a nested svg or symbol draws at scale 1 within its clip'
   prawn_issue:
   prawn_raises: NoMethodError
   examples:
     - svg_view_box_short_of_four_numbers
 - bug: A nested SVG viewport of zero or negative size raises TypeError on a length in percent inside it, or when its viewBox gives it no size at all
-  proof: 'SVG 1.1 §7.10 resolves a percentage length that is neither horizontal nor vertical against the diagonal of the viewport; prawn-svg leaves such a viewport without a diagonal and fails on the first percentage resolved against it, though it draws everything else inside it. Gamba computes the diagonal for every viewport. A nested svg whose viewBox has a zero or negative width or height, and that has no width or height of its own, has no size: prawn-svg fails on it, and Gamba skips it with a warning, since SVG 1.1 §7.7 says such a viewBox "disables rendering of the element"'
+  proof: 'SVG 1.1 §7.10 resolves a percentage length that is neither horizontal nor vertical against the diagonal of the viewport; prawn-svg leaves such a viewport without a diagonal and fails on the first percentage resolved against it, though it draws everything else inside it. Gamba computes the diagonal for every viewport. A nested svg whose viewBox has a zero or negative width or height, and that has no width or height of its own, has no size: prawn-svg fails clipping to it, and Gamba clips to an empty rectangle, drawing nothing, as SVG 1.1 §7.7 has it: such a viewBox "disables rendering of the element"'
   prawn_issue:
   prawn_raises: TypeError
   examples:
