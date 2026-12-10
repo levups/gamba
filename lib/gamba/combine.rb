@@ -292,23 +292,31 @@ module Gamba
     end
 
     # A structure type as a Symbol, a custom one read through the role map as the standard type it stands for. types
-    # holds each name's, so that a long chain of roles is walked once whatever the elements naming its roles.
+    # holds each name's, so that a long chain of roles is walked once whatever the elements naming its roles. On a
+    # cycle each role stands for the one before it, as a walk from it finds, whichever role the first walk started at.
     def standard_type(type, types)
       path = {}
-      found = nil
+      found = cycle = nil
       while type.is_a?(PDF::Core::Name) || type.is_a?(Symbol)
         name = type.is_a?(Symbol) ? type : type.value.to_sym
         if types.key?(name)
           found = types[name]
           break
         end
-        break if path.key?(name)
+        if path.key?(name)
+          cycle = name
+          break
+        end
 
         path[name] = true
         found = name
         type = @structure[:role_map][name]
       end
       path.each_key { types[_1] = found }
+      if cycle
+        names = path.keys
+        names[names.index(cycle)..].each_cons(2) { |before, role| types[role] = before }
+      end
       found
     end
 

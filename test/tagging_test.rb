@@ -673,6 +673,20 @@ class TaggingTest < Minitest::Test
     Timeout.timeout(5) { assert_equal "u:alice", PdfObjects.new(Gamba.combine([pdf])).info["/Title"] }
   end
 
+  # On a cycle of roles each one stands for the role before it, whichever element names the cycle first.
+  def test_a_cycle_of_roles_reads_the_same_in_any_order
+    {
+      {Note: :H, H: :Note} => [:H, :Note],
+      {Note: :R0, R0: :H, H: :Note} => [:H, :Note],
+      {A: :B, B: :H, H: :B} => [:H, :A]
+    }.each do |role_map, types|
+      kids = ->(element, pdf) { types.map { pdf.ref!(element.data.merge(S: _1)) } }
+      pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), tree: {RoleMap: role_map}, kids:)
+
+      assert_nil PdfObjects.new(Gamba.combine([pdf])).info["/Title"], role_map.inspect
+    end
+  end
+
   # Past what the file may decode, the reader refuses the file, whichever stream it was reading.
   def test_metadata_inflating_past_what_the_file_may_decode_refuses_the_file
     bomb = Zlib::Deflate.deflate(xmp_packet(PDF_UA_DESCRIPTION) + " " * 2_000_000)
