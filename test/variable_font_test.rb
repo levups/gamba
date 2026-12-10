@@ -339,6 +339,15 @@ class VariableFontTest < Minitest::Test
     assert_operator error.message[/more than (\d+) points/, 1].to_i, :<, 3_000_000
   end
 
+  # 24 MB of zeros past gvar's last glyph, uncompressed, would budget 50 million points: past 40 million, the most
+  # a font of any size may move, a glyph whose 1,500 variations move 45 million raises.
+  def test_a_large_font_is_budgeted_no_more_than_the_ceiling
+    file = Gamba::TrueType::File.new(crafted_font(glyphs: [15], tuple_count: 1_500, gvar_padding: 24_000_000), variations: {wght: 700})
+
+    error = assert_raises(Gamba::TrueType::Error) { file.glyph_data(15) }
+    assert_equal "Malformed font: glyph 15: its glyphs read and move more than 40000000 points in all", error.message
+  end
+
   # Shared tuples run past gvar's end by a byte: read once, when the font opens, not again for each glyph drawn.
   def test_a_gvar_whose_shared_tuples_run_past_its_end_raises_on_open
     tuples_offset = 20 + (104 * 4)

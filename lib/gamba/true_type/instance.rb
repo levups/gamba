@@ -51,12 +51,15 @@ module Gamba
       # Points read and moved by the variations that apply, and components walked, summed over every glyph of the font
       # for the life of the cached instance. Drawing every glyph counts 9.2 million in Noto Serif KR (24,910 glyphs),
       # 6.6 million in Noto Sans SC (31,036), 156,000 in SF Pro (2,954, half of them composites): at most 0.43 per byte
-      # of glyf and gvar, 19% of this budget, in the fonts tried. The floor leaves room for fonts built of composites,
+      # of glyf and gvar, 23% of the ceiling, in the fonts tried. The floor leaves room for fonts built of composites,
       # which count their components' points in a few bytes each. Crafted glyphs of 65,536 points in a few hundred
       # bytes, under 4,095 variations or as components of a thousand composites, would take minutes and gigabytes:
-      # the work and memory stay in proportion to the font's size.
+      # the work and memory stay in proportion to the font's size, up to a ceiling. 65,535 glyphs as detailed as
+      # Noto Serif KR's would move 24 million points; 40 million take 15 seconds, where a crafted font of 60 MB would
+      # otherwise take 45.
       MAXIMUM_POINTS_MOVED = 2_000_000
       MAXIMUM_POINTS_MOVED_PER_BYTE = 2
+      MAXIMUM_POINTS_MOVED_IN_ALL = 40_000_000
       # Bytes of glyf and gvar counted per byte given: real WOFF 2 fonts unpack them 1.2 to 1.8 times, a crafted WOFF
       # of zeros a thousand times.
       MAXIMUM_UNPACKED_BYTES_PER_BYTE = 10
@@ -106,7 +109,7 @@ module Gamba
         @scalar_by_shared_tuple = {}
         @points_moved = 0
         font_size = [@gvar.to_s.bytesize + file.table("glyf").to_s.bytesize, file.source_size * MAXIMUM_UNPACKED_BYTES_PER_BYTE].min
-        @maximum_points_moved = MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_BYTE * font_size)
+        @maximum_points_moved = [MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_BYTE * font_size), MAXIMUM_POINTS_MOVED_IN_ALL].min
         @hvar_values_read = 0
       end
 
