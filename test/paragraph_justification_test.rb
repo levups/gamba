@@ -189,6 +189,23 @@ class ParagraphJustificationTest < Minitest::Test
     assert_equal by_line.first[0..first_paragraph], by_paragraph.first[0..first_paragraph]
   end
 
+  def test_a_style_the_font_lacks_past_the_end_of_a_box_raises_nothing_as_unplanned
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    # A font without a family raises BadFontFamily on bold text, a family without a bold face UnknownFont.
+    [FONT, "Alice"].each do |font|
+      boxed = ->(**options) do
+        pdf = Prawn::Document.new
+        pdf.font_families.update("Alice" => {normal: FONT})
+        pdf.font(font)
+        pdf.text_box "#{ALICE} And then <b>Bob</b> came.", at: [0, 700], width: WIDTH, height: 30, align: :justify, inline_format: true, **options
+        pdf.render
+      end
+
+      assert_equal lines_of(boxed.call).flatten.size, lines_of(boxed.call(justify: :paragraph)).flatten.size, font
+    end
+  end
+
   def test_text_box_and_height_of_take_it
     by_line = Prawn::Document.new.height_of(ALICE, width: 150, align: :justify)
     by_paragraph = Prawn::Document.new.height_of(ALICE, width: 150, align: :justify, justify: :paragraph)

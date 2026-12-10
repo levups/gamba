@@ -33,7 +33,8 @@ module Gamba
           # line, without the kerning across the break, so a line can come out a little wider than planned. nil when one
           # of its words is wider than a line: it is wrapped line by line, which breaks that word. Measuring stops at
           # such a word, which the wrapper would measure again with each of its syllables. The arranger is the box's own,
-          # cloned with the fonts it falls back to.
+          # cloned with the fonts it falls back to. nil too when a word is in a style its font lacks: the wrapper raises
+          # that only if it reaches the word, which a box too short for the paragraph may never do.
           def self.lines(document:, arranger:, fragments:, width:, kerning:, hyphenated:)
             arranger = arranger.clone
             arranger.format_array = fragments
@@ -41,7 +42,7 @@ module Gamba
             LineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:, segments:,
               word_width_limit: width)
             new(segments).lines(width) if arranger.finished?
-          rescue Errors::CannotFit
+          rescue Errors::CannotFit, Errors::UnknownFont, Arranger::BadFontFamily
             nil
           end
 
