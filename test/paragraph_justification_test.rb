@@ -198,6 +198,16 @@ class ParagraphJustificationTest < Minitest::Test
     end
   end
 
+  def test_a_right_to_left_native_paragraph_drawn_from_its_layout_stays_in_its_box
+    pdf = Prawn::Document.new(margin: 0)
+    pdf.text_direction = :rtl
+    pdf.gamba { |document| document.stack(width: WIDTH) { _1.text ALICE, align: :justify, justify: :paragraph } }
+    lefts = Gamba::PdfCheck.text_layout(pdf.render).first.glyphs.map { _1[3] }
+
+    assert_operator lefts.min, :>=, -0.01
+    assert_operator lefts.max, :<, WIDTH
+  end
+
   def test_a_spaced_dash_ends_a_line_rather_than_start_the_next
     words = ALICE.split.first(24)
     random = Random.new(42)
