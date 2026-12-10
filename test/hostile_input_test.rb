@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
+require "objspace"
 require "timeout"
 require "zlib"
 
@@ -56,6 +57,42 @@ class HostileInputTest < Minitest::Test
     assert_equal [0, 65, 0], font.glyph_by_code.values_at(0, 65, 0x10FFFF)
   ensure
     GC.enable
+  end
+
+  # 100,000 one-code groups and 200,000 that end before they start: a parsed font keeps a few words per group mapped.
+  def test_a_format_12_cmap_of_many_groups_keeps_little_past_its_bytes
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    groups = Array.new(100_000) { |index| [index * 2, index * 2, 1] } + Array.new(200_000) { [10, 9, 1] }
+    cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 16 + (groups.size * 12), 0, groups.size].pack("n2N3") + groups.flatten.pack("N*")
+    font, retained = retained_after { Gamba::TrueType::File.new(font_with_table("cmap", cmap)) }
+
+    assert_operator retained - font.bytes.bytesize, :<, 4 << 20
+    assert_equal [1, 0, 1], font.glyph_by_code.values_at(0, 1, 2)
+  end
+
+  # A format 4 cmap followed by 4 MB of other subtables, then by another table.
+  def test_a_format_4_cmap_keeps_none_of_its_table_past_the_font_bytes
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    subtable = [4, 0, 0, 4, 0, 0, 0, 66, 0xFFFF, 0, 65, 0xFFFF, 0, 1, 4, 0, 36, 37].pack("n18")
+    subtable[2, 2] = [subtable.bytesize].pack("n")
+    cmap = [0, 1, 3, 1, 12].pack("n3 n N") + subtable + ("\0".b * (4 << 20))
+    font, retained = retained_after { Gamba::TrueType::File.new(font_with_table("cmap", cmap) + ("\0".b * 16)) }
+
+    assert_operator retained - font.bytes.bytesize, :<, 2 << 20
+    assert_equal [36, 37], font.glyph_by_code.values_at(65, 66)
+  end
+
+  # Codes missing from the font, as a fallback check asks of each character, leave room for those it maps.
+  def test_codes_missing_from_a_font_do_not_crowd_out_those_it_maps
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    glyph_by_code = Gamba::TrueType::File.new(File.binread(FONT)).glyph_by_code
+    (0xF0000...0xF8000).each { glyph_by_code[_1] }
+    glyph_by_code["A".ord]
+
+    assert glyph_by_code.key?("A".ord)
   end
 
   def test_a_name_table_with_records_past_its_end_leaves_the_font_usable
@@ -285,6 +322,15 @@ class HostileInputTest < Minitest::Test
   end
 
   # DejaVu Sans with one table replaced: the directory is rewritten to point at the new bytes, appended last.
+  # What the block returns, and the bytes still held once it has run: what a cached parse keeps.
+  def retained_after
+    GC.start
+    before = ObjectSpace.memsize_of_all
+    kept = yield
+    GC.start
+    [kept, ObjectSpace.memsize_of_all - before]
+  end
+
   def font_with_table(tag, bytes)
     font = File.binread(FONT)
     record = (0...font.unpack1("@4 n")).map { |index| 12 + (index * 16) }.find { |offset| font.byteslice(offset, 4) == tag }

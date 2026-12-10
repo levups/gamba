@@ -21,6 +21,8 @@ module Gamba
       # Codes a cmap may walk, overlaps included: four times the 16-bit range for format 4, the Unicode range for
       # format 12. Valid fonts cover each code once; past these, crafted overlapping ranges would hold the parse.
       MAXIMUM_CMAP_CODES = {4 => 0x40000, 12 => MAXIMUM_CODE_POINT + 1}.freeze
+      # A format 12 group's glyphs, from what its codes add to give them.
+      GROUP_GLYPH = ->(glyph_delta, code) { glyph_delta + code }
 
       Header = Data.define(:units_per_em, :x_min, :y_min, :x_max, :y_max, :index_to_location_format)
 
@@ -354,10 +356,11 @@ module Gamba
           deltas = cmap.unpack("@#{starts_offset + (segment_count * 2)} n#{segment_count}")
           range_offsets_offset = starts_offset + (segment_count * 4)
           range_offsets = cmap.unpack("@#{range_offsets_offset} n#{segment_count}")
-          segments = starts.zip(ends)
+          segments = starts.zip(ends).each_with_index.map { |(first, last), segment| [first, last, segment] }
           check_cmap_size(format, segments)
           check_cmap_segments(cmap.bytesize, segments, deltas, range_offsets, range_offsets_offset)
-          Cmap.glyph_by_code(segments, glyph_count, segment_glyphs(cmap, starts, deltas, range_offsets, range_offsets_offset))
+          glyph_for = segment_glyphs(cmap.bytesize, starts, deltas, range_offsets, range_offsets_offset)
+          Cmap.new(segments, glyph_count, glyph_for).glyph_by_code
         when 6
           first_code, count = cmap.unpack("@#{offset + 6} n2")
           count = [count, (cmap.bytesize - offset - 10) / 2].min
@@ -368,20 +371,23 @@ module Gamba
           glyphs_from(first_code, cmap.unpack("@#{offset + 20} n#{count}"))
         when 12
           group_count = [cmap.unpack1("@#{offset + 12} N"), (cmap.bytesize - offset - 16) / 12].min
-          groups = cmap.unpack("@#{offset + 16} N#{group_count * 3}").each_slice(3).to_a
-          ranges = groups.map { |start_code, end_code| [start_code, [end_code, MAXIMUM_CODE_POINT].min] }
+          groups = cmap.unpack("@#{offset + 16} N#{group_count * 3}").each_slice(3)
+          ranges = groups.map { |start_code, end_code, start_glyph| [start_code, [end_code, MAXIMUM_CODE_POINT].min, start_glyph - start_code] }
           check_cmap_size(format, ranges)
-          Cmap.glyph_by_code(ranges, glyph_count, group_glyphs(groups.map { |start_code, _end_code, start_glyph| start_glyph - start_code }))
+          Cmap.new(ranges, glyph_count, GROUP_GLYPH).glyph_by_code
         end
       end
 
-      # The lookups below are built apart from parse_cmap, so that a cached font keeps only what they read.
-      def segment_glyphs(cmap, starts, deltas, range_offsets, range_offsets_offset)
+      # A cached font keeps the arrays this reads, not the cmap table: a byteslice of the font, which may copy it.
+      def segment_glyphs(cmap_size, starts, deltas, range_offsets, range_offsets_offset)
+        cmap_start = @location_by_tag["cmap"][0]
         lambda do |segment, code|
           if range_offsets[segment].zero?
             (code + deltas[segment]) & 0xFFFF
           else
-            raw = cmap.unpack1("@#{segment_glyph_offset(range_offsets_offset, segment, range_offsets[segment], code - starts[segment])} n").to_i
+            glyph_offset = segment_glyph_offset(range_offsets_offset, segment, range_offsets[segment], code - starts[segment])
+            # Read from the cmap table alone, a glyph index cut by its end reads as none.
+            raw = (glyph_offset + 2 <= cmap_size) ? @bytes.unpack1("@#{cmap_start + glyph_offset} n") : 0
             raw.zero? ? 0 : (raw + deltas[segment]) & 0xFFFF
           end
         end
@@ -391,12 +397,8 @@ module Gamba
         range_offsets_offset + (segment * 2) + range_offset + (index * 2)
       end
 
-      def group_glyphs(glyph_deltas)
-        ->(group, code) { glyph_deltas[group] + code }
-      end
-
       def glyphs_from(first_code, glyphs)
-        Cmap.glyph_by_code([[first_code, first_code + glyphs.size - 1]], glyph_count, ->(_range, code) { glyphs[code - first_code] })
+        Cmap.new([[first_code, first_code + glyphs.size - 1, first_code]], glyph_count, ->(first, code) { glyphs[code - first] }).glyph_by_code
       end
 
       def check_cmap_size(format, ranges)
