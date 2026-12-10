@@ -9,7 +9,8 @@ Ruby, and for its companions prawn-table and prawn-svg, unchanged and down to th
 about four times faster and the file is a quarter lighter (see [Performance](#performance)). An application moves
 from one API to the other one block at a time ([the migration guide](https://levups.github.io/gamba/migration.html)).
 
-Website and guide: https://levups.github.io/gamba/
+Website and guide: https://levups.github.io/gamba/. Every method of Gamba's own API, with its options and the page an
+example of it draws: [the reference](https://levups.github.io/gamba/reference.html).
 
 Coding agents can start from <https://levups.github.io/gamba/llms.txt>, or read this README and the
 website's pages as one Markdown file: <https://levups.github.io/gamba/llms-full.txt>.
@@ -95,6 +96,9 @@ document.row(gap: 24, padding: 12, background: "f5f5f5") do |row|
   row.text "Due on 1 December 2026", width: 150, align: :right
 end
 ```
+
+`Gamba.document(debug: true)` draws the margins, the outline of every box and the baseline of every line over each
+page, to see why a layout came out as it did; it moves nothing.
 
 Code written for Prawn adopts it one block at a time, `gamba { |document| document.text "Total", style: :title }`,
 and `document.prawn` gives a native document all of Prawn's API. A header and a footer are declared once, and know
@@ -394,6 +398,7 @@ FUZZ_SEED=42 FUZZ_CASES=500 bundle exec ruby -Itest test/fuzz_test.rb  # random 
 INPUT_FUZZ_SEED=42 INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_test.rb  # corrupted images and fonts
 bundle exec rake bench                                           # writes docs/benchmarks.json
 bundle exec rake bench:combine                                   # Gamba.combine on 500 labels, without JIT and with YJIT
+bundle exec rake docs:reference                                  # writes docs/reference.html and its images
 ```
 
 `ruby -Itest script/fuzz_minimize.rb tmp/fuzz/documents/fuzz_0042.rb` shrinks a failing fuzz document. PDF/A
