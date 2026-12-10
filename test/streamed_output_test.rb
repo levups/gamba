@@ -135,6 +135,28 @@ class StreamedOutputTest < Minitest::Test
     end
   end
 
+  # Tempfile.new and a delegator around an IO answer to_path and to_io: each is an IO, written to, never by its name.
+  def test_a_wrapped_io_is_written_to
+    hello = Gamba.document { |document| document.text "Hello" }.to_s
+    Dir.mktmpdir do |directory|
+      tempfile = Tempfile.new("hello", directory, binmode: true)
+      tempfile.unlink
+      Gamba.document { |document| document.text "Hello" }.write(tempfile)
+      tempfile.rewind
+
+      assert_equal hello, tempfile.read
+      assert_empty Dir.children(directory)
+      tempfile.close
+    end
+    reader, writer = IO.pipe
+    reading = Thread.new { reader.binmode.read }
+    Gamba.document { |document| document.text "Hello" }.write(SimpleDelegator.new(writer.binmode))
+    writer.close
+    assert_equal hello, reading.value
+  ensure
+    [reader, writer].compact.each { _1.close unless _1.closed? }
+  end
+
   def test_render_file_returns_the_size_written
     Dir.mktmpdir do |directory|
       path = File.join(directory, "hello.pdf")
@@ -198,6 +220,24 @@ class StreamedOutputTest < Minitest::Test
     Gamba::Document.new(view).write(recorder)
 
     assert_equal Gamba::Document.new(Class.new { include Prawn::View }.new.tap { _1.text "Hello" }).to_s, recorder.bytes
+  end
+
+  # A view's own render is what to_s gives, and what write writes to a file name too.
+  def test_write_to_a_file_goes_through_the_render_of_a_view
+    view_class = Class.new do
+      include Prawn::View
+
+      def render(*arguments)
+        document.draw_text "Stamped", at: [0, 0]
+        document.render(*arguments)
+      end
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "stamped.pdf")
+      Gamba::Document.new(view_class.new.tap { _1.text "Hello" }).write(path)
+
+      assert_equal Gamba::Document.new(view_class.new.tap { _1.text "Hello" }).to_s, File.binread(path)
+    end
   end
 
   # A path that answers write, which may replace the file each time, is written by its name; a descriptor is no name.

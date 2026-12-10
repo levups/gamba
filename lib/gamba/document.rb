@@ -191,8 +191,7 @@ module Gamba
       # document is final and every object serialized, so that an object which cannot be written leaves it as it was;
       # an interruption while writing leaves it partial, as in Prawn. Returns the size written.
       def render_file(filename)
-        output = file_output
-        File.open(filename, "wb") { write_output(output, _1) }
+        render_to_file(filename)
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
@@ -278,6 +277,12 @@ module Gamba
       def render_to(io)
         write_output(file_output, io)
         io
+      end
+
+      # render_file, and Gamba::Document#write to a file name, which a render_file of a subclass does not change.
+      def render_to_file(filename)
+        output = file_output
+        File.open(filename, "wb") { write_output(output, _1) }
       end
 
       # What render_file and render_to write: the document finalized (see render_output), or render's bytes when a
