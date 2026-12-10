@@ -39,7 +39,8 @@ module Gamba
       # a lock of its own: threads asking for it wait for one parse, while a slow font holds back no other.
       def self.open(path, index: 0, resource: false, variations: nil, instance: nil)
         Instance.check_arguments(variations, instance) if variations || instance
-        key = [::File.expand_path(path), index, resource, ::File.mtime(path), variations&.to_a&.sort_by { _1.first.to_s }, instance]
+        # A copy of the name: the caller's string, changed later, would leave a key no lookup or eviction finds.
+        key = [::File.expand_path(path), index, resource, ::File.mtime(path), Instance.cache_key(variations), (-instance if instance)]
         owner = false
         parsing = FILES_LOCK.synchronize do
           file = FILES_BY_KEY.delete(key)
@@ -66,7 +67,8 @@ module Gamba
       end
       private_class_method :cache
 
-      attr_reader :bytes, :offset
+      # source_size: the bytes given, before a WOFF or WOFF 2 font unpacks.
+      attr_reader :bytes, :offset, :source_size
 
       # variations: (axis tags and values) or instance: (a named instance) read a variable font as the static font
       # at that position of its design space.
@@ -136,7 +138,8 @@ module Gamba
 
       # The head table's macStyle: bit 0 bold, bit 1 italic.
       def mac_style
-        table("head").unpack1("@44 n")
+        style = table("head").unpack1("@44 n")
+        @instance ? @instance.mac_style(style) : style
       end
 
       def fixed_pitch?
@@ -237,20 +240,24 @@ module Gamba
         raw.to_i
       end
 
-      def name_string(name_id)
-        name = table("name")
-        return unless name
+      # A Windows name first, then a Mac one, then any. english: prefers US English among them, where a font's first
+      # Windows record may be its Arabic or Catalan name.
+      def name_string(name_id, english: false)
+        (@name_string_by_key ||= {}).fetch([name_id, english]) do
+          @name_string_by_key[[name_id, english]] = read_name_string(name_id, english)
+        end
+      end
 
-        count, strings_offset = name.unpack("@2 n2")
-        count = count.clamp(0, (name.bytesize - 6) / 12)
-        records = Array.new(count) { |record_index| name.unpack("@#{6 + (record_index * 12)} n6") }
-        record = records.find { |platform, _, _, id| id == name_id && platform == 3 } ||
-          records.find { |platform, _, _, id| id == name_id && platform == 1 } ||
-          records.find { |_, _, _, id| id == name_id }
-        return unless record
+      private
 
+      def read_name_string(name_id, english)
+        records = name_records_by_id[name_id]
+        return unless records
+
+        record = (english && records.find { |platform, _, language| [platform, language] == [3, 0x409] || [platform, language] == [1, 0] }) ||
+          records.find { _1[0] == 3 } || records.find { _1[0] == 1 } || records.first
         platform, _encoding, _language, _id, length, offset = record
-        raw = name.byteslice(strings_offset + offset, length)
+        raw = table("name").byteslice(@name_strings_offset + offset, length)
         return unless raw
 
         (platform == 1) ? raw.force_encoding(::Encoding::MacRoman).encode(::Encoding::UTF_8) : raw.force_encoding(::Encoding::UTF_16BE).encode(::Encoding::UTF_8)
@@ -258,9 +265,20 @@ module Gamba
         nil
       end
 
-      private
+      # A malformed name table reads as one without names.
+      def name_records_by_id
+        @name_records_by_id ||= begin
+          name = table("name") || "".b
+          count, @name_strings_offset = name.unpack("@2 n2")
+          count = count.clamp(0, (name.bytesize - 6) / 12)
+          Array.new(count) { |record_index| name.unpack("@#{6 + (record_index * 12)} n6") }.group_by { _1[3] }
+        rescue *MALFORMED_FONT_ERRORS
+          {}
+        end
+      end
 
       def read(bytes, index, resource, variations, instance)
+        @source_size = bytes.bytesize
         bytes = Woff.decode(bytes.b) if Woff.woff?(bytes.b)
         @bytes = bytes.b.freeze
         @offset = resource ? resource_offset(index) : 0
@@ -285,13 +303,13 @@ module Gamba
       # prefix, then each axis's value and tag (Inter_600wght).
       def instance_postscript_name
         named = @instance.named
-        named_postscript_name = named&.postscript_name_id&.then { name_string(_1) }
+        named_postscript_name = named&.postscript_name_id&.then { name_string(_1, english: true) }
         return named_postscript_name if named_postscript_name
 
-        prefix = name_string(25) || family_name&.delete(" ") || "unnamed"
+        prefix = (name_string(25, english: true) || name_string(1, english: true))&.delete(" ") || "unnamed"
         return "#{prefix}-#{named.name.delete(" ")}" if named&.name
 
-        values = @instance.coordinates.map { |tag, value| "#{(value == value.round) ? value.round : value}#{tag.strip}" }
+        values = @instance.coordinates.map { |tag, value| "#{Instance.format_value(value)}#{tag.strip}" }
         name = "#{prefix}_#{values.join("_")}"
         return name if name.size <= MAXIMUM_INSTANCE_NAME_SIZE
 

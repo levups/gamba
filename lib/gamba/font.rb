@@ -73,6 +73,11 @@ module Gamba
 
       def find_font(name, options = {})
         if font_families.key?(name)
+          # Text that changes style looks the family up again, without them: each face carries its own position.
+          if options[:variations] || options[:instance]
+            raise ArgumentError, "variations: and instance: go with a font file; a family takes them per face, such as {file: \"Inter.ttf\", variations: {wght: 700}}"
+          end
+
           family = name
           name = font_families[name][options[:style] || :normal]
           if name.is_a?(::Hash)
@@ -80,8 +85,14 @@ module Gamba
             name = options[:file]
           end
         end
+        # false, as `bold && {wght: 700}` gives, is left out as nil is: the same font, under the same key.
+        options = options.except(:variations) if options[:variations] == false
+        options = options.except(:instance) if options[:instance] == false
         key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}"
-        key = "#{key}:#{options[:variations]}:#{options[:instance]}" if options[:variations] || options[:instance]
+        if options[:variations] || options[:instance]
+          TrueType::Instance.check_arguments(options[:variations], options[:instance])
+          key = "#{key}:#{TrueType::Instance.cache_key(options[:variations])}:#{options[:instance]}"
+        end
         key = "#{key}:palette #{options[:palette]}" unless options[:palette].nil?
         return font_registry[key] = name if name.is_a?(Prawn::Font)
 
@@ -115,7 +126,11 @@ module Gamba
         when "otf" then outline_class(source, Fonts::OTF).new(document, source, options)
         when "dfont" then Fonts::DFont.new(document, source, options)
         when "ttc" then Fonts::TTC.new(document, source, options)
-        else Fonts::AFM.new(document, source, options)
+        else
+          # The PDF's built-in fonts and AFM files have no variations, which would otherwise go unread.
+          raise TrueType::Error, "Not a variable font: #{source} is an AFM font" if options[:variations] || options[:instance]
+
+          Fonts::AFM.new(document, source, options)
         end
       end
 

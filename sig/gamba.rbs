@@ -200,7 +200,7 @@ class Prawn::Document
   def forget_text_rendering_mode!: () -> untyped
   def formatted_text: (untyped array, ?untyped options) -> untyped
   def formatted_text_box: (untyped array, ?untyped options) -> untyped
-  def gamba: () -> untyped
+  def gamba: (?debug: untyped) -> untyped
   def go_to_page: (untyped page_number) -> untyped
   def graphic_state: () -> untyped
   def grid: (*untyped args) -> untyped

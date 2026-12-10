@@ -16,6 +16,9 @@ module Gamba
       HAS_TWO_BY_TWO = 0x0080
       CHECKSUM_MAGIC = 0xB1B0AFBA
 
+      # The x_min, y_min, x_max and y_max of the subset's glyphs, once its bytes are built.
+      attr_reader :extremes
+
       def initialize(file)
         @file = file
         @new_glyph_by_original = {0 => 0}
@@ -58,8 +61,9 @@ module Gamba
 
         bounds = glyphs.filter_map { |glyph| glyph.unpack("s>5") if glyph.bytesize >= 10 }
         advances = original_glyphs.map { widths[_1] }
+        @extremes = [bounds.map { _1[1] }.min || 0, bounds.map { _1[2] }.min || 0, bounds.map { _1[3] }.max || 0, bounds.map { _1[4] }.max || 0]
         tables = {
-          "head" => head_table(bounds, short),
+          "head" => head_table(short),
           "hhea" => horizontal_header(bounds, advances, left_side_bearings, glyph_count),
           "maxp" => maximum_profile(bounds, glyphs, glyph_count),
           "hmtx" => horizontal_metrics(original_glyphs, widths, left_side_bearings),
@@ -164,10 +168,10 @@ module Gamba
 
       # The subset's own extremes, as the OpenType specification defines them: readers like Poppler size their
       # glyph caches from the font's bounding box.
-      def head_table(bounds, short)
+      def head_table(short)
         head = @file.table("head").dup
         head[8, 4] = "\x00\x00\x00\x00".b
-        head[36, 8] = [bounds.map { _1[1] }.min || 0, bounds.map { _1[2] }.min || 0, bounds.map { _1[3] }.max || 0, bounds.map { _1[4] }.max || 0].pack("s>4")
+        head[36, 8] = @extremes.pack("s>4")
         head[50, 2] = [short ? 0 : 1].pack("n")
         head
       end

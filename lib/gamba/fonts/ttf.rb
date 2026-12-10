@@ -51,8 +51,11 @@ module Gamba
 
           @subset = Gamba::TrueType::Subset.new(@ttf)
           @cid_by_cluster = {}
-          @simple_subsets = Gamba::TrueType::SimpleSubsets.new(->(codes) { cmap[Array(codes).first] })
           @layout = Gamba::TrueType::OpenTypeLayout.new(@ttf, options[:features]) if options[:features]&.any?
+          # Single substitution features (tnum, smcp) change the glyph of a character, not the character each code
+          # stands for in the subset and its ToUnicode map.
+          @cmap = @layout ? @layout.glyph_by_code : @ttf.glyph_by_code
+          @simple_subsets = Gamba::TrueType::SimpleSubsets.new(->(codes) { cmap[Array(codes).first] })
           @width_by_code = {}
           @ascender = Integer(@ttf.ascent * scale_factor)
           @descender = Integer(@ttf.descent * scale_factor)
@@ -215,9 +218,7 @@ module Gamba
           @options.slice(:variations, :instance)
         end
 
-        def cmap
-          @ttf.glyph_by_code
-        end
+        attr_reader :cmap
 
         def scale_factor
           @scale_factor ||= 1000.0 / @ttf.header.units_per_em
@@ -412,8 +413,10 @@ module Gamba
           font_name = :"#{subset_tag_for(program.original_glyphs)}+#{basename.delete("\0")[0, 33]}"
           font_bytes = program.bytes("cmap" => mac_roman_cmap)
           font_file = @document.ref!({Length1: font_bytes.bytesize}, font_bytes)
+          # An instance's glyphs move past the default's extremes, which head keeps: its box is that of those embedded.
+          font_bbox = @ttf.variation_coordinates ? program.extremes.map { _1 * scale_factor }.then { |x_min, y_min, x_max, y_max| [x_min.floor, y_min.floor, x_max.ceil, y_max.ceil] } : bbox
           descriptor = @document.ref!(
-            Type: :FontDescriptor, FontName: font_name, FontBBox: bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
+            Type: :FontDescriptor, FontName: font_name, FontBBox: font_bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
             Ascent: @ascender, Descent: @descender, CapHeight: cap_height, XHeight: x_height, FontFile2: font_file
           )
           first_code, last_code = subset.glyph_by_code.keys.minmax
@@ -466,13 +469,11 @@ module Gamba
         end
 
         # Six capital letters derived from the glyphs kept, as ISO 32000-1 §9.6.4 asks of a subset's name.
-        def subset_tag
-          subset_tag_for(@subset.original_glyphs)
-        end
-
         def subset_tag_for(glyphs)
           # Two instances of one variable font, drawing the same glyphs, still need different tags (ISO 32000-1 §9.6.4).
-          Digest::MD5.digest(glyphs.pack("n*") + (@ttf.variation_coordinates&.to_a&.inspect || "")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
+          tag = Digest::MD5.digest(glyphs.pack("n*") + (@ttf.variation_coordinates&.to_a&.inspect || "")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
+          # MuPDF takes a font named DF… or DLC… for a DynaLab one and forces its hinting, which moves its glyphs.
+          tag.start_with?("DF", "DLC") ? tag.chars.rotate.join : tag
         end
       end
 

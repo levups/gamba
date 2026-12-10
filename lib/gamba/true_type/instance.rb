@@ -46,24 +46,61 @@ module Gamba
       DELTAS_ARE_LONGS = 0xC0
       # Components of components: fonts nest two or three deep, a crafted one would recurse until the stack ends.
       MAXIMUM_COMPONENT_DEPTH = 16
+      NESTED_TOO_DEEP = "Malformed font: its composite glyphs nest more than #{MAXIMUM_COMPONENT_DEPTH} deep".freeze
       # Point numbers are 16-bit: a composite whose components add up to more cannot be matched point to point.
       MAXIMUM_COMPOSITE_POINTS = 65_535
-      # Points moved by the variations that apply, summed over every glyph of the font: drawing all 1,754 glyphs of
-      # JetBrains Mono moves some 28,000, Inter's 518 Latin glyphs some 7,500. A crafted font with glyphs of 65,536
-      # points under 4,095 variations each would take minutes per glyph; this stops it after a few seconds in all.
+      # Points read and moved by the variations that apply, at each level of nested components, and components and
+      # variation headers walked, summed over every glyph of the font for the life of the cached instance. Drawing
+      # every glyph counts 9.3 million in Noto Serif KR (24,910 glyphs), 3.9 million in Noto Sans KR (24,964), 621,000
+      # in SF Pro (2,954, half of them composites): at most 0.91 per byte of glyf and gvar (STIX Two Text), and 23% of
+      # the ceiling, in the fonts tried. The floor leaves room for fonts built of composites,
+      # which count their components' points in a few bytes each. Crafted glyphs of 65,536 points in a few hundred
+      # bytes, under 4,095 variations or as components of a thousand composites, would take minutes and gigabytes:
+      # the work and memory stay in proportion to the font's size, up to a ceiling. 65,535 glyphs as detailed as
+      # Noto Serif KR's would move 24 million points; 40 million take 15 seconds, where a crafted font of 60 MB would
+      # otherwise take 45. The budget is each position's, as each font file has its own: a document that draws a font
+      # at ten positions may take ten times as long as at one.
       MAXIMUM_POINTS_MOVED = 2_000_000
+      MAXIMUM_POINTS_MOVED_PER_BYTE = 2
+      MAXIMUM_POINTS_MOVED_IN_ALL = 40_000_000
+      # A variation's header, read even where it does not apply, takes as long as three points moved.
+      TUPLE_HEADER_POINTS = 3
+      # Bytes of glyf and gvar counted per byte given: real WOFF 2 fonts unpack them 1.2 to 1.8 times, a crafted WOFF
+      # of zeros a thousand times.
+      MAXIMUM_UNPACKED_BYTES_PER_BYTE = 10
+      # Region indices and deltas HVAR's advances read, each item once: a real font reads its glyph count times the
+      # few regions of each (Noto Sans SC, 31,037). Item data offsets that overlap would have a crafted font of 65,535
+      # regions read them for every glyph.
+      MAXIMUM_HVAR_VALUES_READ = 4_000_000
 
       attr_reader :coordinates, :named
 
-      # Checked before the font is read: a font's malformed data raises Error, a wrong argument ArgumentError.
-      def self.check_arguments(variations, instance)
-        raise ArgumentError, "variations: takes a hash of axis tags and values, such as {wght: 600}" unless variations.nil? || variations.is_a?(Hash)
-        raise ArgumentError, "instance: takes the name of one of the font's named instances, such as \"SemiBold\"" unless instance.nil? || instance.is_a?(String)
+      def self.format_value(value)
+        (value == value.round) ? value.round.to_s : value.to_s
+      end
 
-        variations&.each do |tag, value|
+      # Checked before the font is read: a font's malformed data raises Error, a wrong argument ArgumentError. false,
+      # as `bold && {wght: 700}` gives, is left out as nil is.
+      def self.check_arguments(variations, instance)
+        raise ArgumentError, "variations: takes a hash of axis tags and values, such as {wght: 600}" if variations && !variations.is_a?(Hash)
+        raise ArgumentError, "instance: takes the name of one of the font's named instances, such as \"SemiBold\"" if instance && !instance.is_a?(String)
+        return unless variations
+
+        variations.each do |tag, value|
           raise ArgumentError, "variations: takes axis tags, such as :wght, not #{tag.inspect}" unless tag.is_a?(Symbol) || tag.is_a?(String)
+          raise ArgumentError, "variations: takes axis tags of ASCII characters, not #{tag.inspect}" unless tag.to_s.ascii_only?
           raise ArgumentError, "variations: takes numbers, not #{value.inspect} for #{tag.inspect}" unless value.is_a?(Numeric) && value.to_f.finite?
         end
+        # {wght: 700, "wght" => 500} would leave whichever comes last, and share a cache key with its reverse.
+        twice = variations.keys.map(&:to_s).tally.find { |_tag, count| count > 1 }
+        raise ArgumentError, "variations: takes each axis once, not #{twice[0]} twice" if twice
+      end
+
+      # A position as caches key it, once checked: {wght: 700} and {"wght" => 700.0} are one, nil and false too.
+      def self.cache_key(variations)
+        return unless variations
+
+        variations.map { |tag, value| [tag.to_s, value.to_f] }.sort!
       end
 
       # instance: starts from a named instance's position, which variations: then moves.
@@ -76,10 +113,17 @@ module Gamba
         @named = @named_instances.find { _1.coordinates == @coordinates }
         @normalized = apply_avar(@axes.map { |axis| normalize(axis, @coordinates.fetch(axis.tag)) })
         @gvar = file.table("gvar")
+        # Read and checked once: a malformed header would otherwise be read again for each glyph drawn.
+        @glyph_variation_offsets, @shared_tuples = read_gvar_header if @gvar
         @hvar = file.table("HVAR")
         @outline_by_glyph = {}
+        @failure_by_glyph = {}
+        @too_deep_from_by_glyph = {}
         @scalar_by_shared_tuple = {}
         @points_moved = 0
+        font_size = [@gvar.to_s.bytesize + file.table("glyf").to_s.bytesize, file.source_size * MAXIMUM_UNPACKED_BYTES_PER_BYTE].min
+        @maximum_points_moved = [MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_BYTE * font_size), MAXIMUM_POINTS_MOVED_IN_ALL].min
+        @hvar_values_read = 0
       end
 
       # The instance's glyph, as glyf stores it: its outline moved to this position, without instructions.
@@ -88,7 +132,7 @@ module Gamba
       end
 
       def left_side_bearing(glyph)
-        outline(glyph).fetch(:x_min)
+        outline(glyph).fetch(:left_side_bearing)
       end
 
       # The advance of each glyph: HVAR's deltas when the font has them, else those of each glyph's phantom points.
@@ -97,21 +141,33 @@ module Gamba
           hvar_advance_widths(default_widths)
         else
           # Each glyph's outline is moved for its advance, so only those asked for are.
-          Hash.new { |_widths, glyph| outline(glyph).fetch(:advance) if glyph.is_a?(Integer) && glyph.between?(0, @file.glyph_count - 1) }
+          Hash.new { |widths, glyph| widths[glyph] = outline(glyph).fetch(:advance) if glyph.is_a?(Integer) && glyph.between?(0, @file.glyph_count - 1) }
         end
+      end
+
+      # The default's head macStyle, bold and italic as a static font of this position sets them: bold from wght 600,
+      # where CSS starts calling a weight bold, italic on the ital axis or along a slant.
+      def mac_style(default)
+        weight, italic, slant = @coordinates.values_at("wght", "ital", "slnt")
+        style = default
+        style = (weight >= 600) ? style | 1 : style & ~1 if weight
+        style = (italic.to_f >= 0.5 || !slant.to_f.zero?) ? style | 2 : style & ~2 if italic || slant
+        style
       end
 
       private
 
-      # The axes and the named instances the fvar table declares.
       def read_fvar
         fvar = @file.table("fvar") or raise Error, "Not a variable font: #{@file.postscript_name} has no fvar table"
         axes_offset, axis_count, axis_size, instance_count, instance_size = fvar.unpack("@4 n x2 n4")
         raise Error, "Malformed font: its fvar table declares no axes" if axis_count.to_i.zero? || axis_size.to_i < 20
+        # Records that overlap would read the table's bytes over and over: each must hold its values, and all fit.
+        raise Error, "Malformed font: its fvar instances are #{instance_size} bytes, for #{axis_count} axes" if instance_size.to_i < (axis_count * 4) + 4
+        raise Error, "Malformed font: its fvar records run past the table" if axes_offset.to_i + (axis_count * axis_size) + (instance_count.to_i * instance_size) > fvar.bytesize
 
         axes = Array.new(axis_count) do |index|
           tag, minimum, default, maximum = fvar.unpack("@#{axes_offset + (index * axis_size)} a4 l>3")
-          raise Error, "Malformed font: its fvar axes run past the table" unless maximum
+          raise Error, "Malformed font: its fvar axis tag #{tag.inspect} is not four ASCII characters" unless tag.bytes.all? { _1.between?(0x20, 0x7E) }
 
           Axis.new(tag:, minimum: minimum / FIXED, default: default / FIXED, maximum: maximum / FIXED)
         end
@@ -119,11 +175,9 @@ module Gamba
         named_instances = Array.new(instance_count) do |index|
           start = instances_offset + (index * instance_size)
           name_id, *values = fvar.unpack("@#{start} n x2 l>#{axis_count}")
-          raise Error, "Malformed font: its fvar instances run past the table" if values.last.nil?
-
           postscript_name_id = fvar.unpack1("@#{start + 4 + (axis_count * 4)} n") if instance_size >= (axis_count * 4) + 6
           coordinates = axes.zip(values).to_h { |axis, value| [axis.tag, value / FIXED] }
-          Named.new(name: @file.name_string(name_id), coordinates:, postscript_name_id:)
+          Named.new(name: @file.name_string(name_id, english: true), coordinates:, postscript_name_id:)
         end
         [axes, named_instances]
       end
@@ -140,14 +194,10 @@ module Gamba
         coordinates.merge!(named.coordinates) if named
         variations.each do |tag, value|
           axis = @axes.find { _1.tag == tag.to_s } ||
-            raise(Error, "No #{tag} axis in #{@file.postscript_name}: its axes are #{@axes.map { "#{_1.tag} (#{format_value(_1.minimum)} to #{format_value(_1.maximum)})" }.join(", ")}")
+            raise(Error, "No #{tag} axis in #{@file.postscript_name}: its axes are #{@axes.map { "#{_1.tag} (#{Instance.format_value(_1.minimum)} to #{Instance.format_value(_1.maximum)})" }.join(", ")}")
           coordinates[axis.tag] = value.to_f.clamp(axis.minimum, axis.maximum)
         end
         coordinates
-      end
-
-      def format_value(value)
-        (value == value.round) ? value.round.to_s : value.to_s
       end
 
       def normalize(axis, value)
@@ -220,7 +270,7 @@ module Gamba
       end
 
       def outline(glyph)
-        @outline_by_glyph[glyph] || instanced_outline(glyph, 0)
+        instanced_outline(glyph, 0)
       rescue Error, *File::MALFORMED_FONT_ERRORS => exception
         raise if exception.message.start_with?("Malformed font")
 
@@ -228,22 +278,57 @@ module Gamba
       end
 
       def instanced_outline(glyph, depth)
-        raise Error, "Malformed font: its composite glyphs nest more than #{MAXIMUM_COMPONENT_DEPTH} deep" if depth > MAXIMUM_COMPONENT_DEPTH
+        # Checked before the caches: composites read back the points of those they hold, cached or not.
+        raise Error, NESTED_TOO_DEEP if depth > MAXIMUM_COMPONENT_DEPTH || depth >= @too_deep_from_by_glyph.fetch(glyph, depth + 1)
         return @outline_by_glyph[glyph] if @outline_by_glyph.key?(glyph)
+        # A glyph that failed fails again without counting its points again.
+        raise Error, @failure_by_glyph[glyph] if @failure_by_glyph.key?(glyph)
 
+        begin
+          @outline_by_glyph[glyph] = read_outline(glyph, depth)
+        rescue Error, *File::MALFORMED_FONT_ERRORS => exception
+          # Too deep from where it was reached, a component is not too deep from itself: only the glyph drawn fails,
+          # and the component fails at once from as deep, rather than read its components again, uncounted.
+          if depth.positive? && exception.message == NESTED_TOO_DEEP
+            @too_deep_from_by_glyph[glyph] = depth
+          else
+            @failure_by_glyph[glyph] = exception.message
+          end
+          raise
+        end
+      end
+
+      def read_outline(glyph, depth)
         data = @file.default_glyph_data(glyph)
         contour_count = (data.bytesize >= 10) ? data.unpack1("s>") : nil
-        outline =
-          if contour_count.nil? then empty_outline(glyph)
-          elsif contour_count.negative? then composite_outline(glyph, data, depth)
-          else simple_outline(glyph, data, contour_count)
-          end
-        @outline_by_glyph[glyph] = outline
+        if contour_count.nil? then empty_outline(glyph)
+        elsif contour_count.negative? then composite_outline(glyph, data, depth)
+        else simple_outline(glyph, data, contour_count)
+        end
       end
 
       def empty_outline(glyph)
         deltas = glyph_deltas(glyph, [], [])
-        {data: "".b, x_min: 0, advance: phantom_advance(glyph, 0, deltas, 0), points: []}
+        {data: "".b, **phantom_metrics(glyph, 0, 0, deltas, 0)}
+      end
+
+      # A moved glyph's points, read back from its moved data when a composite needs them: kept as glyf stores them, a
+      # few bytes a point, rather than as arrays of 40 bytes each. Each point and component read counts.
+      def moved_points(glyph, depth)
+        data = instanced_outline(glyph, depth).fetch(:data)
+        contour_count = (data.bytesize >= 10) ? data.unpack1("s>") : 0
+        if contour_count.negative?
+          components = read_components(data)
+          count_points(components.size)
+          components.each_with_object([]) { |component, points| points.concat(component_points(component, component[:flags], component[:arguments], points, depth)) }
+        elsif contour_count.zero?
+          []
+        else
+          point_count = data.unpack1("@#{8 + (contour_count * 2)} n") + 1
+          count_points(point_count)
+          _flags, xs, ys = read_points(data, 10 + (contour_count * 2), point_count)
+          xs.zip(ys)
+        end
       end
 
       def simple_outline(glyph, data, contour_count)
@@ -251,14 +336,15 @@ module Gamba
         raise Error, "contour ends out of order" unless end_points.each_cons(2).all? { |first, last| first < last }
 
         point_count = contour_count.zero? ? 0 : end_points.last + 1
-        x_min = data.unpack1("@2 s>")
+        default_x_min = data.unpack1("@2 s>")
+        count_points(point_count)
         flags, xs, ys = read_points(data, 10 + (contour_count * 2), point_count)
         deltas = glyph_deltas(glyph, end_points, xs.zip(ys))
         xs = xs.each_index.map { |index| (xs[index] + deltas[index][0] + 0.5).floor }
         ys = ys.each_index.map { |index| (ys[index] + deltas[index][1] + 0.5).floor }
         bounds = point_count.zero? ? [0, 0, 0, 0] : [xs.min, ys.min, xs.max, ys.max]
         encoded = encode_simple(contour_count, end_points, flags, xs, ys, bounds)
-        {data: encoded, x_min: bounds[0], advance: phantom_advance(glyph, x_min, deltas, point_count), bounds:, points: xs.zip(ys)}
+        {data: encoded, **phantom_metrics(glyph, default_x_min, bounds[0], deltas, point_count)}
       end
 
       # Flags, then x coordinates, then y coordinates, each stored as a difference from the point before.
@@ -299,7 +385,7 @@ module Gamba
       end
 
       def encode_simple(contour_count, end_points, flags, xs, ys, bounds)
-        raise Error, "a moved glyph reaches past 32,767 units" unless (xs + ys).all? { _1.between?(-32_768, 32_767) }
+        raise Error, "a moved glyph reaches past 32,767 units" unless bounds.all? { _1.between?(-32_768, 32_767) }
 
         new_flags = []
         x_bytes = +"".b
@@ -320,9 +406,11 @@ module Gamba
         if difference.zero?
           same_or_positive
         elsif difference.abs <= 255
-          bytes << difference.abs.chr
+          bytes << difference.abs
           short | (difference.positive? ? same_or_positive : 0)
         else
+          raise Error, "a moved glyph's points lie more than 32,767 units apart" unless difference.between?(-32_768, 32_767)
+
           bytes << [difference].pack("s>")
           0
         end
@@ -359,7 +447,7 @@ module Gamba
         raise Error, "a moved composite glyph reaches past 32,767 units" unless bounds.all? { _1.between?(-32_768, 32_767) }
 
         encoded[2, 8] = bounds.pack("s>4")
-        {data: encoded, x_min: bounds[0], advance: phantom_advance(glyph, data.unpack1("@2 s>"), deltas, components.size), bounds:, points:}
+        {data: encoded, **phantom_metrics(glyph, data.unpack1("@2 s>"), bounds[0], deltas, components.size)}
       end
 
       def read_components(data)
@@ -396,10 +484,13 @@ module Gamba
       end
 
       # The component's moved points, transformed, then offset: by its arguments, scaled too when its flags say so, or
-      # so that its point matches the composite's point they name.
+      # so that its point matches the composite's point they name. Each level of nested components moves its points
+      # again, and counts them again.
       def component_points(component, flags, arguments, composite_points, depth)
         a, b, c, d = transform_matrix(flags, component[:transform])
-        transformed = instanced_outline(component[:glyph], depth + 1).fetch(:points).map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
+        points = moved_points(component[:glyph], depth + 1)
+        count_points(points.size)
+        transformed = points.map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
         if flags.anybits?(ARGUMENTS_ARE_XY_VALUES)
           x_offset, y_offset = arguments
           x_offset, y_offset = (a * x_offset) + (c * y_offset), (b * x_offset) + (d * y_offset) if flags.anybits?(SCALED_COMPONENT_OFFSET) && flags.nobits?(UNSCALED_COMPONENT_OFFSET)
@@ -423,14 +514,19 @@ module Gamba
         end
       end
 
-      # The phantom points, after the outline's: the first at x_min - lsb, the second an advance to its right.
-      def phantom_advance(glyph, x_min, deltas, point_count)
+      # The phantom points, after the outline's: the first at x_min - lsb, the second an advance to its right. Once
+      # moved, they give the advance and the side bearing, each rounded once, as fontTools' _setCoordinates rounds them.
+      def phantom_metrics(glyph, default_x_min, x_min, deltas, point_count)
         left_side_bearing = @file.default_left_side_bearing(glyph)
-        left = x_min - ((left_side_bearing >= 0x8000) ? left_side_bearing - 0x10000 : left_side_bearing)
+        left = default_x_min - ((left_side_bearing >= 0x8000) ? left_side_bearing - 0x10000 : left_side_bearing)
         right = left + @file.default_advance_widths[glyph]
-        moved_left = (left + deltas[point_count][0] + 0.5).floor
-        moved_right = (right + deltas[point_count + 1][0] + 0.5).floor
-        [moved_right - moved_left, 0].max
+        moved_left = left + deltas[point_count][0]
+        moved_right = right + deltas[point_count + 1][0]
+        advance = [(moved_right - moved_left + 0.5).floor, 0].max
+        left_side_bearing = (x_min - moved_left + 0.5).floor
+        raise Error, "a moved glyph's metrics reach past 32,767 units" unless advance <= 65_535 && left_side_bearing.between?(-32_768, 32_767)
+
+        {advance:, left_side_bearing:}
       end
 
       # The x and y deltas of each point, the four phantom points last, summed over the variations that apply here.
@@ -439,9 +535,6 @@ module Gamba
         total = points.size + PHANTOM_POINT_COUNT
         deltas = Array.new(total) { [0.0, 0.0] }
         each_tuple(glyph, total) do |scalar, point_numbers, x_deltas, y_deltas|
-          @points_moved += total
-          raise Error, "its variations move more than #{MAXIMUM_POINTS_MOVED} points in all" if @points_moved > MAXIMUM_POINTS_MOVED
-
           tuple_deltas = Array.new(total)
           point_numbers.each_with_index do |point, index|
             tuple_deltas[point] = [x_deltas[index], y_deltas[index]] if point < total
@@ -465,13 +558,15 @@ module Gamba
 
         count_and_flags, data_offset = data.unpack("n2")
         position = 4
+        # Each variation's header is read, whether it applies here or not.
+        count_points(TUPLE_HEADER_POINTS * (count_and_flags & TUPLE_COUNT_MASK))
         tuples = Array.new(count_and_flags & TUPLE_COUNT_MASK) do
           size, index = data.unpack("@#{position} n2")
           position += 4
           peaks = if index.anybits?(EMBEDDED_PEAK_TUPLE)
             read_tuple(data, position).tap { position += @axes.size * 2 }
           else
-            shared_tuples[index & TUPLE_INDEX_MASK] || raise(Error, "shared tuple #{index & TUPLE_INDEX_MASK} missing")
+            @shared_tuples[index & TUPLE_INDEX_MASK] || raise(Error, "shared tuple #{index & TUPLE_INDEX_MASK} missing")
           end
           starts = ends = nil
           if index.anybits?(INTERMEDIATE_REGION)
@@ -491,6 +586,8 @@ module Gamba
           next if tuple_scalar.zero?
 
           point_numbers, tuple_position = private_points ? read_point_numbers(tuple_data, 0, total) : [shared_points || (0...total).to_a, 0]
+          # Each variation walks its points and the glyph's: shared point numbers, read once, may name more.
+          count_points([total, point_numbers.size].max)
           x_deltas, tuple_position = read_deltas(tuple_data, tuple_position, point_numbers.size)
           y_deltas, = read_deltas(tuple_data, tuple_position, point_numbers.size)
           yield tuple_scalar, point_numbers, x_deltas, y_deltas
@@ -505,29 +602,23 @@ module Gamba
       end
 
       def glyph_variation_data(glyph)
-        offsets = glyph_variation_offsets
+        offsets = @glyph_variation_offsets
         @gvar.byteslice(offsets[glyph], offsets[glyph + 1] - offsets[glyph]) || "".b
       end
 
-      def glyph_variation_offsets
-        @glyph_variation_offsets ||= begin
-          axis_count, _, _, glyph_count, flags, data_offset = @gvar.unpack("@4 n2 N n2 N")
-          raise Error, "Malformed font: its gvar table varies #{axis_count} axes, its fvar declares #{@axes.size}" unless axis_count == @axes.size
-          raise Error, "Malformed font: its gvar table holds #{glyph_count} glyphs, the font #{@file.glyph_count}" unless glyph_count == @file.glyph_count
+      # Each glyph's variation data offsets, then the peaks variations share.
+      def read_gvar_header
+        axis_count, shared_count, shared_offset, glyph_count, flags, data_offset = @gvar.unpack("@4 n2 N n2 N")
+        raise Error, "Malformed font: its gvar table varies #{axis_count} axes, its fvar declares #{@axes.size}" unless axis_count == @axes.size
+        raise Error, "Malformed font: its gvar table holds #{glyph_count} glyphs, the font #{@file.glyph_count}" unless glyph_count == @file.glyph_count
 
-          offsets = flags.anybits?(1) ? @gvar.unpack("@20 N#{glyph_count + 1}") : @gvar.unpack("@20 n#{glyph_count + 1}").map { _1 * 2 }
-          raise Error, "Malformed font: its gvar offsets run past the table" if offsets.any?(nil)
-          raise Error, "Malformed font: its gvar offsets are out of order" unless offsets.each_cons(2).all? { |first, last| first <= last }
+        offsets = flags.anybits?(1) ? @gvar.unpack("@20 N#{glyph_count + 1}") : @gvar.unpack("@20 n#{glyph_count + 1}").map { _1 * 2 }
+        raise Error, "Malformed font: its gvar offsets run past the table" if offsets.any?(nil)
+        raise Error, "Malformed font: its gvar offsets are out of order" unless offsets.each_cons(2).all? { |first, last| first <= last }
+        raise Error, "Malformed font: its gvar shared tuples run past the table" if shared_offset + (shared_count * axis_count * 2) > @gvar.bytesize
 
-          offsets.map { _1 + data_offset }
-        end
-      end
-
-      def shared_tuples
-        @shared_tuples ||= begin
-          shared_count, shared_offset = @gvar.unpack("@6 n N")
-          Array.new(shared_count) { |index| read_tuple(@gvar, shared_offset + (index * @axes.size * 2)) }
-        end
+        shared_tuples = Array.new(shared_count) { |index| read_tuple(@gvar, shared_offset + (index * axis_count * 2)) }
+        [offsets.map { _1 + data_offset }, shared_tuples]
       end
 
       # Packed point numbers: a count, then runs of increments, bytes or words. A count of 0 means every point.
@@ -659,10 +750,11 @@ module Gamba
         region_scalars = variation_region_scalars(offset + regions_offset)
         delta_by_item = {}
         lambda do |outer, inner|
-          delta_by_item.fetch([outer, inner]) do
-            data_offset = data_offsets[outer]
-            delta_by_item[[outer, inner]] = data_offset ? item_delta(offset + data_offset, inner, region_scalars) : 0.0
-          end
+          data_offset = data_offsets[outer]
+          next 0.0 unless data_offset
+
+          item = ((offset + data_offset) << 16) | inner
+          delta_by_item.fetch(item) { delta_by_item[item] = item_delta(offset + data_offset, inner, region_scalars) }
         end
       end
 
@@ -683,6 +775,7 @@ module Gamba
         item_count, region_indices, row_size, directive = item_variation_data(offset, region_scalars.size)
         return 0.0 if inner >= item_count
 
+        count_hvar_values(region_indices.size)
         deltas = @hvar.unpack("@#{offset + 6 + (region_indices.size * 2) + (inner * row_size)} #{directive}")
         raise Error, "Malformed font: its HVAR deltas run past the table" if deltas.any?(nil)
 
@@ -698,6 +791,7 @@ module Gamba
           word_count &= 0x7FFF
           raise Error, "Malformed font: its HVAR deltas have #{word_count} word columns of #{region_count}" if word_count > region_count
 
+          count_hvar_values(region_count)
           region_indices = @hvar.unpack("@#{offset + 6} n#{region_count}")
           raise Error, "Malformed font: its HVAR deltas name a region its list lacks" unless region_indices.all? { _1&.< region_count_in_list }
 
@@ -705,6 +799,16 @@ module Gamba
           directive = long ? "l>#{word_count} s>#{region_count - word_count}" : "s>#{word_count} c#{region_count - word_count}"
           [item_count, region_indices, row_size, directive]
         end
+      end
+
+      def count_points(count)
+        @points_moved += count
+        raise Error, "its glyphs read and move more than #{@maximum_points_moved} points in all" if @points_moved > @maximum_points_moved
+      end
+
+      def count_hvar_values(count)
+        @hvar_values_read += count
+        raise Error, "Malformed font: its HVAR table has more than #{MAXIMUM_HVAR_VALUES_READ} deltas and regions to read" if @hvar_values_read > MAXIMUM_HVAR_VALUES_READ
       end
     end
   end

@@ -5,6 +5,7 @@ require "cgi"
 require "openssl"
 require "gamba/prawn"
 require "gamba/minitest"
+require_relative "support/cmyk_profile"
 
 # Every Ruby sample of docs/guide.html runs, one test each, in a directory holding the files it names: a whole
 # program as it is, a fragment on `document.` on a native document, any other fragment inside a Prawn document.
@@ -19,7 +20,7 @@ class GuidePageTest < Minitest::Test
   FILES = {
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
     "Inter-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "chart.png" => "images/dice.png",
-    "InterVariable.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Inter-Variable-Subset.ttf"),
+    "photo.jpg" => "images/pigs.jpg", "InterVariable.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Inter-Variable-Subset.ttf"),
     "TwemojiMozilla.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Twemoji-Subset.ttf")
   }.freeze
   # Samples that need more than a Ruby process, keyed by their first line.
@@ -129,6 +130,7 @@ class GuidePageTest < Minitest::Test
   end
 
   def write_fixtures
+    File.binwrite("PSOcoated_v3.icc", CmykProfile.bytes)
     File.write("logo.svg", %(<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#c2361b"/></svg>))
     FileUtils.cp(File.join(Oracle::ROOT, "test/fixtures/factur_x_en16931.xml"), "factur-x.xml")
     Prawn::Document.generate("letterhead.pdf") { text "Example SAS" }
