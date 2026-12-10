@@ -59,7 +59,7 @@ class InputFuzzTest < Minitest::Test
   def test_corrupted_images_fonts_and_pdfs_fail_cleanly
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
 
-    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.woff2"]
+    samples = Dir["#{DATA_DIRECTORY}/images/*.{png,jpg}"] + Dir["#{DATA_DIRECTORY}/fonts/*.{ttf,otf}"] + Dir["#{FIXTURE_FONTS}/*.{woff2,ttf,otf}"]
     corrupter = CorruptInputs.new(SEED)
     picker = Random.new(SEED)
     failures = []
@@ -370,6 +370,9 @@ class InputFuzzTest < Minitest::Test
       else
         font path
         text "Avocado, café €"
+        # Its GSUB and GPOS tables too, read only for the features asked for.
+        font path, features: %i[liga kern tnum smcp c2sc]
+        text "Avocado 1,024 €"
       end
     end.render
   end

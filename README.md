@@ -122,10 +122,10 @@ Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, head
 semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
-Ligatures and kerning from OpenType fonts, per font:
+Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per font:
 
 ```ruby
-font "Inter.ttf", features: %i[liga kern]
+font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
