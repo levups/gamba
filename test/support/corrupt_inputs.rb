@@ -25,15 +25,13 @@ class CorruptInputs
     end
   end
 
-  # A few aligned 32-bit words overwritten at once, as an ICC profile's offsets and sizes are: a tag that points
-  # past the end while its size claims room for it takes two.
+  # A few aligned 32-bit words that read as an offset or a size within the file overwritten at once, as an ICC
+  # profile's are: a tag that points past the end while its size claims room for it takes two.
   def corrupt_words(bytes)
-    bytes = bytes.b.dup
-    # Words that read as a length or an offset within the file, which is what such parsers trust.
-    lengths = (0...(bytes.bytesize / 4)).map { _1 * 4 }.select { bytes.unpack1("N", offset: _1).between?(1, bytes.bytesize) }
+    bytes = bytes.b
+    positions = 0.step(bytes.bytesize - 4, 4).select { bytes.unpack1("N", offset: _1).between?(1, bytes.bytesize) }
     @random.rand(1..3).times do
-      position = lengths.sample(random: @random) || 0
-      bytes[position, 4] = [[0xFFFFFFFF, 0x7FFFFFFF, 0x10000000, 0, bytes.bytesize, @random.rand(2**32)].sample(random: @random)].pack("N")
+      bytes[positions.sample(random: @random), 4] = [[0xFFFFFFFF, 0x7FFFFFFF, 0x10000000, 0, bytes.bytesize, @random.rand(2**32)].sample(random: @random)].pack("N")
     end
     bytes
   end

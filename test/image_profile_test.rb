@@ -179,8 +179,8 @@ class ImageProfileTest < Minitest::Test
   # A gray display profile: its white point and an identity tone curve.
   def gray_profile
     @gray_profile ||= begin
-      tags = [["wtpt", "XYZ ".b + ("\x00" * 4) + CmykProfile::D50_WHITE.map { CmykProfile.s15_fixed16(_1) }.pack("N3")],
-        ["kTRC", "curv".b + ("\x00" * 4) + [0].pack("N")], ["desc", CmykProfile.text_description("Gamba test gray")]]
+      tags = [["wtpt", CmykProfile::SRGB.xyz(CmykProfile::D50_WHITE)],
+        ["kTRC", "curv".b + ("\x00" * 4) + [0].pack("N")], ["desc", CmykProfile::SRGB.text_description("Gamba test gray")]]
       directory = [tags.size].pack("N")
       data = +"".b
       tags.each do |signature, tag|
@@ -189,7 +189,7 @@ class ImageProfileTest < Minitest::Test
       end
       body = directory + data
       header = [128 + body.bytesize, "", 0x02100000, "mntr", "GRAY", "XYZ ", 2026, 1, 1, 0, 0, 0, "acsp", "", 0, "", "", 0, 0,
-        *CmykProfile::D50_WHITE.map { CmykProfile.s15_fixed16(_1) }, ""].pack("N a4 N a4 a4 a4 n6 a4 a4 N a4 a4 Q> N N3 a4") + ("\x00" * 44)
+        *CmykProfile::D50_WHITE.map { CmykProfile::SRGB.s15_fixed16(_1) }, ""].pack("N a4 N a4 a4 a4 n6 a4 a4 N a4 a4 Q> N N3 a4") + ("\x00" * 44)
       header + body
     end
   end

@@ -67,7 +67,11 @@ module Gamba
         @crop_marks = options[:crop_marks] ? true : false
         @image_profiles = options[:image_profiles] ? true : false
         @output_intent = Gamba::OutputIntent.from_option(options[:output_intent])
-        raise ArgumentError, "pdf_a writes its own sRGB output intent: a document takes pdf_a: or output_intent:, not both" if @output_intent && pdf_a?
+        if pdf_a?
+          raise ArgumentError, "pdf_a writes its own sRGB output intent: a document takes pdf_a: or output_intent:, not both" if @output_intent
+
+          @output_intent = Gamba::OutputIntent.pdf_a
+        end
         @font_size = 12
         @bounding_box = nil
         @margin_box = nil
