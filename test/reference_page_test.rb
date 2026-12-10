@@ -86,6 +86,16 @@ class ReferencePageTest < Minitest::Test
     assert_equal 2, digests.uniq.size
   end
 
+  def test_an_object_reached_directly_or_by_reference_keeps_its_own_digest
+    pdfs = [
+      minimal_pdf(page: "/Things [<< /Font 4 0 R >> 4 0 R]", objects: ["<< /Name /alice >>", "<< /Font 4 0 R >>"]),
+      minimal_pdf(page: "/Things [5 0 R 5 0 R]", objects: ["<< /Name /alice >>", "<< /Font 4 0 R >>"])
+    ]
+    digests = pdfs.map { ReferenceDocs::Example.new("things", "", _1, 1).digest }
+
+    assert_equal 2, digests.uniq.size
+  end
+
   def test_what_the_catalog_says_of_form_fields_is_in_the_digest
     digests = %w[true false].map do |need_appearances|
       ReferenceDocs::Example.new("form", "", minimal_pdf(catalog: "/AcroForm << /NeedAppearances #{need_appearances} >>"), 1).digest
