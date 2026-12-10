@@ -148,6 +148,16 @@ class ParagraphJustificationTest < Minitest::Test
     assert_equal [["Alice opened the door"]], lines_of(pdf.render)
   end
 
+  def test_a_last_line_a_hair_wider_than_the_box_is_not_planned
+    text = ALICE.split.first(22).join(" ")
+    pdf = Prawn::Document.new
+    pdf.text_box text, at: [0, 700], width: pdf.width_of("nothing to do: once") - 0.00005, align: :justify, justify: :paragraph
+    lines = lines_of(pdf.render).first
+
+    assert_equal text, lines.join(" ")
+    assert_operator lines.last.split.size, :>, 1, "the line planned last broke in two"
+  end
+
   def test_a_colored_paragraph_breaks_across_pages_as_an_uncolored_one
     spans = ->(color) { [{text: "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 4, size: 3}, {text: ALICE * 2}].map { _1.merge(color:) } }
     [150, 153, 180, 321].each do |height|
@@ -192,11 +202,12 @@ class ParagraphJustificationTest < Minitest::Test
   def test_a_style_the_font_lacks_past_the_end_of_a_box_raises_nothing_as_unplanned
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
-    # A font without a family raises BadFontFamily on bold text, a family without a bold face UnknownFont.
-    [FONT, "Alice"].each do |font|
+    # A font without a family raises BadFontFamily on bold text, a family without a bold face UnknownFont, one whose bold
+    # face is missing Errno::ENOENT.
+    [FONT, "Alice", "Bob"].each do |font|
       boxed = ->(**options) do
         pdf = Prawn::Document.new
-        pdf.font_families.update("Alice" => {normal: FONT})
+        pdf.font_families.update("Alice" => {normal: FONT}, "Bob" => {normal: FONT, bold: File.join(Dir.tmpdir, "missing-bold.ttf")})
         pdf.font(font)
         pdf.text_box "#{ALICE} And then <b>Bob</b> came.", at: [0, 700], width: WIDTH, height: 30, align: :justify, inline_format: true, **options
         pdf.render

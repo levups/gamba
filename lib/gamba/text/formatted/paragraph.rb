@@ -33,17 +33,20 @@ module Gamba
           # line, without the kerning across the break, so a line can come out a little wider than planned. nil when one
           # of its words is wider than a line: it is wrapped line by line, which breaks that word. Measuring stops at
           # such a word, which the wrapper would measure again with each of its syllables. The arranger is the box's own,
-          # cloned with the fonts it falls back to. nil too when a word is in a style its font lacks: the wrapper raises
-          # that only if it reaches the word, which a box too short for the paragraph may never do.
+          # cloned with the fonts it falls back to. nil too when measuring fails, as a style its font lacks or a face file
+          # it cannot read make it: the wrapper raises that only if it reaches the word, which a box too short for the
+          # paragraph may never do.
           def self.lines(document:, arranger:, fragments:, width:, kerning:, hyphenated:)
             arranger = arranger.clone
             arranger.format_array = fragments
             segments = []
-            LineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:, segments:,
-              word_width_limit: width)
+            begin
+              LineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:, segments:,
+                word_width_limit: width)
+            rescue
+              return
+            end
             new(segments).lines(width) if arranger.finished?
-          rescue Errors::CannotFit, Errors::UnknownFont, Arranger::BadFontFamily
-            nil
           end
 
           def initialize(segments)
@@ -137,8 +140,8 @@ module Gamba
           # when it does not fit.
           def line_badness(start, line_end, width, last_line)
             slack = width - (line_end.end_width - start.start_width)
-            # The last line is wrapped at the box's width, by the wrapper, which takes a line exactly as wide.
-            return (slack < -FIT_MARGIN_POINTS) ? nil : 0 if last_line
+            # The last line is wrapped at the box's width, by the wrapper, which takes a line exactly as wide but no wider.
+            return slack.negative? ? nil : 0 if last_line
 
             if slack.negative?
               shrink = shrink(start, line_end)
