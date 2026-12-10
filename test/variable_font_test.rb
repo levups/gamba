@@ -153,10 +153,11 @@ class VariableFontTest < Minitest::Test
     end
   end
 
-  # A crafted glyph of 30,000 points, half of them moved by each of 4,095 variations: interpolating the others
-  # point by point once took seconds per variation. Without HVAR, advances once moved every glyph at parse time.
+  # A crafted glyph of 3,000 points, half of them moved by each of 4,095 variations: interpolating the others point
+  # by point once took a second per variation at 30,000 points. Without HVAR, advances once moved every glyph at
+  # parse time.
   def test_a_glyph_crafted_to_vary_endlessly_raises_quickly
-    font = crafted_font(glyphs: [15], tuple_count: 4_095)
+    font = crafted_font(glyphs: [15], tuple_count: 4_095, point_count: 3_000)
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     file = Gamba::TrueType::File.new(font, variations: {wght: 700})
@@ -255,6 +256,65 @@ class VariableFontTest < Minitest::Test
   end
 
   # A Windows record in Arabic (0x0401) sorts before US English (0x0409): instances are found and named in English.
+  # Shared point numbers are read once and walked by each variation: 32,767 of them, under 300 variations, for a glyph
+  # of 16 points, would walk 10 million points uncounted.
+  def test_shared_point_numbers_count_for_each_variation
+    tuple_count = 300
+    points = [0xFF, 0xFF].pack("C2") + (([0x7F].pack("C") + ("\x00".b * 128)) * 256)
+    deltas = [0xBF].pack("C") * 512 * 2
+    headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
+    glyph = Gamba::TrueType::File.new(File.binread(VARIABLE)).glyph_by_code["H".ord]
+    file = Gamba::TrueType::File.new(rebuilt_font(gvar: gvar_table({glyph => headers + points + (deltas * tuple_count)})), variations: {wght: 900})
+
+    error = assert_raises(Gamba::TrueType::Error) { file.glyph_data(glyph) }
+    assert_match "its glyphs read and move more than", error.message
+  end
+
+  # Glyphs of 65,000 points, all at the origin, take a few hundred bytes each: a small font of them raises before
+  # it holds millions of points.
+  def test_a_small_font_of_huge_glyphs_raises
+    glyphs = (1..30).to_a
+    huge = [1, 0, 0, 0, 0].pack("s>5") + [64_999, 0].pack("n2") + ([0x39, 255].pack("C2") * 253) + [0x39, 231].pack("C2")
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs.to_h { [_1, huge] }, gvar: gvar_table({})), variations: {wght: 700})
+
+    error = assert_raises(Gamba::TrueType::Error) { glyphs.each { file.glyph_data(_1) } }
+    assert_match "its glyphs read and move more than", error.message
+  end
+
+  # The points of a glyph that fails count once: drawing it again and again leaves the font's other glyphs drawable.
+  def test_a_glyph_that_fails_fails_alone
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: {15 => big_glyph(30_000).byteslice(0..-1_000)}, gvar: gvar_table({})), variations: {wght: 700})
+
+    messages = Array.new(100) { assert_raises(Gamba::TrueType::Error) { file.glyph_data(15) }.message }
+    assert_equal ["Malformed font: glyph 15: simple glyph truncated in its coordinates"], messages.uniq
+    assert_operator file.glyph_data(file.glyph_by_code["o".ord]).bytesize, :>, 10
+  end
+
+  # The budget grows with glyf as with gvar: a font that varies none of its 102 glyphs of 2,000 points draws them all.
+  def test_a_font_varying_few_of_its_glyphs_draws_them_all
+    glyphs = (1..102).to_a
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph(2_000)] }, gvar: gvar_table({})), variations: {wght: 700})
+
+    assert(glyphs.all? { file.glyph_data(_1).bytesize > 10 })
+  end
+
+  # Axis tags are four printable ASCII characters (OpenType's Tag): any other raises as a malformed font or a wrong
+  # argument, never as an encoding error once joined to a font's UTF-8 name.
+  def test_axis_tags_that_are_not_ascii_raise
+    fvar = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("fvar").dup
+    fvar[fvar.unpack1("@4 n"), 4] = "\xFFght".b
+    name = "Ïnter".encode(Encoding::UTF_16BE).b
+    font = rebuilt_font(fvar:, name: name_table([[3, 1, 0x409, 6, name.bytesize, 0]], name))
+
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(font, variations: {wght: 650}) }
+    assert_equal 'Malformed font: its fvar axis tag "\xFFght" is not four ASCII characters', error.message
+    assert_raises(ArgumentError) { Gamba::TrueType::File.new(File.binread(VARIABLE), variations: {"\xFFght".b => 650}) }
+  end
+
+  def test_a_position_is_cached_however_it_is_written
+    assert_same Gamba::TrueType::File.open(VARIABLE, variations: {wght: 700}), Gamba::TrueType::File.open(VARIABLE, variations: {"wght" => 700.0})
+  end
+
   def test_instances_are_named_in_english
     original = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("name")
     count, strings_offset = original.unpack("@2 n2")

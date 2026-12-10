@@ -48,13 +48,14 @@ module Gamba
       MAXIMUM_COMPONENT_DEPTH = 16
       # Point numbers are 16-bit: a composite whose components add up to more cannot be matched point to point.
       MAXIMUM_COMPOSITE_POINTS = 65_535
-      # Points read, kept and moved by the variations that apply, summed over every glyph of the font, for the life of
-      # the cached instance. Drawing every glyph counts 77,000 in JetBrains Mono (1,743 glyphs), 6.6 million in Noto
-      # Sans SC (31,036): at most 0.93 per byte of gvar, and 41% of this budget, in the fonts tried. Crafted glyphs of
-      # 65,536 points, under 4,095 variations or as components of a thousand composites, would take minutes and
-      # gigabytes: the work and memory stay in proportion to the font's size.
-      MAXIMUM_POINTS_MOVED = 2_000_000
-      MAXIMUM_POINTS_MOVED_PER_GVAR_BYTE = 2
+      # Points read and moved by the variations that apply, and components walked, summed over every glyph of the font
+      # for the life of the cached instance. Drawing every glyph counts 9.2 million in Noto Serif KR (24,910 glyphs),
+      # 6.6 million in Noto Sans SC (31,036), 156,000 in SF Pro (2,954, half of them composites): at most 0.43 per byte
+      # of glyf and gvar, 20% of this budget, in the fonts tried. Crafted glyphs of 65,536 points in a few hundred
+      # bytes, under 4,095 variations or as components of a thousand composites, would take minutes and gigabytes:
+      # the work and memory stay in proportion to the font's size.
+      MAXIMUM_POINTS_MOVED = 100_000
+      MAXIMUM_POINTS_MOVED_PER_BYTE = 2
       # Region indices and deltas HVAR's advances read, each item once: a real font reads its glyph count times the
       # few regions of each (Noto Sans SC, 31,037). Item data offsets that overlap would have a crafted font of 65,535
       # regions read them for every glyph.
@@ -73,8 +74,14 @@ module Gamba
 
         variations&.each do |tag, value|
           raise ArgumentError, "variations: takes axis tags, such as :wght, not #{tag.inspect}" unless tag.is_a?(Symbol) || tag.is_a?(String)
+          raise ArgumentError, "variations: takes axis tags of ASCII characters, not #{tag.inspect}" unless tag.to_s.ascii_only?
           raise ArgumentError, "variations: takes numbers, not #{value.inspect} for #{tag.inspect}" unless value.is_a?(Numeric) && value.to_f.finite?
         end
+      end
+
+      # A position as caches key it, once checked: {wght: 700} and {"wght" => 700.0} are one.
+      def self.cache_key(variations)
+        variations&.map { |tag, value| [tag.to_s, value.to_f] }&.sort
       end
 
       # instance: starts from a named instance's position, which variations: then moves.
@@ -89,9 +96,10 @@ module Gamba
         @gvar = file.table("gvar")
         @hvar = file.table("HVAR")
         @outline_by_glyph = {}
+        @failure_by_glyph = {}
         @scalar_by_shared_tuple = {}
         @points_moved = 0
-        @maximum_points_moved = MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_GVAR_BYTE * @gvar.to_s.bytesize)
+        @maximum_points_moved = MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_BYTE * (@gvar.to_s.bytesize + file.table("glyf").to_s.bytesize))
         @hvar_values_read = 0
       end
 
@@ -136,6 +144,8 @@ module Gamba
 
         axes = Array.new(axis_count) do |index|
           tag, minimum, default, maximum = fvar.unpack("@#{axes_offset + (index * axis_size)} a4 l>3")
+          raise Error, "Malformed font: its fvar axis tag #{tag.inspect} is not four ASCII characters" unless tag.bytes.all? { _1.between?(0x20, 0x7E) }
+
           Axis.new(tag:, minimum: minimum / FIXED, default: default / FIXED, maximum: maximum / FIXED)
         end
         instances_offset = axes_offset + (axis_count * axis_size)
@@ -247,20 +257,48 @@ module Gamba
       def instanced_outline(glyph, depth)
         raise Error, "Malformed font: its composite glyphs nest more than #{MAXIMUM_COMPONENT_DEPTH} deep" if depth > MAXIMUM_COMPONENT_DEPTH
         return @outline_by_glyph[glyph] if @outline_by_glyph.key?(glyph)
+        # A glyph that failed fails again without counting its points again.
+        raise Error, @failure_by_glyph[glyph] if @failure_by_glyph.key?(glyph)
 
+        begin
+          @outline_by_glyph[glyph] = read_outline(glyph, depth)
+        rescue Error, *File::MALFORMED_FONT_ERRORS => exception
+          @failure_by_glyph[glyph] = exception.message
+          raise
+        end
+      end
+
+      def read_outline(glyph, depth)
         data = @file.default_glyph_data(glyph)
         contour_count = (data.bytesize >= 10) ? data.unpack1("s>") : nil
-        outline =
-          if contour_count.nil? then empty_outline(glyph)
-          elsif contour_count.negative? then composite_outline(glyph, data, depth)
-          else simple_outline(glyph, data, contour_count)
-          end
-        @outline_by_glyph[glyph] = outline
+        if contour_count.nil? then empty_outline(glyph)
+        elsif contour_count.negative? then composite_outline(glyph, data, depth)
+        else simple_outline(glyph, data, contour_count)
+        end
       end
 
       def empty_outline(glyph)
         deltas = glyph_deltas(glyph, [], [])
-        {data: "".b, points: [], **phantom_metrics(glyph, 0, 0, deltas, 0)}
+        {data: "".b, **phantom_metrics(glyph, 0, 0, deltas, 0)}
+      end
+
+      # A moved glyph's points, read back from its moved data when a composite needs them: kept as glyf stores them, a
+      # few bytes a point, rather than as arrays of 40 bytes each. Each point and component read counts.
+      def moved_points(glyph, depth)
+        data = instanced_outline(glyph, depth).fetch(:data)
+        contour_count = (data.bytesize >= 10) ? data.unpack1("s>") : 0
+        if contour_count.negative?
+          components = read_components(data)
+          count_points(components.size)
+          components.each_with_object([]) { |component, points| points.concat(component_points(component, component[:flags], component[:arguments], points, depth)) }
+        elsif contour_count.zero?
+          []
+        else
+          point_count = data.unpack1("@#{8 + (contour_count * 2)} n") + 1
+          count_points(point_count)
+          _flags, xs, ys = read_points(data, 10 + (contour_count * 2), point_count)
+          xs.zip(ys)
+        end
       end
 
       def simple_outline(glyph, data, contour_count)
@@ -276,7 +314,7 @@ module Gamba
         ys = ys.each_index.map { |index| (ys[index] + deltas[index][1] + 0.5).floor }
         bounds = point_count.zero? ? [0, 0, 0, 0] : [xs.min, ys.min, xs.max, ys.max]
         encoded = encode_simple(contour_count, end_points, flags, xs, ys, bounds)
-        {data: encoded, points: xs.zip(ys), **phantom_metrics(glyph, default_x_min, bounds[0], deltas, point_count)}
+        {data: encoded, **phantom_metrics(glyph, default_x_min, bounds[0], deltas, point_count)}
       end
 
       # Flags, then x coordinates, then y coordinates, each stored as a difference from the point before.
@@ -366,9 +404,7 @@ module Gamba
 
             flags |= ARGUMENTS_ARE_WORDS unless arguments.all? { _1.between?(-128, 127) }
           end
-          moved_points = component_points(component, flags, arguments, points, depth)
-          count_points(moved_points.size)
-          points.concat(moved_points)
+          points.concat(component_points(component, flags, arguments, points, depth))
           raise Error, "a composite glyph holds more than #{MAXIMUM_COMPOSITE_POINTS} points" if points.size > MAXIMUM_COMPOSITE_POINTS
 
           encoded << [flags, component[:glyph]].pack("n2") << arguments.pack(argument_directive(flags)) << component[:transform]
@@ -381,7 +417,7 @@ module Gamba
         raise Error, "a moved composite glyph reaches past 32,767 units" unless bounds.all? { _1.between?(-32_768, 32_767) }
 
         encoded[2, 8] = bounds.pack("s>4")
-        {data: encoded, points:, **phantom_metrics(glyph, data.unpack1("@2 s>"), bounds[0], deltas, components.size)}
+        {data: encoded, **phantom_metrics(glyph, data.unpack1("@2 s>"), bounds[0], deltas, components.size)}
       end
 
       def read_components(data)
@@ -421,7 +457,7 @@ module Gamba
       # so that its point matches the composite's point they name.
       def component_points(component, flags, arguments, composite_points, depth)
         a, b, c, d = transform_matrix(flags, component[:transform])
-        transformed = instanced_outline(component[:glyph], depth + 1).fetch(:points).map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
+        transformed = moved_points(component[:glyph], depth + 1).map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
         if flags.anybits?(ARGUMENTS_ARE_XY_VALUES)
           x_offset, y_offset = arguments
           x_offset, y_offset = (a * x_offset) + (c * y_offset), (b * x_offset) + (d * y_offset) if flags.anybits?(SCALED_COMPONENT_OFFSET) && flags.nobits?(UNSCALED_COMPONENT_OFFSET)
@@ -466,7 +502,6 @@ module Gamba
         total = points.size + PHANTOM_POINT_COUNT
         deltas = Array.new(total) { [0.0, 0.0] }
         each_tuple(glyph, total) do |scalar, point_numbers, x_deltas, y_deltas|
-          count_points(total)
           tuple_deltas = Array.new(total)
           point_numbers.each_with_index do |point, index|
             tuple_deltas[point] = [x_deltas[index], y_deltas[index]] if point < total
@@ -516,6 +551,8 @@ module Gamba
           next if tuple_scalar.zero?
 
           point_numbers, tuple_position = private_points ? read_point_numbers(tuple_data, 0, total) : [shared_points || (0...total).to_a, 0]
+          # Each variation walks its points and the glyph's: shared point numbers, read once, may name more.
+          count_points([total, point_numbers.size].max)
           x_deltas, tuple_position = read_deltas(tuple_data, tuple_position, point_numbers.size)
           y_deltas, = read_deltas(tuple_data, tuple_position, point_numbers.size)
           yield tuple_scalar, point_numbers, x_deltas, y_deltas

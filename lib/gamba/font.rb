@@ -86,7 +86,10 @@ module Gamba
           end
         end
         key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}"
-        key = "#{key}:#{options[:variations]}:#{options[:instance]}" if options[:variations] || options[:instance]
+        if options[:variations] || options[:instance]
+          TrueType::Instance.check_arguments(options[:variations], options[:instance])
+          key = "#{key}:#{TrueType::Instance.cache_key(options[:variations])}:#{options[:instance]}"
+        end
         return font_registry[key] = name if name.is_a?(Prawn::Font)
 
         font_registry[key] ||= Font.load(self, name, options.merge(family:))
