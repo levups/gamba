@@ -158,6 +158,19 @@ class FormsTest < Minitest::Test
     assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob", "Prénom_3" => "u:carol"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
   end
 
+  # A control character PDFDocEncoding reads as an accent stays one in the new name.
+  def test_combined_fields_named_with_a_control_character_are_renamed_as_they_read
+    forms = Array.new(2) do
+      Prawn::Document.new do
+        widget = text_field "name", at: [0, 700], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new("\xFE\xFF\x00a\x00\x18".b)
+      end.render
+    end
+    filled = Gamba.fill(Gamba.combine(forms), "a\u0018" => "alice", "a\u0018_2" => "bob")
+
+    assert_equal({"a\u0018" => "u:alice", "a\u0018_2" => "u:bob"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
   # Fill renames as it copies: the new name must read back the same before the file is written.
   def test_filling_a_form_whose_fields_share_a_name_beyond_ascii
     form = Prawn::Document.new do

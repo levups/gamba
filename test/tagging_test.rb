@@ -554,13 +554,15 @@ class TaggingTest < Minitest::Test
   def test_combined_pdf_ua_documents_pass_pdf_ua_1_titled_as_the_first
     linked = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "carol"}))
     linked.text [{text: "carol's page", link: "https://example.com/carol"}]
-    sources = [tagged_pages("Alice’s report & notes", 2), {pdf: tagged_pages("bob", 3, lang: "fr"), rotate: 90}, linked.to_s]
+    sources = [tagged_pages("Alice’s report & notes", 2), {pdf: tagged_pages("bob", 3), rotate: 90}, linked.to_s]
     combined = Gamba.combine(sources)
     reader = PdfObjects.new(combined)
 
     assert_equal "u:Alice’s report & notes", reader.info["/Title"]
     assert_includes reader.metadata, "<rdf:li xml:lang=\"x-default\">Alice’s report &amp; notes</rdf:li>"
     assert_valid "ua1", combined
+    # Its headings' bookmarks would read in English.
+    assert_nil PdfObjects.new(Gamba.combine([sources.first, tagged_pages("bob", 1, lang: "fr")])).info["/Title"]
   end
 
   # A page moved to a new size keeps the claim: the clip around it paints nothing, so needs no tag.
@@ -685,6 +687,14 @@ class TaggingTest < Minitest::Test
     # A language given on elements only: the merged catalog, its title and the later sources' outlines would have none.
     assert_nil titled.call(source.call(lang: nil))
     assert_nil titled.call(source.call, source.call(lang: nil))
+    assert_nil titled.call(source.call(lang: PDF::Core::ByteString.new("\xFE\xFF\x00 ".b)))
+    # Bookmarks name no language of their own: a later source's would read in the first source's.
+    bookmarked = lambda do |element, pdf|
+      pdf.outline.define { section("Sommaire", destination: 1) }
+      [element]
+    end
+    assert_equal "u:alice", titled.call(source.call, source.call(kids: bookmarked))
+    assert_nil titled.call(source.call, source.call(kids: bookmarked, lang: "fr"))
     # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
     assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))
     # Empty cells go, which would move "$2.00" under the name column.

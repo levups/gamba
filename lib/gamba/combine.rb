@@ -136,12 +136,12 @@ module Gamba
       copies = copy_pages(reader, selected, all_pages, rotate % 360)
       return if copies.empty?
 
-      copy_outline(reader, outline, copies.first)
+      bookmarks = copy_outline(reader, outline, copies.first)
       copy_form(reader, copies)
       # A page selection prunes and reorders the structure, which can break what PDF/UA asks of tables, lists and
       # headings: only a source given whole, each page once and in order, keeps its claim.
       whole = copy_structure(reader, copies) && numbers == (1..all_pages.size).to_a
-      note_pdf_ua(reader, whole)
+      note_pdf_ua(reader, whole, bookmarks)
       reader.version
     end
 
@@ -303,13 +303,15 @@ module Gamba
 
     # PDF/UA-1 when every source giving pages is tagged, its structure carried over whole, its language in its catalog,
     # and says so: the merged file then says so too, titled as its first source. A language given on elements only
-    # would leave the merged catalog, its title or later outlines without one. Once a source does not claim, the
-    # metadata of those after it goes unread.
-    def note_pdf_ua(reader, whole_structure)
+    # would leave the merged catalog, its title or later outlines without one. Bookmarks name no language of their own,
+    # so a source bringing some must be in the first one's. Once a source does not claim, the metadata of those after
+    # it goes unread.
+    def note_pdf_ua(reader, whole_structure, bookmarks)
       return if @pdf_ua_title == false
 
       lang = reader.resolve(reader.catalog[:Lang])
-      title = pdf_ua_title(reader) if whole_structure && lang.is_a?(String) && !lang.strip.empty?
+      title = pdf_ua_title(reader) if whole_structure && lang.is_a?(String) && !decode_leniently(lang).strip.empty? &&
+        (!bookmarks || lang == @structure[:lang])
       @pdf_ua_title = title ? (@pdf_ua_title || title) : false
     end
 
@@ -463,7 +465,8 @@ module Gamba
       !data[:Kids].empty?
     end
 
-    # Names compare as they read, whatever their encoding; a new one is written as a text string, UTF-16 unless ASCII.
+    # Names compare as they read, whatever their encoding; a new one is written in PDFDocEncoding when it reads back
+    # the same, in UTF-16 otherwise.
     def rename_field(field)
       data = value_of(field)
       name = decode_leniently(data[:T].to_s)
@@ -471,7 +474,8 @@ module Gamba
       index = 1
       candidate = "#{name}_#{index += 1}" while @form[:names].key?(candidate)
       @form[:names][candidate] = true
-      data[:T] = PDF::Core::ByteString.new(candidate.ascii_only? ? candidate : PDF::Core.utf16be(candidate)) unless candidate == name
+      bytes = (pdf_doc_encoded(candidate.b) == candidate) ? candidate : PDF::Core.utf16be(candidate)
+      data[:T] = PDF::Core::ByteString.new(bytes) unless candidate == name
     end
 
     def form_dictionary
@@ -614,7 +618,8 @@ module Gamba
 
     # The source's bookmarks, with their destinations on the copies, after those of the sources before it; under one
     # item titled outline, leading to the source's first page, when it is given. Each source walks its tree with a
-    # budget of MAX_OUTLINE_ITEMS and visits each item once, however many times its file links to it.
+    # budget of MAX_OUTLINE_ITEMS and visits each item once, however many times its file links to it. Whether the
+    # source brought bookmarks of its own.
     def copy_outline(reader, title, first_page)
       outlines = reader.resolve(reader.catalog[:Outlines])
       @outline_count = 0
@@ -626,6 +631,7 @@ module Gamba
       else
         @outline_items.concat(items)
       end
+      !items.empty?
     end
 
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
