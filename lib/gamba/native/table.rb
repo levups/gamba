@@ -170,7 +170,6 @@ module Gamba
         return @table if @table_width == width
 
         @block_widths = {}
-        @made = nil
         @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
         @table
@@ -183,38 +182,40 @@ module Gamba
       end
 
       # Prawn's table refuses a width below the sum of its columns' minimums: what that sum is, the widest columns
-      # and what would narrow them. nil unless that is what failed.
+      # and what would narrow them. nil unless that is what failed: @made is set once the table's block has run.
       def too_narrow(width)
-        needed = @made&.cells&.min_width
-        return unless needed && needed - width > Prawn::FLOAT_PRECISION
+        return unless @made && @made.cells.min_width - width > Prawn::FLOAT_PRECISION
 
         count = @made.column_length
-        widest = (0...count).map { |index| narrowing(index, count) }.min_by(WIDEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
+        columns = (0...count).map { |index| narrowing(index, count) }
+        needed = columns.sum { |_, _, minimum| minimum }
+        widest = columns.min_by(WIDEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
         takes = widest.map { |name, kind, minimum| "#{name} #{column_need(kind, minimum)}" }
         more = count > widest.size
-        fixes = widest.group_by { |_, kind| kind }.map { |kind, named| column_fix(kind, named.map(&:first), more) }
+        fixes = widest.group_by { |_, kind| kind }.map { |kind, named| [kind, column_fix(kind, named.map(&:first), more)] }
+        width_by_kind = columns.group_by { |_, kind| kind }.transform_values { |of_kind| of_kind.sum { |_, _, minimum| minimum } }
+        enough = fixes.filter_map { |kind, fix| fix if width_by_kind[kind] >= needed - width }
         needed_text, width_text = distinct_points(needed, width)
         " needs #{needed_text} pt#{" for its #{count} columns" if more}, its box has #{width_text} pt: " \
-          "#{takes.join(", ")}; #{fixes.join(", or ")}"
+          "#{takes.join(", ")}; #{enough.any? ? enough.join(", or ") : fixes.map(&:last).join(", and ")}"
       end
 
-      # A column's name, why it is as wide as it is, and that width: told a width, held at its min_width, given a
-      # width by the table's block, or its cells' own minimum. A span in the rows shifts the columns: those are named
-      # by position.
+      # A column's name, why it is as wide as it is, and that width: held at its min_width, given a width by the table's
+      # block, fitted to its widest cell, told a width, or its cells' own minimum. The :fit probe leaves min_width out.
+      # A span in the rows shifts the columns: those are named by position.
       def narrowing(index, count)
         column = @made.column(index)
-        minimum = column.min_width
         name, options = (count == @columns.size) ? @columns.to_a[index] : ["column #{index + 1}", nil]
+        fit = options && options[:width] == :fit
+        min_width = options[:min_width] if fit
+        minimum = [column.min_width, min_width || 0].max
         at_minimum = ->(points) { points.is_a?(Numeric) && (points - minimum).abs < Prawn::FLOAT_PRECISION }
-        kind = if !at_minimum.call(column.max_width) then :content
-        elsif options.nil? then :fixed
-        elsif options[:width] == :fit
-          if at_minimum.call(options[:min_width]) then :min_width
-          elsif at_minimum.call(@block_widths[index]) then :block
-          else :content
-          end
-        elsif at_minimum.call(options[:width]) then :told
-        else :block
+        kind = if at_minimum.call(min_width) then :min_width
+        elsif !at_minimum.call(column.max_width) then :content
+        elsif at_minimum.call(@block_widths[index]) then :block
+        elsif fit then :fit
+        elsif options && at_minimum.call(options[:width]) then :told
+        else :fixed
         end
         [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
       end
@@ -238,6 +239,7 @@ module Gamba
         when :told then "is told #{points} pt"
         when :min_width then "is held at #{points} pt by its min_width"
         when :block then "is set to #{points} pt in the table's block"
+        when :fit then "is fitted to #{points} pt by width: :fit"
         when :fixed then "is #{points} pt wide"
         else "takes #{points} pt at least"
         end
@@ -249,6 +251,7 @@ module Gamba
         when :told, :fixed then "give #{listed} #{(names.size > 1) ? "narrower widths" : "a narrower width"}"
         when :min_width then "lower the min_width of #{listed}"
         when :block then "narrow #{listed} in the table's block"
+        when :fit then "give #{listed} #{(names.size > 1) ? "widths" : "a width"} in points instead of :fit"
         else "give the cells a smaller size or less padding#{", or the table fewer columns" if more}"
         end
       end
@@ -271,14 +274,15 @@ module Gamba
         options.delete(:width) unless filling
         within(prawn, prawn.bounds.absolute_left, width) do
           @styles.with_default_font_size do
+            @made = nil
             prawn.make_table(data, options) do |table|
-              @made = table
               table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
               style_columns(table)
               mark_row_headers(table)
               style(table.row(0), @header) if @header
               styled_widths(table) { @styling.call(table) } if @styling
               check_faces(table)
+              @made = table
             end
           end
         end

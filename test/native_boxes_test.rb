@@ -184,9 +184,9 @@ class NativeBoxesTest < Minitest::Test
 
     assert_equal "a table needs 900.0 pt, its box has 540.0 pt: :name is told 900.0 pt; give :name a narrower width", told.message
     assert_equal "a table needs 570.0 pt, its box has 540.0 pt: :name is told 300.0 pt, :city is told 250.0 pt, :sku takes 20.0 pt at least; " \
-      "give :name and :city narrower widths, or give the cells a smaller size or less padding", mixed.message
+      "give :name and :city narrower widths", mixed.message
     assert_equal "a table needs 620.0 pt, its box has 540.0 pt: :name is told 300.0 pt, :sku is held at 300.0 pt by its min_width, :city takes 20.0 pt at least; " \
-      "give :name a narrower width, or lower the min_width of :sku, or give the cells a smaller size or less padding", fit.message
+      "give :name a narrower width, or lower the min_width of :sku", fit.message
     assert_equal "a table needs 1199.8 pt for its 60 columns, its box has 540.0 pt: :c1 takes 20.0 pt at least, :c2 takes 20.0 pt at least, " \
       ":c3 takes 20.0 pt at least; give the cells a smaller size or less padding, or the table fewer columns", many.message
     assert_equal "a table (role :artifact) needs 900.0 pt, its box has 540.0 pt: :name is told 900.0 pt; give :name a narrower width", role.message
@@ -222,21 +222,39 @@ class NativeBoxesTest < Minitest::Test
     assert_equal "a table needs 550.0 pt, its box has 540.0 pt: :name is told 530.0 pt, :sku takes 20.0 pt at least; " \
       "give :name a narrower width, or give the cells a smaller size or less padding", fit.message
     assert_equal "a table needs 920.0 pt, its box has 540.0 pt: :name is set to 900.0 pt in the table's block, :city takes 20.0 pt at least; " \
-      "narrow :name in the table's block, or give the cells a smaller size or less padding", block.message
+      "narrow :name in the table's block", block.message
     assert_equal "a table needs 616.0 pt, its box has 540.0 pt: column 1 is 300.0 pt wide, column 2 is 300.0 pt wide, column 3 takes 16.0 pt at least; " \
-      "give column 1 and column 2 narrower widths, or give the cells a smaller size or less padding", spanned.message
+      "give column 1 and column 2 narrower widths", spanned.message
     assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :a is told 200.0 pt, :b is told 200.0 pt, :c is told 200.0 pt; " \
       "give :a, :b and :c narrower widths", three.message
     assert_equal "a table needs 540.004 pt, its box has 540.0 pt: :b is told 270.0 pt, :a is told 270.0 pt; give :b and :a narrower widths", hair.message
     assert_equal "a table needs 540.000004 pt, its box has 540.0 pt: :b is told 270.0 pt, :a is told 270.0 pt; give :b and :a narrower widths", finer.message
     assert_equal "a table needs 920.0 pt, its box has 540.0 pt: :name is set to 900.0 pt in the table's block, :city takes 20.0 pt at least; " \
-      "narrow :name in the table's block, or give the cells a smaller size or less padding", fit_in_block.message
+      "narrow :name in the table's block", fit_in_block.message
     assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :a is held at 400.0 pt by its min_width, :b is set to 200.0 pt in the table's block; " \
       "lower the min_width of :a, or narrow :b in the table's block", fit_after_probe.message
-    assert_equal "a table needs 921.3 pt, its box has 540.0 pt: :a takes 521.3 pt at least, :b is held at 400.0 pt by its min_width; " \
-      "give the cells a smaller size or less padding, or lower the min_width of :b", shrunk.message
-    assert_equal "a table needs 710.0 pt, its box has 540.0 pt: :b is held at 400.0 pt by its min_width, :a takes 310.0 pt at least; " \
-      "lower the min_width of :b, or give the cells a smaller size or less padding", header_only.message
+    assert_equal "a table needs 921.3 pt, its box has 540.0 pt: :a is fitted to 521.3 pt by width: :fit, :b is held at 400.0 pt by its min_width; " \
+      "give :a a width in points instead of :fit, or lower the min_width of :b", shrunk.message
+    assert_equal "a table needs 710.0 pt, its box has 540.0 pt: :b is held at 400.0 pt by its min_width, :a is fitted to 310.0 pt by width: :fit; " \
+      "lower the min_width of :b, or give :a a width in points instead of :fit", header_only.message
+  end
+
+  def test_a_table_too_narrow_names_what_really_set_each_column_and_the_fixes_that_close_the_gap
+    probe = table_error([{a: "x", b: "y"}], columns: {a: {width: 600}, b: {width: :fit, min_width: 400}})
+    both = table_error([{a: "x", b: "y"}], columns: {a: {width: 600}, b: {width: :fit, min_width: 600}})
+    in_cell = table_error([{name: {content: "alice", width: 600}, city: "Paris"}])
+    own_reason = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.table([{name: "alice"}], columns: {name: {width: 900}}) { raise Prawn::Errors::CannotFit, "the block's own reason" }
+      end
+    end
+
+    assert_equal "a table needs 1000.0 pt, its box has 540.0 pt: :a is told 600.0 pt, :b is held at 400.0 pt by its min_width; " \
+      "give :a a narrower width", probe.message
+    assert_equal "a table needs 1200.0 pt, its box has 540.0 pt: :a is told 600.0 pt, :b is held at 600.0 pt by its min_width; " \
+      "give :a a narrower width, and lower the min_width of :b", both.message
+    assert_equal "a table needs 620.0 pt, its box has 540.0 pt: :name is 600.0 pt wide, :city takes 20.0 pt at least; give :name a narrower width", in_cell.message
+    assert_equal "a table: the block's own reason", own_reason.message
   end
 
   def test_prawns_table_keeps_its_own_message_about_a_width_too_small
