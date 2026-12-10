@@ -236,6 +236,18 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(gsub({"liga" => [0]}, [[4, [long_ligature]]]), %i[liga]) } }
   end
 
+  # 15 ligature sets naming one set of 30,000 ligatures, each the same one-component ligature: a ligature costs its
+  # components plus three, so 1.8 million spend more than the 1.3 million glyphs this table's size allows.
+  def test_ligature_sets_naming_many_short_ligatures_over_and_over_raise
+    sets = 15
+    ligatures = 30_000
+    set = 6 + (2 * sets) + 4 + (2 * sets)
+    header = [1, 6 + (2 * sets), sets, *Array.new(sets, set)].pack("n*")
+    subtable = header + coverage([*1..sets]) + [ligatures, *Array.new(ligatures, 2 + (2 * ligatures)), 9, 1].pack("n*")
+
+    assert_raises(Gamba::TrueType::Error) { layout_for(gsub({"liga" => [0]}, [[4, [subtable]]]), %i[liga]) }
+  end
+
   def test_malformed_tables_raise
     valid = gsub({"smcp" => [0]}, [[1, [single_format2(glyphs: [1, 2], substitutes: [3, 4])]]])
     truncated = valid.byteslice(0, valid.bytesize - 3)

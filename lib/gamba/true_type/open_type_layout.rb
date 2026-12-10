@@ -25,7 +25,7 @@ module Gamba
       COVERED_GLYPHS_BUDGET = 0x100000
       COVERED_GLYPHS_PER_TABLE_BYTE = 4
       COVERED_GLYPHS_CEILING = 0x800000
-      # A range of a coverage or class definition costs three glyphs on top of its own, empty or not.
+      # A range of a coverage or class definition, or a ligature, costs three glyphs on top of its own, empty or not.
       GLYPHS_PER_RANGE = 3
 
       # Each character's glyph, single substitutions applied: the font's own map without them.
@@ -199,7 +199,7 @@ module Gamba
           table.unpack("@#{subtable + 6} n#{set_count}").each_with_index do |set_offset, index|
             set = subtable + set_offset
             ligature_count = table.unpack1("@#{set} n")
-            spend(ligature_count)
+            spend(ligature_count * GLYPHS_PER_RANGE)
             table.unpack("@#{set + 2} n#{ligature_count}").each do |ligature_offset|
               ligature = set + ligature_offset
               glyph, component_count = table.unpack("@#{ligature} n2")
