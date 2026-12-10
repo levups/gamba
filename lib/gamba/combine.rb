@@ -310,8 +310,9 @@ module Gamba
       return if @pdf_ua_title == false
 
       lang = reader.resolve(reader.catalog[:Lang])
-      title = pdf_ua_title(reader) if whole_structure && lang.is_a?(String) && !decode_leniently(lang).strip.empty? &&
-        (!bookmarks || lang == @structure[:lang])
+      tag = decode_leniently(lang).strip if lang.is_a?(String)
+      title = pdf_ua_title(reader) if whole_structure && tag && !tag.empty? &&
+        (!bookmarks || tag.casecmp?(decode_leniently(@structure[:lang].to_s).strip))
       @pdf_ua_title = title ? (@pdf_ua_title || title) : false
     end
 

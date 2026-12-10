@@ -695,6 +695,8 @@ class TaggingTest < Minitest::Test
     end
     assert_equal "u:alice", titled.call(source.call, source.call(kids: bookmarked))
     assert_nil titled.call(source.call, source.call(kids: bookmarked, lang: "fr"))
+    # A language tag reads the same in any encoding or case.
+    assert_equal "u:alice", titled.call(source.call(lang: "en-US"), source.call(kids: bookmarked, lang: PDF::Core::LiteralString.new("en-us")))
     # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
     assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))
     # Empty cells go, which would move "$2.00" under the name column.
