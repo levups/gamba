@@ -63,7 +63,7 @@
       <div class="prose">
 <pre><code class="language-ruby"><span class="c1"># Gemfile</span>
 <span class="n">gem</span> <span class="s2">"gamba"</span> <span class="c1"># instead of prawn, prawn-table and prawn-svg</span></code></pre>
-        <p>Gamba needs Ruby 3.3 or later. It depends on <code>matrix</code> and <code>rexml</code>, which only its SVG support loads.</p>
+        <p>Gamba needs Ruby 3.3 or later. It depends on <code>rexml</code> alone, which only its SVG support loads.</p>
         <p><code>require "gamba"</code> loads Gamba alone, under its own names: <code>Gamba.document</code>, and Prawn's API as <code>Gamba::Prawn</code>. It defines no <code>Prawn</code> constant, so it loads next to the prawn gem.</p>
         <p>For code written for Prawn, replace <code>prawn</code>, <code>prawn-table</code> and <code>prawn-svg</code> in the Gemfile with <code>gem "gamba", require: "gamba/prawn"</code>. <code>gamba/prawn</code> refuses to load next to the prawn gem, with a <code>LoadError</code> saying so, rather than mixing two engines in one process.</p>
       </div>
@@ -381,7 +381,7 @@
         </tbody>
       </table>
       <div class="prose">
-        <p>What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed <code>name_2</code>, <code>name_3</code>… Tagged sources keep their structure, under one root in the order of the sources, so PDF/UA files combine into a tagged file, though not one that claims PDF/UA or PDF/A: the title and the metadata stay behind; what sat on pages left out goes.</p>
+        <p>What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed <code>name_2</code>, <code>name_3</code>… Tagged sources keep their structure, under one root in the order of the sources, so tagged files combine into a tagged file; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once and in order, so is the combined file, titled as the first source: picking pages can break what PDF/UA asks of tables, lists and headings, so pages picked or split stay tagged but claim nothing. PDF/A is not carried over.</p>
         <p><code>Gamba.split</code> cuts a PDF into parts of <code>every</code> pages, 1 by default, the last one shorter, each written as <code>Gamba.combine</code> writes it. <code>Gamba.page_count</code> counts the pages of a PDF.</p>
 <pre><code class="language-ruby"><span class="n">parts</span> <span class="o">=</span> <span class="no">Gamba</span><span class="p">.</span><span class="nf">split</span><span class="p">(</span><span class="no">File</span><span class="p">.</span><span class="nf">binread</span><span class="p">(</span><span class="s2">"labels.pdf"</span><span class="p">),</span> <span class="ss">every: </span><span class="mi">2</span><span class="p">)</span>
 <span class="no">Gamba</span><span class="p">.</span><span class="nf">page_count</span><span class="p">(</span><span class="n">parts</span><span class="p">.</span><span class="nf">first</span><span class="p">)</span> <span class="c1"># =&gt; 2</span></code></pre>

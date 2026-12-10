@@ -128,6 +128,12 @@
   prawn_raises: REXML::ParseException
   examples:
     - svg_css_selector_xpath_cannot_write
+- bug: An SVG gradient repeated or reflected through a transform that flattens it, such as a horizontal line's gradient sized on its bounding box, raises ExceptionForMatrix::ErrNotRegular
+  proof: 'SVG 1.1 §13.2.2: "When the geometry of the applicable element has no width or no height and objectBoundingBox is specified, then the given effect (e.g., a gradient or a filter) will be ignored", and a gradientTransform such as scale(0) or matrix(1 0 0 0 0 0) maps the gradient onto a line or a point, which covers no area; Chrome 158 paints nothing for any of them, a horizontal line with an objectBoundingBox gradient repeated or padded, scale(0) reflected or padded, matrix(1 0 0 0 0 0) repeated. prawn-svg draws the same gradients padded without raising, and inverts the matrix only to count the repetitions. Gamba paints them as padded ones, which leave nothing on the page, and draws the rest of the SVG'
+  prawn_issue:
+  prawn_raises: ExceptionForMatrix::ErrNotRegular
+  examples:
+    - svg_gradient_repeated_without_area
 - bug: An SVG gradient in userSpaceOnUse that leaves out x1, y1, x2 or y2, or fx and fy with cx and cy, writes null into its shading's /Coords
   proof: 'SVG 1.1 §13.2.2 defaults x1, y1 and y2 to 0% and x2 to 100%, and §13.2.3 cx, cy and r to 50% and fx and fy to cx and cy, percentages of the viewport in userSpaceOnUse; ISO 32000-1 §8.7.4.5.3 and §8.7.4.5.4, Tables 80 and 81, make /Coords an array of numbers. prawn-svg defaults them only in objectBoundingBox, and readers draw its null as 0: a linear gradient without x2 runs along the wrong axis, or collapses, and a radial one without cx draws a cone from the top left corner. Gamba gives them their defaults, as browsers draw them'
   prawn_issue:
