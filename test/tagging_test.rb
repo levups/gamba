@@ -664,6 +664,15 @@ class TaggingTest < Minitest::Test
     end
   end
 
+  # Each role of a long chain is read once, however many elements name it.
+  def test_a_long_chain_of_roles_is_read_quickly
+    chain = {Note: :R0, **(0...4000).to_h { [:"R#{_1}", :"R#{_1 + 1}"] }, R4000: :P}
+    kids = ->(element, pdf) { Array.new(400) { pdf.ref!(element.data.dup) } }
+    pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), tree: {RoleMap: chain}, kids:)
+
+    Timeout.timeout(5) { assert_equal "u:alice", PdfObjects.new(Gamba.combine([pdf])).info["/Title"] }
+  end
+
   # Past what the file may decode, the reader refuses the file, whichever stream it was reading.
   def test_metadata_inflating_past_what_the_file_may_decode_refuses_the_file
     bomb = Zlib::Deflate.deflate(xmp_packet(PDF_UA_DESCRIPTION) + " " * 2_000_000)

@@ -178,8 +178,9 @@ module Gamba
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
+      types = {}
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
-        !tree.key?(:ClassMap) && structure_elements(kept, {}.compare_by_identity, 0).each_key.none? { _1.key?(:ID) || standard_type(_1[:S]) == :H }
+        !tree.key?(:ClassMap) && structure_elements(kept, {}.compare_by_identity, 0).each_key.none? { _1.key?(:ID) || standard_type(_1[:S], types) == :H }
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -290,17 +291,25 @@ module Gamba
       found
     end
 
-    # A structure type as a Symbol, a custom one read through the role map as the standard type it stands for.
-    def standard_type(type)
-      names = []
+    # A structure type as a Symbol, a custom one read through the role map as the standard type it stands for. types
+    # holds each name's, so that a long chain of roles is walked once whatever the elements naming its roles.
+    def standard_type(type, types)
+      path = {}
+      found = nil
       while type.is_a?(PDF::Core::Name) || type.is_a?(Symbol)
         name = type.is_a?(Symbol) ? type : type.value.to_sym
-        break if names.include?(name)
+        if types.key?(name)
+          found = types[name]
+          break
+        end
+        break if path.key?(name)
 
-        names << name
+        path[name] = true
+        found = name
         type = @structure[:role_map][name]
       end
-      names.last
+      path.each_key { types[_1] = found }
+      found
     end
 
     # PDF/UA-1 when every source giving pages is tagged, its structure carried over whole, its language in its catalog,
