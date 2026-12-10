@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "support/pdf_objects"
 require "gamba"
 require "zlib"
 
@@ -93,6 +94,19 @@ class TrueTypeTest < Minitest::Test
       file.close
 
       assert_equal [[0, "a"], [1, ["!", 48.828125]], [0, " tea"]], Prawn::Document.new.font(file.path).encode_text("a€ tea", kerning: true)
+    end
+  end
+
+  # Their glyphs hash to DFEXZZ and DLCSIN: MuPDF would take these fonts for DynaLab ones and hint them.
+  def test_a_subset_tag_never_starts_like_a_dynalab_font_name
+    ["alice 3579Y", "alice 02357XW"].each do |text|
+      document = Gamba::Prawn::Document.new
+      document.font(FONT)
+      document.text(text)
+      font_name = PdfObjects.new(document.render).of_type("/FontDescriptor").first["/FontName"]
+
+      assert_match %r{\A/[A-Z]{6}\+DejaVuSans\z}, font_name
+      refute_match %r{\A/(?:DF|DLC)}, font_name
     end
   end
 
