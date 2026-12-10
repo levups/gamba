@@ -13,6 +13,9 @@ module Gamba
           # left with room to spare, costs more than any other.
           LINE_PENALTY = 10
           HYPHEN_PENALTY = 50
+          # A dash set apart, " - ", starts a line only where ending the line before it would take one looser than the
+          # tolerance: its demerits match such a line's.
+          DASH_PENALTY = 1000
           UNSTRETCHABLE_BADNESS_PER_POINT = 1e12
           # How far a space stretches before it looks loose, and how far it may shrink: TeX's 1/6 em and 1/9 em on its
           # 1/3 em space. The last line keeps its spaces whole, as it is not justified.
@@ -23,6 +26,11 @@ module Gamba
           TOLERANCE = 1000
           # Room left for the line wrapper, which sums the widths of a line's words in another order than here.
           FIT_MARGIN_POINTS = 0.0001
+          # A line with no space to shrink, and the last line, drawn as wide as its words, get no such room: only the
+          # rounding that sets the sums from the paragraph's start apart from the wrapper's from the line's, a few units
+          # in the last place per word.
+          ROUNDING_MARGIN_POINTS = 1e-9
+          ROUNDING_MARGIN_PER_POINT = 1e-11
 
           # Where a line may end: after `offset` characters of the paragraph, `end_width` into it, the next line starting
           # `start_width` into it; the width and number of the spaces before the break and before the next line's start.
@@ -81,7 +89,10 @@ module Gamba
                 # A word starting a line starts its own fragment there, without the character spacing it was measured
                 # after.
                 line_start = @breaks.last
-                line_start.start_width += leading_spacing if line_start.start_width == previous_width
+                if line_start.start_width == previous_width
+                  line_start.start_width += leading_spacing
+                  line_start.penalty = DASH_PENALTY if text.start_with?("-")
+                end
                 last_word = Break.new(offset, width, width, space_width, space_width, spaces, spaces, 0)
                 soft_hyphen = breaks.soft_hyphen && text.end_with?(breaks.soft_hyphen)
                 if soft_hyphen || text.end_with?("-")
@@ -127,7 +138,8 @@ module Gamba
               lines << [line_end.offset, width + shrink(@breaks[start], line_end) + FIT_MARGIN_POINTS]
               start = index
             end
-            lines
+            # Wrapped a little wider than the rounding the plan allowed it, the last line holds what it was planned to.
+            lines << [@breaks[last].offset, width + (2 * rounding_margin)]
           end
 
           private
@@ -139,6 +151,12 @@ module Gamba
             last_word.start_width = width
             last_word.space_width_after = space_width
             last_word.spaces_after = spaces
+            # A word ending at a hyphen breaks at the space after it as freely as any other: "pre- and post-war", " - ".
+            last_word.penalty = 0
+          end
+
+          def rounding_margin
+            @rounding_margin ||= ROUNDING_MARGIN_POINTS + (@breaks.last.end_width * ROUNDING_MARGIN_PER_POINT)
           end
 
           def shrink(start, line_end)
@@ -147,19 +165,22 @@ module Gamba
 
           # Whether a line from start to line_end fits, its spaces shrunk, or before them its trailing ones.
           def reaches?(start, line_end, width)
-            [line_end.end_width, line_end.start_width].min - start.start_width - shrink(start, line_end) <= width
+            [line_end.end_width, line_end.start_width].min - start.start_width - shrink(start, line_end) <= width + overrun_tolerance(start)
           end
 
-          # How far its spaces stretch or shrink, as TeX's badness, 0 for the last line, which is not justified; nil
-          # when it does not fit.
+          # How far a line may come out wider than the box and still be taken: the wrapper takes one exactly as wide as
+          # its width but no wider, unless it holds spaced text.
+          def overrun_tolerance(start)
+            (@spaced_text_end_width > start.start_width) ? LineWrap::SPACED_WIDTH_TOLERANCE_POINTS + rounding_margin : rounding_margin
+          end
+
+          # How far its spaces stretch or shrink, as TeX's badness, 0 for the last line, which is not justified, and for a
+          # line as wide as the box; nil when it does not fit.
           def line_badness(start, line_end, width, last_line)
             slack = width - (line_end.end_width - start.start_width)
-            # The last line is wrapped at the box's width, by the wrapper, which takes a line exactly as wide but no wider,
-            # unless it holds spaced text.
-            if last_line
-              tolerance = (@spaced_text_end_width > start.start_width) ? LineWrap::SPACED_WIDTH_TOLERANCE_POINTS : 0
-              return (slack < -tolerance) ? nil : 0
-            end
+            tolerance = overrun_tolerance(start)
+            return (-slack > tolerance) ? nil : 0 if last_line
+            return 0 if (-tolerance..0).cover?(slack)
 
             if slack.negative?
               shrink = shrink(start, line_end)

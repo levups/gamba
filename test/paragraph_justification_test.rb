@@ -158,6 +158,73 @@ class ParagraphJustificationTest < Minitest::Test
     assert_operator lines.last.split.size, :>, 1, "the line planned last broke in two"
   end
 
+  def test_a_last_line_exactly_as_wide_as_the_box_stays_whole
+    pdf = Prawn::Document.new
+    ALICE.split.each_cons(5).map { _1.join(" ") }.uniq.each do |line|
+      box_lines = [:line, :paragraph].map do |justify|
+        box = Prawn::Text::Box.new("#{line} #{line}", document: pdf, at: [0, 700], width: pdf.width_of(line, size: 12), size: 12, align: :justify, justify:)
+        box.render(dry_run: true)
+        box.text.lines.map(&:chomp)
+      end
+      next unless box_lines.first == [line, line]
+
+      assert_equal box_lines.first, box_lines.last, line
+    end
+  end
+
+  def test_a_compound_word_as_wide_as_the_box_stays_whole
+    pdf = Prawn::Document.new
+    %w[daisy-chain co-op re-enter self-made half-asleep].product([2, 3], (8..14).to_a).each do |word, copies, size|
+      box_lines = [:line, :paragraph].map do |justify|
+        box = Prawn::Text::Box.new(([word] * copies).join(" "), document: pdf, at: [0, 700], width: pdf.width_of(word, size:), size:, align: :justify,
+          justify:)
+        box.render(dry_run: true)
+        box.text.lines.map(&:chomp)
+      end
+      next unless box_lines.first == [word] * copies
+
+      assert_equal box_lines.first, box_lines.last, "#{copies} #{word} at #{size} pt"
+    end
+  end
+
+  def test_a_right_to_left_paragraph_starts_no_line_before_its_box
+    pdf = Prawn::Document.new
+    (150..260).step(5).each do |width|
+      lefts = []
+      Prawn::Text::Formatted::Box.new([{text: ALICE}], document: pdf, at: [100, 700], width:, align: :justify, direction: :rtl, justify: :paragraph,
+        draw_text_callback: ->(_text, options) { lefts << options[:at][0] }).render
+
+      assert_operator lefts.min, :>=, 100 - 0.001, "width #{width}"
+    end
+  end
+
+  def test_a_spaced_dash_ends_a_line_rather_than_start_the_next
+    words = ALICE.split.first(24)
+    random = Random.new(42)
+    pdf = Prawn::Document.new
+    starting_with_a_dash = [:line, :paragraph].to_h { [_1, 0] }
+    40.times do
+      text = Array.new(60) { (random.rand < 0.15) ? "-" : words.sample(random:) }.join(" ")
+      width = random.rand(90..260)
+      starting_with_a_dash.each_key do |justify|
+        box = Prawn::Text::Box.new(text, document: pdf, at: [0, 700], width:, height: 10_000, align: :justify, justify:)
+        box.render(dry_run: true)
+        starting_with_a_dash[justify] += box.text.lines.count { _1.start_with?("-") }
+      end
+    end
+
+    assert_operator starting_with_a_dash[:paragraph], :<=, starting_with_a_dash[:line]
+  end
+
+  def test_a_word_ending_at_a_hyphen_breaks_at_the_space_after_it_at_no_cost
+    pdf = Prawn::Document.new
+    box = Prawn::Text::Box.new("pre- of pre- pre- nothing pre- or pre- do of of do of", document: pdf, at: [0, 700], width: 159, align: :justify,
+      justify: :paragraph)
+    box.render(dry_run: true)
+
+    assert_equal ["pre- of pre- pre- nothing pre-", "or pre- do of of do of"], box.text.lines.map(&:chomp)
+  end
+
   def test_a_colored_paragraph_breaks_across_pages_as_an_uncolored_one
     spans = ->(color) { [{text: "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 4, size: 3}, {text: ALICE * 2}].map { _1.merge(color:) } }
     [150, 153, 180, 321].each do |height|

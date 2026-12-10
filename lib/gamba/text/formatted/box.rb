@@ -151,7 +151,13 @@ module Gamba
               when :left then @at[0]
               when :center then @at[0] + (@width * 0.5) - (line_width * 0.5)
               when :right then @at[0] + @width - line_width
-              when :justify then (@direction == :ltr) ? @at[0] : @at[0] + @width - line_width
+              when :justify
+                if @direction == :ltr then @at[0]
+                # Prawn starts a right-to-left line where its words would end unspaced, past the box's edge once they
+                # stretch. A paragraph justified as a whole shrinks them too: its lines start where they end drawn.
+                elsif @paragraph_justified then @at[0] + @width - line_width - (word_spacing * @line_wrap.space_count)
+                else @at[0] + @width - line_width
+                end
               else raise ArgumentError, "align must be one of :left, :right, :center or :justify symbols"
               end
             x += accumulated_width
