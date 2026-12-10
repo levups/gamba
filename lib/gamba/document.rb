@@ -23,6 +23,7 @@ module Gamba
       VALID_OPTIONS = %i[
         page_size page_layout margin left_margin right_margin top_margin bottom_margin skip_page_creation compress
         background info text_formatter print_scaling pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks
+        output_intent image_profiles
       ].freeze
       # Room for crop marks beyond the bleed, and the gap that keeps them off it.
       CROP_MARK_SLUG = 18
@@ -33,6 +34,8 @@ module Gamba
       # their default style's.
       attr_accessor :default_font_family
       attr_reader :margins, :y
+      # What Gamba.document(debug: true) draws over the pages at render: Gamba::Layout::DebugOverlay, nil without.
+      attr_accessor :debug_overlay
 
       # Modules every new document extends itself with: a subclass starts with its parent's.
       def self.extensions
@@ -64,6 +67,13 @@ module Gamba
         @bleed = options.fetch(:bleed, 0)
         raise ArgumentError, "bleed is #{@bleed.inspect}: give it in points, such as 9 (3 mm)" unless @bleed.is_a?(Numeric) && @bleed >= 0
         @crop_marks = options[:crop_marks] ? true : false
+        @image_profiles = options[:image_profiles] ? true : false
+        @output_intent = Gamba::OutputIntent.from_option(options[:output_intent])
+        if pdf_a?
+          raise ArgumentError, "pdf_a writes its own sRGB output intent: a document takes pdf_a: or output_intent:, not both" if @output_intent
+
+          @output_intent = Gamba::OutputIntent.pdf_a
+        end
         @font_size = 12
         @bounding_box = nil
         @margin_box = nil
@@ -81,6 +91,7 @@ module Gamba
       end
 
       def start_new_page(options = {})
+        @debug_overlay&.leaving_page
         close_marks_on_page
         last_page = page
         page_options = {size: options[:size] || last_page&.size, layout: options[:layout] || last_page&.layout, margins: last_page&.margins&.dup,
@@ -134,6 +145,7 @@ module Gamba
       end
 
       def go_to_page(page_number)
+        @debug_overlay&.leaving_page
         close_marks_on_page
         @page_number = page_number
         @page = pages[page_number - 1]
@@ -172,6 +184,7 @@ module Gamba
           go_to_page(page_number)
           repeaters.each { _1.run(page_number) }
         end
+        @debug_overlay&.draw
         pdf = render_document
         output << pdf if output.respond_to?(:<<)
         pdf
@@ -187,8 +200,11 @@ module Gamba
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
-      def gamba
+      # debug: true outlines the native boxes from there on, as Gamba.document(debug: true) does.
+      def gamba(debug: false)
+        # Gamba::Document, autoloaded, brings the overlay with it.
         @gamba ||= Gamba::Document.new(self)
+        Gamba::Layout::DebugOverlay.attach(self, debug)
         if block_given?
           yield @gamba
           # Boxes kept with a next one the block never added are placed before Prawn's code goes on.
@@ -284,6 +300,14 @@ module Gamba
           "#{PDF::Core.real_params([x + (dx * near), y + (dy * near)])} m #{PDF::Core.real_params([x + (dx * far), y + (dy * far)])} l"
         end
         tag_artifact { save_graphics_state { add_content("/CSAll CS 1 SCN 0.25 w 0 J\n#{paths.join("\n")}\nS") } }
+      end
+
+      # The printing condition, its profile written once however many times the document renders, and shared with the
+      # images that carry the same one.
+      def finalize_output_intent
+        min_version(@output_intent.pdf_version)
+        @output_intent_profile ||= icc_profile_stream(@output_intent.profile, @output_intent.components)
+        @root.data[:OutputIntents] = [@output_intent.dictionary(@output_intent_profile)]
       end
 
       # The colour space of all the plates at once (ISO 32000-1 §8.6.6.4), shown black where there are none.

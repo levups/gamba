@@ -128,7 +128,37 @@
   prawn_raises: REXML::ParseException
   examples:
     - svg_css_selector_xpath_cannot_write
+- bug: An SVG gradient in userSpaceOnUse that leaves out x1, y1, x2 or y2, or fx and fy with cx and cy, writes null into its shading's /Coords
+  proof: 'SVG 1.1 §13.2.2 defaults x1, y1 and y2 to 0% and x2 to 100%, and §13.2.3 cx, cy and r to 50% and fx and fy to cx and cy, percentages of the viewport in userSpaceOnUse; ISO 32000-1 §8.7.4.5.3 and §8.7.4.5.4, Tables 80 and 81, make /Coords an array of numbers. prawn-svg defaults them only in objectBoundingBox, and readers draw its null as 0: a linear gradient without x2 runs along the wrong axis, or collapses, and a radial one without cx draws a cone from the top left corner. Gamba gives them their defaults, as browsers draw them'
+  prawn_issue:
+  examples:
+    - svg_gradient_default_coordinates
+  differences:
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
+- bug: An SVG viewBox holding fewer than four numbers, such as an empty one, raises NoMethodError
+  proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba reads them as 0, as prawn-svg reads a viewBox of words, and draws what prawn-svg draws with such a viewBox: the document and a marker are refused with a warning, and a nested svg or symbol draws at scale 1 within its clip'
+  prawn_issue:
+  prawn_raises: NoMethodError
+  examples:
+    - svg_view_box_short_of_four_numbers
+- bug: A nested SVG viewport of zero or negative size raises TypeError on a length in percent inside it, or when its viewBox gives it no size at all
+  proof: 'SVG 1.1 §7.10 resolves a percentage length that is neither horizontal nor vertical against the diagonal of the viewport; prawn-svg leaves such a viewport without a diagonal and fails on the first percentage resolved against it, though it draws everything else inside it. Gamba computes the diagonal for every viewport. A nested svg whose viewBox has a zero or negative width or height, and that has no width or height of its own, has no size: prawn-svg fails clipping to it, and Gamba clips to an empty rectangle, drawing nothing, as SVG 1.1 §7.7 has it: such a viewBox "disables rendering of the element"'
+  prawn_issue:
+  prawn_raises: TypeError
+  examples:
+    - svg_viewport_of_zero_width_with_percentages
 - bug: A date in a time zone with minutes, such as India's +05:30, is written with :00 minutes, half an hour off
   proof: 'ISO 32000-1 §7.9.4: a date string ends with the offset from UT as O HH '' mm, "mm shall be the absolute value of the offset from UT in minutes"; Prawn chops the minutes of %z and writes ''00'''
   prawn_issue:
   examples: []
+- bug: Wrapped text with a positive character spacing runs past the right edge of its box, or past the left one aligned right
+  proof: 'ISO 32000-1 §9.3.2 adds the character spacing to the displacement of every glyph, the last one of a word too, and Prawn documents :width as the width of the box its text is wrapped in; Prawn::Text::Formatted::LineWrap measures a line word by word with width_of, which counts the spacing between the glyphs of a word only, so each word on a line is a spacing short and a line takes words that do not fit. Gamba counts a positive spacing after each word before the next one of the same fragment, and none after a soft hyphen dropped within the line; a negative one only breaks lines a little early, inside the box, and stays as in Prawn'
+  prawn_issue:
+  prawn_switch: ORACLE_CHARACTER_SPACING_BETWEEN_WORDS
+  examples:
+    - character_spacing_wrapped_lines
+    - character_spacing_wrapped_block_onto_existing_page
+    - text-kerning_and_character_spacing-1
+    - text_state_across_page_break
+    - text_state_page_numbers

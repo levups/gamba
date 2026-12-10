@@ -103,7 +103,7 @@ module Gamba
       end
 
       # Two renderers that share no code, MuPDF and Poppler, must each draw both documents identically. Subset tags
-      # are made the same first: MuPDF hints glyphs differently whether a tag is valid or not.
+      # are made the same first: MuPDF forces the hinting of a font whose tag starts with DF or DLC.
       def pixel_differences(expected, actual)
         with_path(expected) do |expected_path|
           with_path(actual) do |actual_path|
