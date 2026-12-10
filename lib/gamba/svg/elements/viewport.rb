@@ -5,8 +5,6 @@ module Gamba
 
       @sizing = Prawn::SVG::Calculators::DocumentSizing.new(parent_dimensions, attributes)
       @sizing.calculate
-      # SVG 1.1 §5.1.2 and §7.7: a zero width or height "disables rendering of the element"; a negative one is an error.
-      raise SkipElementError, "<#{name}> cannot be rendered due to invalid sizing information" if @sizing.invalid?
 
       @x = x_pixels(attributes["x"] || 0)
       @y = y_pixels(attributes["y"] || 0)

@@ -32,10 +32,10 @@ module Gamba
         @output_width = Pixels::Measurement.to_pixels(@document_width || @requested_width, container_width)
         @output_height = Pixels::Measurement.to_pixels(@document_height || @requested_height, container_height)
 
-        values = @view_box&.strip&.split(Prawn::SVG::Elements::COMMA_WSP_REGEXP)
-        # Corrupt input: a viewBox short of four numbers is ignored, as browsers and Pattern ignore it.
-        if values && values.length >= 4
-          @x_offset, @y_offset, @viewport_width, @viewport_height = values.map(&:to_f)
+        if @view_box
+          values = @view_box.strip.split(Prawn::SVG::Elements::COMMA_WSP_REGEXP)
+          # Corrupt input: a viewBox short of four numbers reads the missing ones as 0, as it reads a word.
+          @x_offset, @y_offset, @viewport_width, @viewport_height = Array.new(4) { |index| values[index].to_f }
 
           if @viewport_width.positive? && @viewport_height.positive?
             # If neither the width nor height was specified, use the entire width and the viewbox ratio
@@ -53,6 +53,10 @@ module Gamba
             @y_scale = aspect.height / @viewport_height
             @x_offset -= aspect.x / @x_scale
             @y_offset -= aspect.y / @y_scale
+          else
+            # Corrupt input: a nested svg still draws into an invalid viewBox, sized as without one.
+            @output_width ||= container_width
+            @output_height ||= container_height
           end
         else
           @output_width ||= container_width
@@ -62,10 +66,10 @@ module Gamba
           @viewport_height = @output_height
         end
 
-        return if invalid?
-
-        # SVG 1.1 section 7.10
+        # SVG 1.1 section 7.10. Computed for an invalid viewport too, which a nested svg still draws into.
         @viewport_diagonal = Math.sqrt((@viewport_width**2) + (@viewport_height**2)) / Math.sqrt(2)
+
+        return if invalid?
 
         if @requested_width
           scale = @requested_width / @output_width
