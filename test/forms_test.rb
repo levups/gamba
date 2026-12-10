@@ -76,7 +76,8 @@ class FormsTest < Minitest::Test
     assert_equal rasterized(filled), rasterized(flat)
   end
 
-  # Tagged, the widget is also an object reference of a /Form element.
+  # Tagged, the widget is also an object reference of a /Form element. A link or a bookmark hiding it keeps the widget
+  # in the file, but not what its field held.
   def test_a_flattened_password_field_leaves_its_value_nowhere_in_the_file
     tagged = Prawn::Document.new do
       text_field "secret", at: [0, 550], width: 120, height: 20, password: true
@@ -88,13 +89,24 @@ class FormsTest < Minitest::Test
       widget.data[:StructParent] = 0
       @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
     end.render
+    hiding = Prawn::Document.new do
+      text_field "secret", at: [0, 550], width: 120, height: 20, password: true
+      widget = state.page.dictionary.data[:Annots].first
+      widget.data[:DV] = PDF::Core::LiteralString.new("hunter2")
+      link_annotation([0, 0, 100, 100], A: {S: :Hide, T: widget})
+      outlines = ref!(Type: :Outlines, Count: 1)
+      item = ref!(Title: PDF::Core::LiteralString.new("Hide"), Parent: outlines, A: {S: :Hide, T: widget})
+      outlines.data.update(First: item, Last: item)
+      @root.data[:Outlines] = outlines
+    end.render
 
-    [order_form, tagged].each do |form|
+    [[order_form, true], [tagged, true], [hiding, false]].each do |form, widget_gone|
       flat = Gamba.fill(form, {"secret" => "swordfish"}, flatten: true)
       written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
 
       assert_includes written, "*********"
-      ["swordfish", "hunter2", "/Widget"].each { refute_includes written, _1 }
+      ["swordfish", "hunter2"].each { refute_includes written, _1 }
+      refute_includes written, "/Widget" if widget_gone
     end
   end
 

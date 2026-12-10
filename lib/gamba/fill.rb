@@ -14,6 +14,8 @@ module Gamba
     # Fields within fields, at most: real forms nest a handful, crafted ones loop.
     MAX_FIELD_DEPTH = 32
     DEFAULT_SIZE = 10
+    # A field's value, default value, rich text value, and its widget's appearances.
+    FORGOTTEN_KEYS = %i[V DV RV AP].freeze
 
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
     class Appearances
@@ -88,7 +90,9 @@ module Gamba
       fields.each_value { |field| strip_actions(field) }
       if @flatten
         root.data.delete(:AcroForm)
-        return flatten_pages
+        widgets = flatten_pages
+        drop_object_references(widgets) if @structure
+        return forget_values([*widgets.each_key, *fields.each_value.map { _1[:dictionary] }])
       end
 
       form[:NeedAppearances] = false if form.is_a?(Hash) && form.key?(:NeedAppearances)
@@ -219,7 +223,22 @@ module Gamba
         closing = reference({}).tap { _1.stream = drawing }
         page.data[:Contents] = [opening, *Array(value_of(page.data[:Contents])), closing]
       end
-      drop_object_references(flattened) if @structure
+      flattened
+    end
+
+    # What flattened fields held, and the appearances drawn into their pages, go from their dictionaries and those of
+    # their parents: a link or a bookmark acting on a field still leads to it.
+    def forget_values(dictionaries)
+      forgotten = {}.compare_by_identity
+      dictionaries.each do |dictionary|
+        MAX_FIELD_DEPTH.times do
+          break unless dictionary.is_a?(Hash) && !forgotten.key?(dictionary)
+
+          forgotten[dictionary] = true
+          FORGOTTEN_KEYS.each { dictionary.delete(_1) }
+          dictionary = value_of(dictionary[:Parent])
+        end
+      end
     end
 
     # A flattened widget leaves the structure tree too: an object reference to it would still write it, and its field's
