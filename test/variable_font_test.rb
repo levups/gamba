@@ -72,6 +72,19 @@ class VariableFontTest < Minitest::Test
     assert_equal %w[Inter-Light Inter-ExtraBold Inter-Regular], font_names(pdf)
   end
 
+  # numr, a single substitution the fixture keeps, swaps each digit for its numerator glyph: the instance moves those.
+  def test_an_instance_takes_single_substitution_features
+    numerator_width = ->(variations) { Prawn::Document.new.font(VARIABLE, size: 1000, features: %i[numr], **variations).compute_width_of("0") }
+    instance = Gamba::TrueType::File.new(File.binread(VARIABLE), variations: {wght: 900})
+    numerator = Gamba::TrueType::OpenTypeLayout.new(instance, %i[numr]).glyph_by_code["0".ord]
+    pdf = Prawn::Document.new { font(VARIABLE, variations: {wght: 900}, features: %i[numr]) { text "1,024" } }.render
+
+    refute_equal instance.glyph_by_code["0".ord], numerator
+    assert_equal Integer(instance.advance_widths[numerator] * 1000.0 / instance.header.units_per_em), numerator_width.call(variations: {wght: 900})
+    refute_equal numerator_width.call({}), numerator_width.call(variations: {wght: 900})
+    assert_equal ["1,024", ["Inter-Black"]], [characters(pdf), font_names(pdf)]
+  end
+
   def test_the_native_api_registers_instances_as_faces
     pdf = Gamba.document do |document|
       document.register_font "Inter", normal: {file: VARIABLE, variations: {wght: 400}}, bold: {file: VARIABLE, instance: "Bold"}

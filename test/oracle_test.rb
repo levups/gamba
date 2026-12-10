@@ -28,7 +28,7 @@ class OracleTest < Minitest::Test
     switched_names = names_by_switch.values.flatten.uniq
     render_switched = lambda do |names, directory, switches|
       paths = names.map { Oracle.example_file(_1) || raise("test/divergences.yml names an unknown example: #{_1}") }.uniq
-      Oracle.render("prawn", paths, File.join(OUTPUT_DIRECTORY, directory), switches).tap do |rendering|
+      Oracle.render_switched_prawn(paths, File.join(OUTPUT_DIRECTORY, directory), switches).tap do |rendering|
         raise "Prawn cannot render with #{switches.keys.join(", ")}: #{rendering.failure}" if rendering.failure
       end
     end

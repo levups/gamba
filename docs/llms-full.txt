@@ -122,10 +122,10 @@ Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, head
 semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
-Ligatures and kerning from OpenType fonts, per font:
+Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per font:
 
 ```ruby
-font "Inter.ttf", features: %i[liga kern]
+font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
 A variable font embeds as the static font of the position asked, by its axes or by the name of an instance:
@@ -484,7 +484,7 @@ A font, an image or a PDF a user sends can be built to make a parser loop, crash
 
 - **Fonts.** A composite glyph that contains itself hangs Prawn and crashes TTFunk; Gamba embeds it once. A cmap whose ranges overlap until they cover millions of codes, which takes Prawn minutes to read, raises `Gamba::TrueType::Error`. A `.otf` file with TrueType outlines, or a `.ttf` with CFF ones, embeds by its outlines rather than its extension.
 - **Images.** A truncated JPEG, or one of zero width, height or bit depth, raises `Prawn::Images::JPG::FormatError` where Prawn raised NoMethodError or wrote NaN into the page. An indexed PNG needs a palette of 1 to 256 colors, and a transparency chunk too short for its samples is ignored, as viewers do.
-- **SVG.** prawn-svg finds an element by its id with an XPath query built from the id, so an id holding a quote ran XPath of its own, and a missing one read the whole document again: Gamba reads the ids once. A `<use>` that draws its own ancestor is skipped, where prawn-svg overflowed the stack, and `<use>` elements draw at most 20,000 elements in all, where sixteen levels of two kept prawn-svg drawing for minutes. Gradients that refer to each other paint nothing. A document nesting elements deeper than 256 levels, or whose entities expand past REXML's limits, raises `Prawn::SVG::Document::InvalidSVGData`. Descendant selectors match in polynomial time, and a selector whose value holds a bracket, which REXML's XPath parser misreads, matches nothing. Faces an SVG declares with `@font-face` are gone once it is drawn: prawn-svg left them in the document's font families, so an uploaded SVG declaring “Helvetica” changed the application's own text. A transform or text position that is infinite leaves its element out, where prawn-svg wrote NaN into the page. Masks inside masks, and text inside an SVG embedded with `<image>`, render; and a directory or device inside `enable_file_requests_with_root` is skipped like a missing file. An SVG loaded by `<use>` or `<image>` is checked like the document, where prawn-svg overflowed the stack on one nested too deep and raised a bare `RuntimeError` on entities expanding too far, in an attribute too. A `<tref>` inside the text it refers to is skipped, one referring to a missing text draws nothing, and `<tref>` elements share the budget of `<use>`, where prawn-svg overflowed the stack, raised NoMethodError and took minutes. SVG images inside SVG images stop at 16 levels, where one embedding itself over the web made prawn-svg fetch it until the stack ran out, and draw within the budget of the SVG that embeds them, which a `<use>` of an SVG image multiplied. A `data:` URL is decoded once per document. An `@font-face` whose source is not a font is left out with a warning, where it stopped the whole SVG. An `@import` of a URL Addressable cannot write back, such as `./alice:sheet.css`, goes to the loaders, which warn, where prawn-svg raised `Addressable::URI::InvalidURIError`; a selector naming an element XPath cannot name, such as `1`, matches nothing, where REXML's error stopped the SVG.
+- **SVG.** prawn-svg finds an element by its id with an XPath query built from the id, so an id holding a quote ran XPath of its own, and a missing one read the whole document again: Gamba reads the ids once. A `<use>` that draws its own ancestor is skipped, where prawn-svg overflowed the stack, and `<use>` elements draw at most 20,000 elements in all, where sixteen levels of two kept prawn-svg drawing for minutes. Gradients that refer to each other paint nothing. A document nesting elements deeper than 256 levels, or whose entities expand past REXML's limits, raises `Prawn::SVG::Document::InvalidSVGData`. Descendant selectors match in polynomial time, and a selector whose value holds a bracket, which REXML's XPath parser misreads, matches nothing. Faces an SVG declares with `@font-face` are gone once it is drawn: prawn-svg left them in the document's font families, so an uploaded SVG declaring “Helvetica” changed the application's own text. A transform or text position that is infinite leaves its element out, where prawn-svg wrote NaN into the page. Masks inside masks, and text inside an SVG embedded with `<image>`, render; and a directory or device inside `enable_file_requests_with_root` is skipped like a missing file. An SVG loaded by `<use>` or `<image>` is checked like the document, where prawn-svg overflowed the stack on one nested too deep and raised a bare `RuntimeError` on entities expanding too far, in an attribute too. A `<tref>` inside the text it refers to is skipped, one referring to a missing text draws nothing, and `<tref>` elements share the budget of `<use>`, where prawn-svg overflowed the stack, raised NoMethodError and took minutes. SVG images inside SVG images stop at 16 levels, where one embedding itself over the web made prawn-svg fetch it until the stack ran out, and draw within the budget of the SVG that embeds them, which a `<use>` of an SVG image multiplied. A `data:` URL is decoded once per document. An `@font-face` whose source is not a font is left out with a warning, where it stopped the whole SVG. An `@import` of a URL Addressable cannot write back, such as `./alice:sheet.css`, goes to the loaders, which warn, where prawn-svg raised `Addressable::URI::InvalidURIError`; a selector naming an element XPath cannot name, such as `1`, matches nothing, where REXML's error stopped the SVG. A `viewBox` of fewer than four numbers, such as an empty one, reads its missing numbers as 0, as prawn-svg reads a `viewBox` of words, where prawn-svg raised NoMethodError; a length in percent inside a nested `<svg>` of zero or negative size resolves against it, and a nested `<svg>` whose `viewBox` leaves it no size clips to nothing, where prawn-svg raised TypeError. A repeated or reflected gradient flattened by its transform, such as one sized on the bounding box of a horizontal line, paints as a padded one, where prawn-svg raised the matrix gem's `ErrNotRegular`.
 - **Inline formatting.** Markup with tags that never close is read in linear time, where Prawn takes minutes on a few hundred kilobytes, and a style opened again and again stays one style.
 - **Combined PDFs.** A number too large for a float, in a page's boxes, no longer writes NaN into the combined page.
 - **PDF/A metadata.** A title or author holding a control character, or bytes that are not text, raises `Prawn::Errors::PdfAViolation`: XML cannot hold them, and the XMP would not parse.
@@ -499,7 +499,7 @@ The pages are the same; the bytes are not. Gamba writes at least PDF 1.5, with c
 
 What would move pixels away from Prawn’s stays off unless asked for:
 
-- OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
+- OpenType ligatures, GPOS pair kerning and features that swap glyphs (tabular figures, small capitals), per font: `font "Inter.ttf", features: %i[liga kern tnum]`;
 - hyphenation, per call: `text "…", hyphenate: "en"`, or per table: `table data, cell_style: {hyphenate: "en"}`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
@@ -537,7 +537,7 @@ Gamba has an API of its own, and answers to Prawn’s: installing it is swapping
 gem "gamba" # instead of prawn, prawn-table and prawn-svg
 ```
 
-Gamba needs Ruby 3.3 or later. It depends on `matrix` and `rexml`, which only its SVG support loads.
+Gamba needs Ruby 3.3 or later. It depends on `rexml` alone, which only its SVG support loads.
 
 `require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It defines no `Prawn` constant, so it loads next to the prawn gem.
 
@@ -718,7 +718,7 @@ document.table(lines,
   cell: {size: 9, padding: 4, border_color: "cccccc"})
 ```
 
-A table’s cells start from the `:default` style’s font, size, colour and [hyphenation](https://levups.github.io/gamba/guide.html#hyphenation). A table takes the width of its box, unless every column has its own, and in a stack it runs over pages with its header repeated. The header row is made of the titles, in bold; `header:` takes its style (`align`, `weight`, `italic`, `size`, `color`, `background`) or `false` to leave it out. `stripes` alternates row backgrounds, and `cell` styles every cell: `padding`, `size`, `font`, `color`, `background`, `borders`, `border_width`, `border_color`, `hyphenate`. For what these do not cover, such as a span or the style of one cell, the block receives the `Prawn::Table` before it is laid out; Prawn’s table of arrays itself stays at `document.prawn.table`.
+A table’s cells start from the `:default` style’s font, size, colour and [hyphenation](https://levups.github.io/gamba/guide.html#hyphenation). A table takes the width of its box, unless every column has its own, and in a stack it runs over pages with its header repeated. Told a `width` wider than its box, it is drawn as wide as its box; when its columns need more than its box, it raises `Prawn::Errors::CannotFit` with the width they need, the widest of them and how to narrow them. The header row is made of the titles, in bold; `header:` takes its style (`align`, `weight`, `italic`, `size`, `color`, `background`) or `false` to leave it out. `stripes` alternates row backgrounds, and `cell` styles every cell: `padding`, `size`, `font`, `color`, `background`, `borders`, `border_width`, `border_color`, `hyphenate`. For what these do not cover, such as a span or the style of one cell, the block receives the `Prawn::Table` before it is laid out; Prawn’s table of arrays itself stays at `document.prawn.table`.
 
 ```ruby
 document.table(lines, columns: columns) do |table|
@@ -871,7 +871,12 @@ font "Inter.ttf", features: %i[liga kern]
 font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga kern]}})
 ```
 
-`liga` applies the font’s standard ligatures (GSUB); `kern` applies its GPOS pair kerning.
+`liga` applies the font’s standard ligatures (GSUB); `kern` applies its GPOS pair kerning. Any other tag applies a feature that swaps one glyph for another (GSUB single substitution), where the font has it: `tnum` for tabular figures, all as wide, that line up in a column of numbers; `onum` and `lnum` for old-style and lining figures; `smcp` for small capitals from lowercase letters, `c2sc` from capitals; `zero`, `case`, `ss01` to `ss20`. Several apply in the order of the font’s lookups, ligatures included. A feature the font lacks changes nothing, nor does one that does more than swap glyphs, such as `frac`. Text copied or extracted from the page gives back the characters typed, with one limit in fonts with CFF outlines (`.otf`), whose glyphs stand for one character each: where a feature draws two characters with one glyph, such as `c2sc` giving `M` the small capital of `m`, or `sups` giving `0` the glyph of `⁰`, both extract as the first one the document drew. TrueType fonts give each back. Register a second family for the same file when only some texts need a feature, such as the figures of a table; in Gamba’s own API, whose fonts take `liga` and `kern` unless told otherwise, `document.register_font "Inter Tabular", normal: "Inter.ttf", features: %i[liga kern tnum]`:
+
+```ruby
+font_families.update("Inter Tabular" => {normal: {file: "Inter.ttf", features: %i[tnum]}})
+font("Inter Tabular") { text "1,024.50" }
+```
 
 #### Variable fonts
 
@@ -890,7 +895,7 @@ document.style :default, font: "Inter"
 document.text "Heading in bold", weight: :bold
 ```
 
-Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`), the variations of its GPOS kerning, the glyphs its GSUB swaps past a weight or width (`FeatureVariations`, such as a dollar sign without its bar) and `Font#bbox` stay the default instance’s; the embedded font’s own box is that of the glyphs it draws. Variable fonts with CFF 2 outlines, and those whose `avar` is version 2, raise saying so.
+Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. `features:` applies to an instance as to a static font: `font "InterVariable.ttf", instance: "Bold", features: %i[tnum]`, and in Gamba’s API `register_font`’s own `features:`, to each of its faces. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`), the variations of its GPOS kerning, the glyphs its GSUB swaps past a weight or width (`FeatureVariations`, such as a dollar sign without its bar) and `Font#bbox` stay the default instance’s; the embedded font’s own box is that of the glyphs it draws. Variable fonts with CFF 2 outlines, and those whose `avar` is version 2, raise saying so.
 
 #### Hyphenation
 

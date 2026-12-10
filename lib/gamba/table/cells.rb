@@ -177,6 +177,10 @@ module Gamba
         end
 
         def aggregate_cell_values(row_or_column, method, aggregate)
+          cell_values_by_index(row_or_column, method, aggregate).values.sum
+        end
+
+        def cell_values_by_index(row_or_column, method, aggregate)
           values = {}
           @cells.each do |cell|
             next unless cell.colspan == 1 && cell.class != Cell::SpanDummy
@@ -202,7 +206,7 @@ module Gamba
               values[index] = [values[index], cell.send(method)].compact.send(aggregate)
             end
           end
-          values.values.sum
+          values
         end
       end
     end
