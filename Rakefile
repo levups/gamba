@@ -27,6 +27,11 @@ task :bench do
   ruby "bench/compare.rb"
 end
 
+desc "Time Gamba.combine merging 500 one-page labels, and its peak memory, without JIT and with YJIT"
+task "bench:combine" do
+  ruby "bench/combine.rb"
+end
+
 namespace :docs do
   desc "Highlight the code blocks of docs/*.html with Rouge"
   task :highlight do
