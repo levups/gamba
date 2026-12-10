@@ -47,11 +47,15 @@ class FormsTest < Minitest::Test
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.text_field "name", at: [0, 700], width: 100, height: 20, value: "Ελένη" }
     assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, comb: true }
     assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, value: "123456", max_length: 5 }
+    [0, -2, 2.5, "5"].each do |max_length|
+      assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, comb: true, max_length: }
+    end
     assert_raises(ArgumentError) { document.text_field "", at: [0, 700], width: 100, height: 20 }
     assert_raises(ArgumentError) { document.radio_buttons "size", buttons: {"s" => [0, 0]}, selected: "xl" }
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700] }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.render), "-").first.b, "/Widget"
   end
 
   def test_fill_sets_values_and_draws_them_with_new_appearances
@@ -76,6 +80,20 @@ class FormsTest < Minitest::Test
     assert_equal rasterized(filled), rasterized(flat)
   end
 
+  def test_fill_reads_the_size_of_a_default_appearance_in_linear_time
+    sizes = {"/Helv 14 Tf 0 g" => "14.0", "/Helv 7.5 Tf" => "7.5", "/Helv 12. Tf" => "12.0", "/Helv 0 Tf 0 g" => "10.0", "/Helv Tf" => "10.0",
+             "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0",
+             "/Helv 14 Tf% font\n0 g" => "14.0", "/Helv 14 Tf\0000 g" => "14.0", "/Helv 14 Tf[]0 d" => "14.0", "/Helv 12 Tf 0 g % 9 Tf" => "12.0"}
+    sizes.each do |appearance, expected|
+      form = Prawn::Document.new { text_field("name", at: [0, 700], width: 100, height: 20).data[:DA] = PDF::Core::LiteralString.new(appearance) }.render
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      filled = Gamba.fill(form, "name" => "Alice")
+
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1, appearance[0, 20]
+      assert_equal [expected], Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b.scan(%r{^BT\n/Helv (\S+) Tf}).flatten, appearance[0, 20]
+    end
+  end
+
   def test_fill_drops_javascript_and_refuses_what_a_field_cannot_take
     form = Prawn::Document.new do
       widget = text_field "name", at: [0, 700], width: 100, height: 20
@@ -89,6 +107,16 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba.fill(form, "size" => "xl") }
     assert_raises(ArgumentError) { Gamba.fill(form, "country" => "Spain") }
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.fill(form, "name" => "Ελένη") }
+  end
+
+  def test_fill_draws_a_comb_with_an_unusable_max_length_on_one_line
+    [0, 2.5, PDF::Core::LiteralString.new("5")].each do |max_length|
+      form = Prawn::Document.new { text_field("code", at: [0, 700], width: 100, height: 20, comb: true, max_length: 4).data[:MaxLen] = max_length }.render
+      filled = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(Gamba.fill(form, "code" => "AB")), "-").first.b
+
+      refute_match(/\b(NaN|Inf)\b/, filled, max_length.inspect)
+      assert_includes filled, "(AB) Tj", max_length.inspect
+    end
   end
 
   # A control character PDFDocEncoding reads as an accent is written in UTF-16, so the name or option reads back as given.
@@ -156,6 +184,220 @@ class FormsTest < Minitest::Test
     assert_equal ["name"], acro_form_fields(Gamba.combine([{pdf: bob, pages: [1]}])).map { _1["fullname"] }
   end
 
+  def test_native_fields_are_boxes_placed_by_the_layout
+    pdf = native_order_form.to_s
+    fields = acro_form_fields(pdf).to_h { [_1["fullname"], _1] }
+    rectangles = qpdf_objects(pdf).values.filter_map { _1["value"] }.select { _1["/Subtype"] == "/Widget" }.map { [_1["/T"] || "u:size", _1["/Rect"]] }
+
+    assert_equal %w[name notes agree size country colour], fields.keys
+    assert_equal ["u:Alice Martin", "u:Two lines\nof notes", "/Yes", "/m", "u:Belgique", nil], fields.values.map { _1["value"] }
+    assert_equal Gamba::Forms::MULTILINE, fields["notes"]["fieldflags"]
+    # Beside an 80 pt label and a 6 pt gap, up to the right margin; a check box and radio buttons as wide as their size.
+    assert_equal [[454, 20], [540, 38.5], [12, 12], [12, 12], [12, 12], [150, 20], [150, 38.5]], rectangles.map { |_, (left, bottom, right, top)| [(right - left).round(1), (top - bottom).round(1)] }
+    assert_equal 36 + 80 + 6, rectangles.first.last.first
+    assert_equal({"name" => "u:Bob", "size" => "/s"}, acro_form_fields(Gamba.fill(pdf, "name" => "Bob", "size" => "s")).to_h { [_1["fullname"], _1["value"]] }.slice("name", "size"))
+  end
+
+  def test_native_fields_draw_what_prawns_draw_at_the_same_place
+    native = Gamba.document(margin: 36) do |document|
+      document.text_field "name", value: "Alice Martin", width: 200
+      document.check_box "agree", checked: true
+      document.radio_button "size", value: "m", selected: true
+    end
+    prawn = Prawn::Document.new(margin: 36) do
+      text_field "name", at: [0, 720], width: 200, height: 20, value: "Alice Martin"
+      check_box "agree", at: [0, 700], checked: true
+      radio_buttons "size", buttons: {"m" => [0, 688]}, selected: "m"
+    end
+
+    assert_equal rasterized(prawn.render), rasterized(native.to_s)
+  end
+
+  def test_a_native_field_that_does_not_fit_goes_to_the_next_page
+    document = Gamba.document(margin: 36) do |yielded|
+      yielded.stack(height: 710) { _1.text "Terms" }
+      yielded.text_field "name"
+      yielded.grid(columns: 2) do |grid|
+        grid.check_box "agree"
+        grid.check_box "news"
+      end
+    end
+    fields = acro_form_fields(document.to_s).to_h { [_1["fullname"], _1["pageposfrom1"]] }
+
+    assert_equal({"name" => 2, "agree" => 2, "news" => 2}, fields)
+  end
+
+  def test_native_fields_refuse_what_they_cannot_hold
+    document = Gamba.document
+    assert_raises(ArgumentError) { document.text_field "name", at: [0, 700] }
+    assert_raises(ArgumentError) { document.text_field "code", comb: true }
+    assert_raises(ArgumentError) { document.text_field "name", value: 42 }
+    assert_raises(ArgumentError) { document.text_field "name", height: 0 }
+    assert_raises(ArgumentError) { document.check_box "", checked: true }
+    assert_raises(ArgumentError) { document.check_box "agree", size: -1 }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "" }
+    assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], value: "Spain" }
+    assert_raises(ArgumentError) { document.text_field "name", role: :figure }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "Off" }
+    assert_raises(ArgumentError) { document.check_box "agree", grow: 1 }
+    assert_raises(ArgumentError) { document.check_box "agree", checked: "yes" }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "s", selected: 1 }
+    assert_raises(ArgumentError) { document.text_field "code", comb: true, max_length: 0 }
+    assert_raises(ArgumentError) { document.text_field "name", width: -50 }
+    assert_raises(ArgumentError) { document.check_box "agree", width: 4 }
+    %i[multiline password comb].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :value => "1234", :max_length => 4, option => "no" } }
+    assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], list: 1 }
+    %i[password multiline].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :comb => true, :max_length => 4, option => true } }
+
+    document.radio_button "size", value: "s", selected: true
+    assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
+    assert_raises(ArgumentError) { document.radio_button "size", value: "m", selected: true }
+    assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name" }
+  end
+
+  def test_a_joining_widget_whose_appearance_raises_leaves_the_field_as_it_was
+    prawn = Prawn::Document.new
+    prawn.send(:joining_fields) do
+      prawn.choice_field "country", at: [0, 700], width: 100, height: 12, options: %w[France Ελλάδα], list: true
+      assert_raises(Prawn::Errors::IncompatibleStringEncoding) { prawn.choice_field "country", at: [0, 600], width: 100, height: 100, options: %w[France Ελλάδα], list: true }
+    end
+    pdf = prawn.render
+
+    assert_equal 1, Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(pdf), "-").first.b.scan("/Widget").size
+    assert_equal [["country", nil]], acro_form_fields(pdf).map { [_1["fullname"], _1["parent"]] }
+  end
+
+  def test_a_field_in_a_footer_is_one_field_with_a_widget_on_each_page
+    document = Gamba.document do |yielded|
+      yielded.footer do |stack, _page|
+        stack.row(gap: 4) do |row|
+          row.text_field "initials", width: 60
+          row.radio_button "read", value: "yes"
+        end
+      end
+      yielded.text "Terms"
+      yielded.page_break
+      yielded.text "Signature"
+    end
+    document.to_s
+    pdf = document.to_s
+    fields = acro_form_fields(pdf)
+
+    assert_equal [["initials", 1], ["initials", 2], ["read", 1], ["read", 2]], fields.map { _1.values_at("fullname", "pageposfrom1") }.sort
+    assert_equal 1, fields.select { _1["fullname"] == "initials" }.map { _1["parent"] }.compact.uniq.size
+    assert_equal 4, qpdf_objects(pdf).values.count { _1.dig("value", "/Subtype") == "/Widget" }
+    filled = Gamba.fill(pdf, "initials" => "AM", "read" => "yes")
+    assert_equal 2, Open3.capture2("pdftotext", write(filled), "-").first.scan("AM").size
+    assert_equal ["/yes"] * 2, acro_form_fields(filled).select { _1["fullname"] == "read" }.map { _1["value"] }
+  end
+
+  def test_prawns_radio_buttons_first_keep_their_place_in_the_file
+    pdf = Prawn::Document.new do
+      radio_buttons "size", buttons: {"s" => [0, 700], "m" => [20, 700]}, selected: "m"
+      text_field "name", at: [0, 600], width: 100, height: 20
+    end.render
+    objects = qpdf_objects(pdf).filter_map { |key, object| [key[/\d+/].to_i, object["value"]] if object["value"].is_a?(Hash) }
+    acro_form = objects.find { _2.key?("/Fields") }.first
+
+    assert(objects.select { _2["/Subtype"] == "/Widget" && _2.key?("/Parent") }.all? { _1.first < acro_form })
+  end
+
+  def test_a_repeated_field_keeps_its_size_and_its_buttons_agree_with_its_value
+    document = Gamba.document do |yielded|
+      yielded.footer do |stack, page|
+        stack.row(gap: 4) do |row|
+          row.text_field "initials", width: 80, size: 16
+          row.radio_button "read", value: "yes", selected: page.number == 2
+        end
+      end
+      yielded.text "Terms"
+      yielded.page_break
+      yielded.prawn.radio_buttons "size", buttons: {"m" => [0, 600]}
+      yielded.prawn.start_new_page
+      yielded.radio_button "size", value: "m", selected: true
+    end
+    pdf = document.to_s
+    widgets = qpdf_objects(pdf).values.filter_map { _1["value"] }.select { _1["/Subtype"] == "/Widget" && _1.key?("/AS") }
+
+    assert_equal ["/m"] * 2 + ["/yes"] * 3, widgets.map { _1["/AS"] }.sort
+    filled = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(Gamba.fill(pdf, "initials" => "AM")), "-").first.b
+    assert_equal 6, filled.scan("/Helv 16.0 Tf").size # each widget's default appearance and its appearance stream
+    refute_includes filled, "/Helv 10.0 Tf"
+  end
+
+  def test_native_fields_join_a_field_of_their_name_and_kind
+    document = Gamba.document
+    document.prawn.radio_buttons "size", buttons: {"s" => [0, 700]}
+    document.radio_button "size", value: "m", selected: true
+    document.text_field "name", value: "Alice"
+    document.text_field "name", value: "Alice"
+
+    fields = acro_form_fields(document.to_s)
+    assert_equal [["name", "u:Alice"], ["name", "u:Alice"], ["size", "/m"], ["size", "/m"]], fields.map { _1.values_at("fullname", "value") }.sort
+    assert_raises(ArgumentError) { document.check_box "name" }
+    assert_raises(ArgumentError) { document.text_field "name", value: "Bob" }
+    assert_raises(ArgumentError) { document.radio_button "name", value: "a" }
+    assert_raises(ArgumentError) { document.text_field "size" }
+    assert_raises(ArgumentError) { document.text_field "name", value: "Alice", size: 20 }
+  end
+
+  def test_native_fields_join_a_password_field_only_with_the_same_value
+    document = Gamba.document
+    document.text_field "pin", value: "1234", password: true
+    document.text_field "pin", value: "1234", password: true
+
+    assert_raises(ArgumentError) { document.text_field "pin", value: "987654", password: true }
+  end
+
+  def test_a_native_radio_button_joins_prawns_group_named_by_a_symbol
+    document = Gamba.document
+    document.prawn.radio_buttons :size, buttons: {"s" => [0, 700]}
+    document.radio_button "size", value: "m", selected: true
+
+    assert_equal [["size", "/m"]] * 2, acro_form_fields(document.to_s).map { _1.values_at("fullname", "value") }
+    assert_equal 1, qpdf_objects(document.to_s).values.count { _1.dig("value", "/FT") == "/Btn" }
+  end
+
+  def test_a_native_field_joins_only_the_field_its_name_was_first_given
+    document = Gamba.document
+    document.prawn.radio_buttons "name", buttons: {"a" => [0, 700]}
+    document.prawn.text_field "name", at: [0, 650], width: 100, height: 20
+
+    assert_raises(ArgumentError) { document.text_field "name" }
+  end
+
+  def test_a_square_field_in_a_narrower_box_cannot_fit
+    assert_raises(Prawn::Errors::CannotFit) { Gamba.document.grid(columns: 60) { |grid| 60.times { grid.check_box "agree#{_1}" } } }
+  end
+
+  def test_a_decorated_stack_of_fields_is_decorated_on_each_page
+    document = Gamba.document do |yielded|
+      yielded.stack(border_width: 1, padding: 4, gap: 4) { |stack| 40.times { stack.text_field "field#{_1}" } }
+    end
+    pages = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.to_s), "-").first.b.scan(/^%% Contents for page \d+\n.*?endstream/m)
+
+    assert_equal [true] * 2, pages.map { _1.include?(" re") }
+  end
+
+  def test_fill_never_stores_a_password
+    form = Prawn::Document.new { text_field "pin", at: [0, 700], width: 100, height: 20, password: true }.render
+    filled = Gamba.fill(form, "pin" => "1234")
+
+    assert_nil acro_form_fields(filled).first["value"]
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b, "1234"
+  end
+
+  def test_a_native_field_left_no_width_in_its_row_cannot_fit
+    document = Gamba.document
+
+    assert_raises(Prawn::Errors::CannotFit) do
+      document.row do |row|
+        row.text "Name", width: document.prawn.bounds.width
+        row.text_field "name", value: "Alice"
+      end
+    end
+  end
+
   # Names are compared as they read, whatever their encoding, so that both fields can still be filled.
   def test_combined_fields_named_alike_in_other_encodings_are_renamed
     forms = ["Pr\xE9nom", "\xEF\xBB\xBFPr\xC3\xA9nom", "\xFE\xFF\x00P\x00r\x00\xE9\x00n\x00o\x00m"].map do |name|
@@ -196,6 +438,30 @@ class FormsTest < Minitest::Test
   end
 
   private
+
+  def native_order_form
+    Gamba.document(margin: 36) do |document|
+      document.row(gap: 6) do |row|
+        row.text "Name", width: 80
+        row.text_field "name", value: "Alice Martin"
+      end
+      document.text_field "notes", value: "Two lines\nof notes", multiline: true
+      document.row(gap: 4) do |row|
+        row.check_box "agree", checked: true
+        row.text "I agree to the terms"
+      end
+      document.row(gap: 4) do |row|
+        %w[s m].each do |size|
+          row.radio_button "size", value: size, selected: size == "m"
+          row.text size.upcase, width: 20
+        end
+      end
+      document.stack(gap: 4) do |stack|
+        stack.choice_field "country", options: %w[France Belgique], value: "Belgique", width: 150
+        stack.choice_field "colour", options: %w[Red Green Blue], list: true, width: 150
+      end
+    end
+  end
 
   def order_form
     Prawn::Document.new do
