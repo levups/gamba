@@ -225,11 +225,12 @@ Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and si
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
-Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, and the
-press's ICC profile as output intent:
+Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, the
+press's ICC profile as output intent, and images that keep their own ICC profile:
 
 ```ruby
-Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc") do
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc",
+                    image_profiles: true) do
   fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
 end
 ```
@@ -1058,6 +1059,14 @@ end
 Gamba.document(output_intent: {profile: "PSOcoated_v3.icc", identifier: "FOGRA51", registry: "http://www.color.org"})
 ```
 
+An image may carry an ICC profile of its own, in a JPEG’s APP2 segments or a PNG’s iCCP chunk: a CMYK photo separated for a given press, an RGB one in Adobe RGB or Display P3. With `image_profiles: true`, each image keeps it as its ICCBased colour space, so that proofs and presses convert its colours as its maker meant instead of reading its values as device colour; a profile several images share is embedded once. Gamba’s own API keeps profiles unless told `image_profiles: false`; the Prawn API paints device colour unless told, as Prawn does. A profile a reader could not use (cut short, without the tags that convert its colours, for another colour space than the image’s, an abstract or device link profile, a version after ICC 4.2) is ignored, and the image painted in device colour. Under PDF/A, a CMYK JPEG that keeps its profile is accepted.
+
+```ruby
+Prawn::Document.new(image_profiles: true) do
+  image "photo.jpg", width: 200 # its ICC profile kept, when it has one
+end
+```
+
 #### Invoices as data
 
 A `Gamba::Invoice` holds what an invoice says, and computes what follows from it. The same object draws the pages and writes the XML, so the two always agree.
@@ -1443,7 +1452,7 @@ A document written with Gamba’s own API. The block receives the document, so y
 
 Options
 
-`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `output_intent`
+`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `debug` `output_intent` `image_profiles`
 
 ```ruby
 Gamba.document(page_size: [360, 90], margin: 18) do |document|
@@ -1455,7 +1464,7 @@ end
 
 `write` renders the document into a path or an IO; `to_s` returns the bytes of the PDF. [More in the guide](https://levups.github.io/gamba/guide.html#output).
 
-#### `pdf.gamba { |document| … }`
+#### `pdf.gamba(debug: …) { |document| … }`
 
 In a Prawn document, a block of the native API at the cursor: the block receives a `Gamba::Document` drawing on this one, and the cursor is left below what it drew. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
 
