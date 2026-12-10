@@ -21,7 +21,9 @@ module Gamba
       # The glyphs all the coverage tables a font's features read may name together, plus a few per byte of its
       # layout tables: a large font reads large tables, while a small crafted one pointing many lookups or subtables
       # at one large coverage would otherwise take hours to read. The ceiling, a second or so of reading, is
-      # above the 5.3 million glyphs DecoType Nastaleeq's 15 MB GPOS reads for kern.
+      # above the 5.3 million glyphs DecoType Nastaleeq's 15 MB GPOS reads for kern. Pair sets are charged as text
+      # meets them, a glyph per record, so kerning raises mid-document on a font whose tables come near the ceiling:
+      # none of the 482 fonts with GPOS in macOS and the corpus does, every pair set read.
       COVERED_GLYPHS_BUDGET = 0x100000
       COVERED_GLYPHS_PER_TABLE_BYTE = 4
       COVERED_GLYPHS_CEILING = 0x800000
@@ -36,8 +38,6 @@ module Gamba
         @features = features.map(&:to_s)
         table_bytes = ["GSUB", "GPOS"].sum { |tag| file.table(tag)&.bytesize.to_i }
         @covered_glyphs_left = [COVERED_GLYPHS_BUDGET + (COVERED_GLYPHS_PER_TABLE_BYTE * table_bytes), COVERED_GLYPHS_CEILING].min
-        @coverages_by_table = Hash.new { |by_table, table| by_table[table] = {} }.compare_by_identity
-        @class_definitions_by_table = Hash.new { |by_table, table| by_table[table] = {} }.compare_by_identity
         @pair_sets_by_record_layout = Hash.new { |by_layout, layout| by_layout[layout] = {} }
         @glyph_by_code, @ligature_glyph_by_code, @substitute_by_ligature = read_single_substitutions
         @ligatures_by_first_glyph = read_ligatures
@@ -218,14 +218,16 @@ module Gamba
         table = @file.table("GPOS")
         return [] unless table && @features.include?("kern")
 
-        lookups(table, "kern", PAIR_ADJUSTMENT, GPOS_EXTENSION).filter_map { pair_lookup(table, _1) }
+        coverage_by_offset = {}
+        class_definition_by_offset = {}
+        lookups(table, "kern", PAIR_ADJUSTMENT, GPOS_EXTENSION).filter_map { pair_lookup(table, _1, coverage_by_offset, class_definition_by_offset) }
       end
 
-      def pair_lookup(table, subtable)
+      def pair_lookup(table, subtable, coverage_by_offset, class_definition_by_offset)
         format, coverage_offset, first_format, second_format = table.unpack("@#{subtable} n4")
         return unless (first_format & X_ADVANCE).nonzero?
 
-        coverage = coverage_index(table, subtable + coverage_offset)
+        coverage = shared(coverage_by_offset, subtable + coverage_offset) { coverage_index(table, _1) }
         advance_position = 2 * (first_format & (X_ADVANCE - 1)).digits(2).count(1)
         record_size = 2 * (first_format.digits(2).count(1) + second_format.digits(2).count(1))
         case format
@@ -242,8 +244,8 @@ module Gamba
             (pair_sets[set] ||= pair_set(table, set, record_size, advance_position))[right]
           end
         when 2
-          first_classes = class_definition(table, subtable + table.unpack1("@#{subtable + 8} n"))
-          second_classes = class_definition(table, subtable + table.unpack1("@#{subtable + 10} n"))
+          first_classes = shared(class_definition_by_offset, subtable + table.unpack1("@#{subtable + 8} n")) { class_definition(table, _1) }
+          second_classes = shared(class_definition_by_offset, subtable + table.unpack1("@#{subtable + 10} n")) { class_definition(table, _1) }
           _first_count, second_count = table.unpack("@#{subtable + 12} n2")
           lambda do |left, right|
             next unless coverage[left]
@@ -258,6 +260,8 @@ module Gamba
       # once: subtables sharing it share its index. The first record naming a glyph wins, as a scan of the set finds it.
       def pair_set(table, set, record_size, advance_position)
         count = table.unpack1("@#{set} n")
+        raise Error, "Malformed font: a pair set lies outside its table" if set + 2 + (count * (record_size + 2)) > table.bytesize
+
         spend(count)
         record = "n x#{advance_position} s> x#{record_size - advance_position - 2}"
         table.unpack("@#{set + 2} #{record * count}").each_slice(2).reverse_each.to_h
@@ -339,10 +343,6 @@ module Gamba
       end
 
       def coverage_index(table, offset)
-        shared(@coverages_by_table[table], offset) { read_coverage(table, offset) }
-      end
-
-      def read_coverage(table, offset)
         format, count = table.unpack("@#{offset} n2")
         values = table.unpack("@#{offset + 4} n#{(format == 1) ? count : count * 3}")
         raise Error, "Malformed font: a coverage table lies outside its table" if values.include?(nil)
@@ -370,10 +370,6 @@ module Gamba
       end
 
       def class_definition(table, offset)
-        shared(@class_definitions_by_table[table], offset) { read_class_definition(table, offset) }
-      end
-
-      def read_class_definition(table, offset)
         classes = Hash.new(0)
         format = table.unpack1("@#{offset} n")
         if format == 1
@@ -389,15 +385,15 @@ module Gamba
         classes
       end
 
-      # Subtables may share a coverage or class definition: it is read once, by its offset, and charged again at
-      # each use, as a lookup iterating a shared coverage costs as much as reading it again would.
+      # Pair subtables may share a coverage or class definition, which their lookups keep: it is held once, by its
+      # offset, and charged at each use as reading it again would be.
       def shared(read_by_offset, offset)
         value, cost = read_by_offset[offset]
         if cost
           spend(cost)
         else
           glyphs_left = @covered_glyphs_left
-          value = yield
+          value = yield(offset)
           read_by_offset[offset] = [value, glyphs_left - @covered_glyphs_left]
         end
         value

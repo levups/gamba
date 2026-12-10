@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
+require "objspace"
 require "timeout"
 
 # Features that swap one glyph for another (GSUB lookup type 1): tabular figures, small capitals. The fixtures are
@@ -261,6 +262,29 @@ class OpenTypeSubstitutionTest < Minitest::Test
 
     Timeout.timeout(5) { (0...covered).each { |left| (1..24).each { |right| layout.kerning(left, right) } } }
     assert_equal [-40, nil], [layout.kerning(3, 7), layout.kerning(3, 25)]
+  end
+
+  # A pair set declaring three records where the table holds one.
+  def test_a_pair_set_past_the_end_of_its_table_raises
+    subtable = [1, 12, 4, 0, 1, 18].pack("n*") + coverage([5]) + [3, 7, -40 & 0xFFFF].pack("n*")
+    layout = kern_layout(gsub({"kern" => [0]}, [[2, [subtable]]]))
+
+    assert_raises(Gamba::TrueType::Error) { layout.kerning(5, 9) }
+  end
+
+  # Ten subtables each covering the whole font, in a table padded to afford them: a layout, kept by its document,
+  # keeps none of them.
+  def test_coverages_read_while_building_a_layout_are_not_kept
+    count = 10
+    subtables = Array.new(count) { [1, 6, 1].pack("n3") + [2, 1, 0, 0xFFFF, 0].pack("n*") }
+    table = gsub({"smcp" => [0]}, [[1, subtables]]) + ("\0".b * (1 << 20))
+    GC.start
+    before = ObjectSpace.memsize_of_all
+    layout = layout_for(table, %i[smcp])
+    GC.start
+
+    assert_operator ObjectSpace.memsize_of_all - before, :<, 8 << 20
+    assert_equal 2, layout.glyph_by_code[65]
   end
 
   def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
