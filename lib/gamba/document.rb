@@ -281,9 +281,11 @@ module Gamba
 
       private
 
-      # Gamba::Document#write to an IO, anything answering write: render_file's pieces, written to it.
+      # Gamba::Document#write to an IO, anything answering write: render_file's pieces, written to it, then flushed. The
+      # last pieces are small, and would otherwise wait in the IO's buffer, where a reader of its path cannot see them.
       def render_to(io)
         write_output(file_output, io)
+        io.flush if io.respond_to?(:flush)
         io
       end
 

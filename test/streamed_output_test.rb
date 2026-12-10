@@ -110,7 +110,6 @@ class StreamedOutputTest < Minitest::Test
       Tempfile.create("hello", directory) do |tempfile|
         tempfile.binmode
         Gamba.document { |document| document.text "Hello" }.write(tempfile)
-        tempfile.flush
 
         assert_equal hello, File.binread(tempfile.path)
       end
@@ -132,6 +131,16 @@ class StreamedOutputTest < Minitest::Test
       assert status.success?
       assert_equal hello, output
       assert_equal ["file.pdf"], Dir.children(directory)
+    end
+  end
+
+  # The last pieces are small, and would wait in the IO's buffer: once write returns, the file is whole by its name,
+  # for send_file, an upload or another process, as when to_s went out in one large write.
+  def test_an_io_holds_the_whole_file_by_its_name_once_written
+    Tempfile.create(["report", ".pdf"], binmode: true) do |tempfile|
+      report.write(tempfile)
+
+      assert_equal report.to_s, File.binread(tempfile.path)
     end
   end
 
