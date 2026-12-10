@@ -66,7 +66,7 @@ module Gamba
           ligature = ligature_at(codes, index, first_glyph, ligature_glyph_by_code)
           if ligature
             length = ligature[0].size + 1
-            yield @substitute_by_ligature.fetch(ligature[1], ligature[1]), index, length
+            yield @substitute_by_ligature.fetch(ligature[1]) { in_font(ligature[1]) }, index, length
           else
             length = 1
             yield glyph, index, length
@@ -191,6 +191,7 @@ module Gamba
 
           coverage = coverage_glyphs(table, subtable + table.unpack1("@#{subtable + 2} n"))
           set_count = table.unpack1("@#{subtable + 4} n")
+          spend(set_count)
           table.unpack("@#{subtable + 6} n#{set_count}").each_with_index do |set_offset, index|
             set = subtable + set_offset
             ligature_count = table.unpack1("@#{set} n")
@@ -333,7 +334,8 @@ module Gamba
           covered = ranges.sum { |first, last, _start_index| [last - first + 1, 0].max }
           raise Error, "Malformed font: a coverage table names #{covered} glyphs" if covered > MAXIMUM_COVERED_GLYPHS
 
-          spend(covered)
+          # A range costs one glyph at least: a run of empty ranges (last before first) is read all the same.
+          spend(ranges.sum { |first, last, _start_index| [last - first + 1, 1].max })
 
           ranges.each_with_object({}) do |(first, last, start_index), index|
             (first..last).each { |glyph| index[glyph] = start_index + (glyph - first) }
@@ -357,7 +359,7 @@ module Gamba
         else
           count = table.unpack1("@#{offset + 2} n")
           ranges = table.unpack("@#{offset + 4} n#{count * 3}").each_slice(3).to_a
-          spend(ranges.sum { |first, last, _value| [last - first + 1, 0].max })
+          spend(ranges.sum { |first, last, _value| [last - first + 1, 1].max })
           ranges.each { |first, last, value| (first..last).each { classes[_1] = value } }
         end
         classes

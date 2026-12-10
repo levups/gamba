@@ -128,6 +128,13 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_equal 0, layout.glyph_by_code[65]
   end
 
+  def test_ligatures_outside_the_font_become_notdef
+    ligature = [1, 18, 1, 8, 1, 4, 1000, 2, 2].pack("n*") + coverage([1])
+    layout = layout_for(gsub({"liga" => [0]}, [[4, [ligature]]]), %i[liga])
+
+    assert_equal [[0, [65, 66]]], layout.shape([65, 66])
+  end
+
   def test_tables_reading_one_large_coverage_over_and_over_raise_at_once
     whole_font = [2, 1, 0, 0xFFFF, 0].pack("n*")
     single = Array.new(40) { [1, 6, 1].pack("n3") + whole_font }
@@ -171,6 +178,16 @@ class OpenTypeSubstitutionTest < Minitest::Test
   def test_lookups_sharing_one_long_substitute_list_raise_at_once
     count = 3600
     shared = single_format2(glyphs: [1], substitutes: Array.new(0xFFFF, 5))
+    lookups = Array.new(count) { |index| [7, [[1, 1, (16 * (count - index)) - 8].pack("n2 N")]] }
+    table = gsub({"smcp" => [*0...count]}, lookups) + shared
+
+    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
+  end
+
+  # 400 extension lookups sharing one subtable whose coverage lists 65,535 empty ranges.
+  def test_lookups_sharing_one_coverage_of_empty_ranges_raise_at_once
+    count = 400
+    shared = [1, 6, 1, 2, 0xFFFF, *([1, 0, 0] * 0xFFFF)].pack("n*")
     lookups = Array.new(count) { |index| [7, [[1, 1, (16 * (count - index)) - 8].pack("n2 N")]] }
     table = gsub({"smcp" => [*0...count]}, lookups) + shared
 
