@@ -18,8 +18,7 @@ module Gamba
       # Prawn starts a new page unless a row is strictly shorter than what is left of the page: a table that
       # fills the page to the point would be cut. Measured a hair higher, it fits with room to spare or moves.
       PAGE_BREAK_SLACK_POINTS = 0.001
-      # The columns a table too narrow for them names, widest first.
-      NARROWEST_COLUMNS_NAMED = 3
+      WIDEST_COLUMNS_NAMED = 3
 
       def initialize(rows, styling, styles, **options)
         Styles.check_options(options, OPTIONS)
@@ -171,13 +170,14 @@ module Gamba
         return @table if @table_width == width
 
         @block_widths = {}
+        @made = nil
         @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
-        @made = nil
         @table
       rescue Prawn::Errors::CannotFit, Prawn::Errors::IncompatibleStringEncoding => exception
         message = if exception.message == exception.class.name then " has a glyph wider than its cell"
-        else (too_narrow(width) if exception.is_a?(Prawn::Errors::CannotFit)) || ": #{exception.message}"
+        elsif exception.is_a?(Prawn::Errors::CannotFit) && (narrow = too_narrow(width)) then narrow
+        else ": #{exception.message}"
         end
         raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
@@ -189,10 +189,10 @@ module Gamba
         return unless needed && needed - width > Prawn::FLOAT_PRECISION
 
         count = @made.column_length
-        widest = (0...count).map { |index| narrowing(index, count) }.min_by(NARROWEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
+        widest = (0...count).map { |index| narrowing(index, count) }.min_by(WIDEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
         takes = widest.map { |name, kind, minimum| "#{name} #{column_need(kind, minimum)}" }
         more = count > widest.size
-        fixes = widest.group_by { _2 }.map { |kind, named| column_fix(kind, named.map(&:first), more) }
+        fixes = widest.group_by { |_, kind| kind }.map { |kind, named| column_fix(kind, named.map(&:first), more) }
         needed_text, width_text = distinct_points(needed, width)
         " needs #{needed_text} pt#{" for its #{count} columns" if more}, its box has #{width_text} pt: " \
           "#{takes.join(", ")}; #{fixes.join(", or ")}"
@@ -205,13 +205,15 @@ module Gamba
         column = @made.column(index)
         minimum = column.min_width
         name, options = (count == @columns.size) ? @columns.to_a[index] : ["column #{index + 1}", nil]
-        fixed = (column.max_width - minimum).abs < Prawn::FLOAT_PRECISION
-        kind = if !fixed then :content
+        at_minimum = ->(points) { points.is_a?(Numeric) && (points - minimum).abs < Prawn::FLOAT_PRECISION }
+        kind = if !at_minimum.call(column.max_width) then :content
         elsif options.nil? then :fixed
-        elsif options[:width].is_a?(Numeric) && (options[:width] - minimum).abs < Prawn::FLOAT_PRECISION then :told
-        elsif options[:width] == :fit && options[:min_width] && (options[:min_width] - minimum).abs < Prawn::FLOAT_PRECISION then :min_width
-        elsif options[:width] == :fit && (block_width = @block_widths[index]) && (block_width - minimum).abs < Prawn::FLOAT_PRECISION then :block
-        elsif options[:width] == :fit then :content
+        elsif options[:width] == :fit
+          if at_minimum.call(options[:min_width]) then :min_width
+          elsif at_minimum.call(@block_widths[index]) then :block
+          else :content
+          end
+        elsif at_minimum.call(options[:width]) then :told
         else :block
         end
         [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
@@ -220,12 +222,12 @@ module Gamba
       # Runs the table's block, and notes the widest width it gives cells of each column, in the probe or the table it
       # sizes: the block holds a column only at that width.
       def styled_widths(table)
-        widths = -> { (0...table.column_length).map { |index| table.column(index).map { _1.instance_variable_get(:@width) } } }
-        before = widths.call
+        cell_widths = -> { (0...table.column_length).map { |index| table.column(index).map { _1.instance_variable_get(:@width) } } }
+        before = cell_widths.call
         yield
-        after = widths.call
-        before.each_with_index do |widths, index|
-          set = widths.zip(after[index]).filter_map { |old, new| new if new && new != old }.max
+        after = cell_widths.call
+        before.each_with_index do |column_before, index|
+          set = column_before.zip(after[index]).filter_map { |old, new| new if new != old }.max
           @block_widths[index] = [@block_widths[index], set].compact.max if set
         end
       end
@@ -259,7 +261,7 @@ module Gamba
       # The width needed and the box's, rounded apart: never "needs 540.0 pt, its box has 540.0 pt". Prawn refuses a
       # table only past FLOAT_PRECISION, which ten digits tell apart.
       def distinct_points(needed, width)
-        digits = (1..10).find { needed.round(_1) > width.round(_1) } || 10
+        digits = (1..10).find { |places| needed.round(places) > width.round(places) } || 10
         [needed.to_f.round(digits), width.to_f.round(digits)]
       end
 
