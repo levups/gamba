@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest/md5"
+require "stringio"
 require "zlib"
 
 module Gamba
@@ -42,10 +43,9 @@ module Gamba
 
         # Returns the file's bytes, or writes them in pieces to destination, anything answering write (a File, a socket,
         # a Rack stream), and returns it: each stream goes out as soon as it is compressed, and the file is never held
-        # whole in memory.
+        # whole in memory. Offsets are counted, since a pipe or a socket has no position.
         def call(destination = nil)
-          @destination = destination
-          @output = destination ? nil : +"".b
+          @destination = destination || StringIO.new(+"".b)
           @offset = 0
           emit("%PDF-#{version}\n".b << BINARY_MARKER)
           location_by_identifier = {}
@@ -81,7 +81,7 @@ module Gamba
           cross_reference_identifier = object_stream_identifier + 1
           location_by_identifier[cross_reference_identifier] = [1, @offset]
           emit_cross_reference_stream(cross_reference_identifier, location_by_identifier)
-          destination || @output
+          destination || @destination.string
         end
 
         private
@@ -124,9 +124,10 @@ module Gamba
           @encryption.encrypt(bytes, @encryption_key, identifier)
         end
 
+        # A binary StringIO, like an IO, takes the bytes of a string whatever its encoding.
         def emit(bytes)
           @offset += bytes.bytesize
-          @destination ? @destination.write(bytes) : @output << bytes
+          @destination.write(bytes)
         end
 
         # Streams and the strings of their dictionary are encrypted, the stream once compressed; the cross-reference
@@ -140,9 +141,9 @@ module Gamba
           end
           dictionary = dictionary.merge(Length: bytes.bytesize)
           dictionary[:Filter] = :FlateDecode if compressed
-          emit("#{identifier} 0 obj\n#{PDF::Core.serialize(dictionary)}\nstream\n".b)
-          emit((bytes.encoding == Encoding::BINARY) ? bytes : bytes.b)
-          emit("\nendstream\nendobj\n".b)
+          emit("#{identifier} 0 obj\n#{PDF::Core.serialize(dictionary)}\nstream\n")
+          emit(bytes)
+          emit("\nendstream\nendobj\n")
         end
 
         def emit_object_stream(identifier, references, location_by_identifier)

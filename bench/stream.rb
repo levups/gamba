@@ -8,10 +8,9 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require_relative "measurement"
 
 PAGES = ARGV.empty? ? [1_000, 5_000, 10_000] : ARGV.map { Integer(_1) }
-# Linux gives the peak in /proc, which the child reads; macOS through time -l.
-TIME_COMMAND = File.exist?("/proc/self/status") ? [] : ["/usr/bin/time", "-l"]
 
 # Runs in the child: an account statement of PAGES pages, 40 lines to a page, with a footer counting the pages.
 CHILD = <<~RUBY
@@ -32,13 +31,8 @@ CHILD = <<~RUBY
   end
   (mode == "write") ? document.write(path) : File.binwrite(path, document.to_s)
   seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
-  peak = File.exist?("/proc/self/status") ? Integer(File.read("/proc/self/status")[/VmHWM:\\s+(\\d+) kB/, 1]) * 1024 : nil
-  puts JSON.generate(seconds: seconds.round(2), bytes: File.size(path), peak:)
+  puts JSON.generate(seconds: seconds.round(2), bytes: File.size(path))
 RUBY
-
-def peak_megabytes(result, report)
-  (Integer(result["peak"] || report[/(\d+)\s+maximum resident set size/, 1]) / 1_048_576.0).round(1)
-end
 
 yjit = (defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled?) ? ["--yjit"] : []
 Dir.mktmpdir do |directory|
@@ -47,11 +41,11 @@ Dir.mktmpdir do |directory|
   PAGES.each do |pages|
     %w[to_s write].each do |mode|
       path = File.join(directory, "#{mode}.pdf")
-      command = [*TIME_COMMAND, RbConfig.ruby, *yjit, "-I", File.expand_path("../lib", __dir__), child, mode, pages.to_s, path]
+      command = [*Measurement::TIME_COMMAND, RbConfig.ruby, *yjit, "-I", File.expand_path("../lib", __dir__), child, mode, pages.to_s, path]
       output, report, status = Open3.capture3(*command, chdir: File.expand_path("..", __dir__))
       abort report unless status.success?
       result = JSON.parse(output.lines.last)
-      puts format("%6d pages  %-5s  %7.1f MB peak  %6.1f s  %6.1f MB file", pages, mode, peak_megabytes(result, report), result["seconds"], result["bytes"] / 1_048_576.0)
+      puts format("%6d pages  %-5s  %7.1f MB peak  %6.1f s  %6.1f MB file", pages, mode, Measurement.peak_memory_megabytes(report), result["seconds"], result["bytes"] / 1_048_576.0)
     end
   end
 end

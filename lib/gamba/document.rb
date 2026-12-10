@@ -185,9 +185,13 @@ module Gamba
         Prawn::SVG::Extension.instance_method(:svg).bind_call(self, data, options, &)
       end
 
-      # Writes the file in pieces, never whole in memory: the same bytes as render. Returns the size written.
+      # Writes the file in pieces, never whole in memory: the same bytes as render. A file name, a String or a
+      # Pathname, gets a new file renamed over it once complete (see write_file), and its size is returned; anything
+      # answering write, an IO, gets the pieces and is returned.
       def render_file(filename)
-        render_to(filename)
+        run_repeaters
+        path = file_name(filename)
+        path ? write_file(path) { render_document(_1) } : render_document(filename)
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
@@ -268,12 +272,6 @@ module Gamba
       end
 
       private
-
-      # The file written in pieces to an IO, anything answering write, or a file name: see render_document.
-      def render_to(destination)
-        run_repeaters
-        render_document(destination)
-      end
 
       # What render does before writing: the watermark's stamps, and the repeaters on every page.
       def run_repeaters

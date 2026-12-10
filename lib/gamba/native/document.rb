@@ -130,7 +130,7 @@ module Gamba
     # Writes the file to an IO, anything answering write (a File, a socket, a Rack stream), or a file name, in pieces:
     # each stream goes out once compressed, and the file is never held whole in memory.
     def write(destination)
-      prawn.__send__(:render_to, destination)
+      prawn.render_file(destination)
       self
     end
 

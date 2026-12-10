@@ -62,9 +62,7 @@ class StreamedOutputTest < Minitest::Test
       path = File.join(directory, "report.pdf")
       report.write(path)
 
-      output, status = Open3.capture2e("qpdf", "--check", path)
-      assert status.success?, output
-      assert_includes output, "No syntax or stream encoding errors found"
+      assert_nil Oracle.invalidity(path)
     end
   end
 

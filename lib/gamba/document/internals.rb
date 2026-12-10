@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "pathname"
-require "tmpdir"
+require "tempfile"
 
 module Gamba
   module Prawn
@@ -23,16 +23,6 @@ module Gamba
         RESUMED_STATE = %i[fill_color fill_pattern stroke_color stroke_pattern line_width cap_style join_style dash blend_mode].freeze
 
         attr_reader :page, :pages, :pages_reference
-
-        # The path a destination names, or nil for an IO: a String, a Pathname, or anything else answering to_path but
-        # not write. Every IO answers to_path from Ruby 3.2 ($stdout's is "<STDOUT>", a pipe's nil), and a Tempfile
-        # does too: those are written to, as anything answering write.
-        def self.file_name(destination)
-          return destination if destination.is_a?(String)
-          return destination.to_path if destination.is_a?(Pathname) || (destination.respond_to?(:to_path) && !destination.respond_to?(:write))
-
-          nil
-        end
 
         def ref(data)
           ref!(data).identifier
@@ -267,10 +257,9 @@ module Gamba
           pages_reference.data[:Count] += 1
         end
 
-        # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
-        # compressed. A file name (see Internals.file_name) gets the file once it is complete and returns its size:
-        # see write_file. Anything else answering write, an IO, gets the pieces and is returned. A
-        # signed document is patched once whole, before anything is written.
+        # The file's bytes; given a destination, anything answering write, the file written to it in pieces, each
+        # stream as soon as it is compressed, and the destination returned. A signed document is patched once whole,
+        # then written.
         def render_document(destination = nil)
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
@@ -288,36 +277,34 @@ module Gamba
           signature = prepare_signature if @signing
           writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          signed = sign_written(writer.call) if signature
-          if destination.nil?
-            signed || writer.call
-          elsif (path = Internals.file_name(destination))
-            write_file(path) { |file| signed ? file.write(signed) : writer.call(file) }
-          else
-            signed ? destination.tap { _1.write(signed) } : writer.call(destination)
-          end
+          return writer.call(destination) unless signature
+
+          signed = sign_written(writer.call)
+          destination ? destination.tap { _1.write(signed) } : signed
+        end
+
+        # The path a destination names, or nil for an IO: a String, a Pathname (which answers write too), or anything
+        # else answering to_path but not write. Every IO answers to_path from Ruby 3.2 ($stdout's is "<STDOUT>", a
+        # pipe's nil), and a Tempfile does too: those are written to, as anything answering write.
+        def file_name(destination)
+          return destination if destination.is_a?(String)
+
+          destination.to_path if destination.is_a?(Pathname) || (destination.respond_to?(:to_path) && !destination.respond_to?(:write))
         end
 
         # Writes into a new file next to path, renamed over it once complete, so that an error while writing leaves
         # path as it was. Like File.binwrite, the file written follows a symbolic link, keeps an existing file's
         # permissions, and a new one gets the umask's. Returns the size written.
         def write_file(path)
-          path = File.realpath(path) if File.symlink?(path) && File.exist?(path)
-          mode = File.stat(path).mode & 0o7777 if File.file?(path)
-          file = nil
-          temporary = Dir::Tmpname.create([".#{File.basename(path)}.", ".tmp"], File.dirname(path)) do |name|
-            file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
-          end
-          begin
+          path = File.realpath(path) if File.exist?(path)
+          mode = File.file?(path) ? File.stat(path).mode & 0o7777 : 0o666 & ~File.umask
+          Tempfile.create([".#{File.basename(path)}.", ".tmp"], File.dirname(path), mode: File::BINARY) do |file|
             yield file
             size = file.pos
             file.close
-            File.chmod(mode, temporary) if mode
-            File.rename(temporary, path)
+            File.chmod(mode, file.path)
+            File.rename(file.path, path)
             size
-          ensure
-            file.close unless file.closed?
-            File.delete(temporary) if File.exist?(temporary)
           end
         end
       end
