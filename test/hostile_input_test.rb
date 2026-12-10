@@ -43,6 +43,21 @@ class HostileInputTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(font_with_table("cmap", cmap)) }
   end
 
+  # Parsed fonts stay cached: an SVG's @font-face may load dozens of these, each kept for the life of the process.
+  def test_a_format_12_group_mapping_every_code_point_holds_only_the_codes_looked_up
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1].pack("n2N3") + [0, 0x10FFFF, 0].pack("N3")
+    GC.disable
+    before = GC.stat[:malloc_increase_bytes]
+    font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
+
+    assert_operator GC.stat[:malloc_increase_bytes] - before, :<, 4 << 20
+    assert_equal [0, 65, 0], font.glyph_by_code.values_at(0, 65, 0x10FFFF)
+  ensure
+    GC.enable
+  end
+
   def test_a_name_table_with_records_past_its_end_leaves_the_font_usable
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
