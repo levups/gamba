@@ -81,7 +81,8 @@ module Gamba
             [{text:}]
           end
         options = text_options.except(:inline_format)
-        arranger = Prawn::Text::Formatted::Arranger.new(pdf, options).extend(Arranger)
+        # Measured as the cell's box draws it: with direction: :auto, without its directional formatting characters.
+        arranger = Prawn::Text::Formatted::Arranger.new(pdf, options.merge(direction: options[:direction] || pdf.text_direction)).extend(Arranger)
         width = nil
         pdf.font_size(options[:size] || pdf.font_size) do
           arranger.consumed = Prawn::Text::Formatted::Box.new(formatted_text, options.merge(document: pdf)).extend(self).send(:normalize_encoding)

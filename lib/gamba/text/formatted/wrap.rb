@@ -96,22 +96,35 @@ module Gamba
             end
             runs = level_runs(fragments, texts, levels)
             order = Bidi.visual_order(runs.map(&:last))
-            first_index_by_fragment = {}.compare_by_identity
+            # A link reads its words as written, once: the first piece drawn of its fragments holds them all.
+            link_by_fragment = {}.compare_by_identity
+            text_by_link = {}.compare_by_identity
+            fragments.each_with_index do |fragment, fragment_index|
+              target = link_target(fragment)
+              previous = fragments[fragment_index - 1] if fragment_index.positive?
+              link = (target && previous && link_target(previous) == target) ? link_by_fragment[previous] : fragment
+              link_by_fragment[fragment] = link
+              (text_by_link[link] ||= +"") << texts[fragment_index]
+            end
+            first_index_by_link = {}.compare_by_identity
             last_index_by_fragment = {}.compare_by_identity
             order.each do |index|
-              first_index_by_fragment[runs[index].first] ||= index
+              first_index_by_link[link_by_fragment[runs[index].first]] ||= index
               last_index_by_fragment[runs[index].first] = index
             end
-            text_by_fragment = fragments.zip(texts).to_h.compare_by_identity
             drawn = order.map do |index|
               fragment = runs[index].first
-              # A link reads its words as written, once: the first piece drawn holds them all.
-              logical_text = (first_index_by_fragment[fragment] == index) ? text_by_fragment[fragment] : ""
+              link = link_by_fragment[fragment]
+              logical_text = (first_index_by_link[link] == index) ? text_by_link[link] : ""
               bidi_piece(*runs[index], line, logical_text:, last: last_index_by_fragment[fragment] == index)
             end
             drawn.each { _1.word_break_after = false }
             drawn.last.word_break_after = true if word_break
             drawn
+          end
+
+          def link_target(fragment)
+            fragment.link || fragment.anchor || fragment.local
           end
 
           # Each fragment cut where its level changes: the fragment, where the piece starts in the line, its length
@@ -138,7 +151,10 @@ module Gamba
           # stay after their letter. Each piece but the last drawn of its fragment keeps the character spacing its
           # last glyph had in the fragment, measured whole.
           def bidi_piece(fragment, start, length, level, line, logical_text:, last:)
-            return fragment if length == fragment.text.length && (length.zero? || level.even?)
+            if length == fragment.text.length && (length.zero? || level.even?)
+              fragment.logical_text = logical_text
+              return fragment
+            end
 
             text = line[start, length]
             text = mirrored(fragment, text.grapheme_clusters.reverse.join) if level.odd?

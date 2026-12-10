@@ -8,6 +8,8 @@ require "open3"
 class BidiTest < Minitest::Test
   UNICODE = File.join(Oracle::ROOT, "corpus/cache/unicode")
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
+  KAI = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/gkai00mp.ttf")
+  INTER = File.expand_path("fixtures/fonts/Inter-Subset.ttf", __dir__)
   # BidiTest.txt's bitset of paragraph directions: auto, left to right, right to left.
   PARAGRAPH_LEVEL_BY_BIT = {1 => nil, 2 => 0, 4 => 1}.freeze
   REPORTED_FAILURES = 10
@@ -349,7 +351,8 @@ class BidiTest < Minitest::Test
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
     pdf = Prawn::Document.new(margin: 0)
-    pdf.font FONT
+    pdf.font_families.update("DejaVu" => {normal: FONT, bold: FONT.sub("DejaVuSans", "DejaVuSans-Bold")})
+    pdf.font "DejaVu"
     words = []
     pdf.define_singleton_method(:tag_link) do |_target, link_words, &block|
       words << link_words
@@ -357,8 +360,9 @@ class BidiTest < Minitest::Test
     end
     pdf.text "שלום <link href='https://example.com'>קישור</link> עולם", inline_format: true, direction: :auto
     pdf.text "עולם <link href='https://example.com'>שלום123</link> עולם", inline_format: true, direction: :auto
+    pdf.text "טקסט <link href='https://example.com'><b>שלום</b> עולם</link> סוף", inline_format: true, direction: :auto
 
-    assert_equal ["קישור", "שלום123"], words.reject(&:empty?)
+    assert_equal ["קישור", "שלום123", "שלום עולם"], words.reject(&:empty?)
   end
 
   def test_the_rest_of_a_paragraph_in_another_box_goes_on_with_its_levels
@@ -422,6 +426,79 @@ class BidiTest < Minitest::Test
       end
 
       [native, prawn].each { |lines| assert_equal ["Hello \u05dd\u05d5\u05dc\u05e9 world"], lines.map { _1[1].encode(Encoding::UTF_8) }, text.inspect }
+    end
+  end
+
+  def test_text_in_another_encoding_draws_with_fallback_fonts
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    lines = recorded_lines do
+      pdf = Prawn::Document.new
+      pdf.font_families.update("DejaVu" => {normal: FONT})
+      pdf.fallback_fonts ["DejaVu"]
+      pdf.text (+"Caf\xE9").force_encoding(Encoding::Windows_1252), direction: :auto
+    end
+
+    assert_equal ["Café"], lines.map { _1[1].encode(Encoding::UTF_8) }
+  end
+
+  def test_a_mark_stays_in_a_text_font_without_a_family
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI)
+
+    lines = recorded_lines do
+      pdf = Prawn::Document.new
+      pdf.font_families.update("Kai" => {normal: KAI})
+      pdf.font FONT
+      pdf.fallback_fonts ["Kai"]
+      pdf.text "abc ‏def", direction: :auto
+    end
+
+    assert_equal ["abc def"], lines.map { _1[1] }
+  end
+
+  def test_a_mark_in_a_fallback_font_leaves_its_line_as_high
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI)
+
+    [false, true].each do |native|
+      heights = ["Hello‎ world", "Hello world"].map do |text|
+        pdf = Prawn::Document.new
+        pdf.font_families.update("Kai" => {normal: KAI})
+        pdf.fallback_fonts ["Kai"]
+        box = Prawn::Text::Formatted::Box.new([{text:}], document: pdf, at: [0, 500], width: 300, direction: :auto)
+        box.extend(Gamba::Layout::AutomaticFallback) if native
+        box.render
+        box.height
+      end
+
+      assert_in_delta heights.last, heights.first, 0.01, "native: #{native}"
+    end
+  end
+
+  def test_a_native_table_cell_measures_its_text_without_formatting_characters
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Gamba.document do |document|
+      document.register_font "DejaVu", normal: FONT
+      document.register_font "Inter", normal: INTER
+      document.fallback_fonts "DejaVu"
+      document.prawn.text_direction :auto
+      widths = ["Hello ⁧שלום⁩ world", "Hello שלום world"].map do |text|
+        width = nil
+        document.prawn.font("Inter") { width = Gamba::Layout::AutomaticFallback.width_of(document.prawn, text, {}) }
+        width
+      end
+
+      assert_in_delta widths.last, widths.first, 0.01
+    end
+  end
+
+  def test_width_of_measures_text_without_formatting_characters
+    pdf = Prawn::Document.new
+    pdf.font INTER
+    pdf.text_direction :auto
+
+    [{}, {inline_format: true}].each do |options|
+      assert_in_delta pdf.width_of("Hello world", **options), pdf.width_of("Hello ⁧world⁩‎", **options), 0.01, options.inspect
     end
   end
 

@@ -61,16 +61,22 @@ module Gamba
             @finalized = true
             omit_trailing_whitespace_from_line_width
             @fragments = []
+            formatting_only = nil
             @consumed.each do |hash|
               fragment = Fragment.new(hash[:text], hash.except(:text), @document)
               # Measured as drawn: with direction: :auto, without its directional formatting characters.
               fragment.bidi! if @direction == :auto
               @fragments << fragment
               measure(fragment)
-              @max_line_height = [@max_line_height, fragment.line_height].compact.max
-              @max_descender = [@max_descender, fragment.descender].compact.max
-              @max_ascender = [@max_ascender, fragment.ascender].compact.max
+              # Directional formatting characters alone draw nothing, maybe in a taller fallback font: the line takes
+              # the height of the rest of it.
+              if @direction == :auto && fragment.text.empty? && !fragment.bidi_text.empty?
+                (formatting_only ||= []) << fragment
+              else
+                fit_line_to(fragment)
+              end
             end
+            formatting_only.each { fit_line_to(_1) } if formatting_only&.size == @fragments.size
           end
 
           def format_array=(array)
@@ -196,6 +202,12 @@ module Gamba
           end
 
           private
+
+          def fit_line_to(fragment)
+            @max_line_height = [@max_line_height, fragment.line_height].compact.max
+            @max_descender = [@max_descender, fragment.descender].compact.max
+            @max_ascender = [@max_ascender, fragment.ascender].compact.max
+          end
 
           def load_previous_format_state
             @current_format_state = @consumed.empty? ? {} : @consumed.last.except(:text)

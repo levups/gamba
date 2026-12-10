@@ -283,10 +283,16 @@ module Gamba
             fallback_fonts = [*@fallback_fonts, fragment_font]
 
             font_glyph_pairs = []
+            bidi = @direction == :auto && hash[:text].encoding == ::Encoding::UTF_8
             @document.save_font do
+              own_font = @document.font
               hash[:text].each_char do |character|
-                font = formatting_character_font(font_glyph_pairs.last&.first, [fragment_font, *@fallback_fonts], fragment_font_options) if @direction == :auto && Bidi::FORMATTING_CHARACTERS.match?(character)
-                font_glyph_pairs << [font || font_for_glyph(character, fragment_font, fallback_fonts.dup, fragment_font_options), character]
+                if bidi && Bidi::FORMATTING_CHARACTERS.match?(character)
+                  previous = font_glyph_pairs.empty? ? [] : [font_glyph_pairs.last.first]
+                  candidates = [*previous, fragment_font, *@fallback_fonts].uniq
+                  index = candidates.index { |font| unicode_font?(font, own_font, fragment_font_options) }
+                end
+                font_glyph_pairs << [index ? candidates[index] : font_for_glyph(character, fragment_font, fallback_fonts.dup, fragment_font_options), character]
               end
             end
             font_glyph_pairs.each { |pair| pair[0] = nil if pair[0] == original_font } if hash[:font].nil?
@@ -307,12 +313,14 @@ module Gamba
           end
 
           # With direction: :auto, a directional formatting character steers the order and is never drawn: any
-          # Unicode font holds it, the one before it first. A built-in font cannot encode it.
-          def formatting_character_font(previous, fonts, options)
-            [previous, *fonts].compact.find do |font|
-              @document.font(font, options)
-              @document.font.unicode?
-            end
+          # Unicode font holds it, the one before it first. A built-in font cannot encode it. A nil font is the
+          # text's own, which has no family for another font to follow it by.
+          def unicode_font?(font, own_font, options)
+            return own_font.unicode? if font.nil?
+
+            unicode = false
+            @document.font(font, options) { unicode = @document.font.unicode? }
+            unicode
           end
 
           def font_for_glyph(character, current_font, fallback_fonts, current_font_options = {})
