@@ -137,7 +137,7 @@
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
 - bug: An SVG viewBox holding fewer than four numbers, such as an empty one, raises NoMethodError
-  proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba counts them as 0, a viewBox of zero width, which SVG 1.1 says "disables rendering of the element": the document, a nested svg, a symbol or a marker is skipped with a warning, as prawn-svg does for a viewBox of zeros'
+  proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba ignores such a viewBox on the document, a nested svg, a symbol or a marker, as browsers do and as prawn-svg itself does on a pattern'
   prawn_issue:
   prawn_raises: NoMethodError
   examples:

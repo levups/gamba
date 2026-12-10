@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# A nested <svg> whose viewBox holds three numbers: Gamba skips it with a warning and draws the rest.
+# A nested <svg> whose viewBox holds three numbers: Gamba ignores the viewBox, as browsers do, and draws it all.
 svg <<~SVG, width: bounds.width
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
     <rect x="5" y="5" width="90" height="40" fill="#4a7"/>
