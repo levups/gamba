@@ -114,12 +114,7 @@ class VariableFontTest < Minitest::Test
     pdf = Prawn::Document.new(compress: false) do
       [600, 650.1, 650.12].each { |weight| font(VARIABLE, variations: {wght: weight}) { text "alice" } }
     end.render
-    expanded = Dir.mktmpdir do |directory|
-      File.binwrite(File.join(directory, "in.pdf"), pdf)
-      assert system("qpdf", "--qdf", "--object-streams=disable", File.join(directory, "in.pdf"), File.join(directory, "out.pdf"))
-      File.binread(File.join(directory, "out.pdf"))
-    end
-    names = expanded.scan(%r{/BaseFont /(\w{6}\+[\w.-]+)}).flatten.uniq
+    names = expanded(pdf).scan(%r{/BaseFont /(\w{6}\+[\w.-]+)}).flatten.uniq
 
     assert_equal ["Inter-SemiBold", "Inter_650.1wght", "Inter_650.12wght"], names.map { _1.sub(/\A\w{6}\+/, "") }
     assert_equal 3, names.map { _1[0, 6] }.uniq.size
@@ -131,6 +126,27 @@ class VariableFontTest < Minitest::Test
     assert_equal [33, 33], long_names.map(&:size)
     assert_equal 2, long_names.uniq.size
     assert(long_names.all? { _1.match?(/\ARobotoFlexExtraLongFamil-\h{8}\z/) }, long_names.inspect)
+  end
+
+  # head holds the default's extremes, which a heavier instance's glyphs reach past: the FontBBox of an instance is
+  # that of the glyphs it embeds.
+  def test_an_instances_font_bbox_encloses_its_glyphs
+    default = Gamba::TrueType::File.new(File.binread(VARIABLE))
+    extremes = Array.new(default.glyph_count) { default.default_glyph_data(_1) }.select { _1.bytesize >= 10 }.map { _1.unpack("@2 s>4") }.transpose
+    font = Tempfile.create(["variable", ".ttf"], binmode: true) do |tempfile|
+      tempfile.write(rebuilt_font(head_extremes: [extremes[0].min, extremes[1].min, extremes[2].max, extremes[3].max]))
+      tempfile.close
+      expanded(draw(tempfile.path, variations: {wght: 900}))
+    end
+    font_bbox = font[%r{/FontBBox\s*\[([^\]]*)\]}, 1].split.map(&:to_i)
+
+    instance = Gamba::TrueType::File.new(File.binread(VARIABLE), variations: {wght: 900})
+    scale = 1000.0 / instance.header.units_per_em
+    x_min, y_min, x_max, y_max = TEXT.each_char.map { instance.glyph_data(instance.glyph_by_code[_1.ord]) }.select { _1.bytesize >= 10 }.map { _1.unpack("@2 s>4") }.transpose
+    assert_operator font_bbox[0], :<=, (x_min.min * scale).floor
+    assert_operator font_bbox[1], :<=, (y_min.min * scale).floor
+    assert_operator font_bbox[2], :>=, (x_max.max * scale).floor
+    assert_operator font_bbox[3], :>=, (y_max.max * scale).floor
   end
 
   # é (glyph 22) with its accent (glyph 94) rotated 30°, or placed by matching its point 0 to the e's point 5: the
@@ -411,7 +427,7 @@ class VariableFontTest < Minitest::Test
   end
 
   # The variable fixture with glyphs replaced, tables of its own, or tables left out.
-  def rebuilt_font(glyph_by_index: {}, gvar: nil, name: nil, avar: nil, fvar: nil, hvar: nil, without: [])
+  def rebuilt_font(glyph_by_index: {}, gvar: nil, name: nil, avar: nil, fvar: nil, hvar: nil, head_extremes: nil, without: [])
     bytes = File.binread(VARIABLE)
     file = Gamba::TrueType::File.new(bytes)
     tables = Array.new(bytes.unpack1("@4 n")) { |index| bytes.unpack1("@#{12 + (index * 16)} a4") }.to_h { [_1, file.table(_1)] }
@@ -419,6 +435,7 @@ class VariableFontTest < Minitest::Test
     tables["glyf"] = glyphs.join
     tables["loca"] = glyphs.each_with_object([0]) { |glyph, offsets| offsets << (offsets.last + glyph.bytesize) }.pack("N*")
     tables["head"] = tables["head"].dup.tap { _1[50, 2] = [1].pack("n") }
+    tables["head"][36, 8] = head_extremes.pack("s>4") if head_extremes
     tables["gvar"] = gvar if gvar
     tables["name"] = name if name
     tables["avar"] = avar if avar
@@ -432,6 +449,15 @@ class VariableFontTest < Minitest::Test
       font path, size: 12, **options
       text TEXT
     end.render
+  end
+
+  # The PDF without object streams, its objects readable.
+  def expanded(pdf)
+    Dir.mktmpdir do |directory|
+      File.binwrite(File.join(directory, "in.pdf"), pdf)
+      assert system("qpdf", "--qdf", "--object-streams=disable", File.join(directory, "in.pdf"), File.join(directory, "out.pdf"))
+      File.binread(File.join(directory, "out.pdf"))
+    end
   end
 
   def font_names(pdf)

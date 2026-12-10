@@ -367,8 +367,10 @@ module Gamba
           font_name = :"#{subset_tag_for(program.original_glyphs)}+#{basename.delete("\0")[0, 33]}"
           font_bytes = program.bytes("cmap" => mac_roman_cmap)
           font_file = @document.ref!({Length1: font_bytes.bytesize}, font_bytes)
+          # An instance's glyphs move past the default's extremes, which head keeps: its box is that of those embedded.
+          font_bbox = @ttf.variation_coordinates ? program.extremes.map { _1 * scale_factor }.then { |x_min, y_min, x_max, y_max| [x_min.floor, y_min.floor, x_max.ceil, y_max.ceil] } : bbox
           descriptor = @document.ref!(
-            Type: :FontDescriptor, FontName: font_name, FontBBox: bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
+            Type: :FontDescriptor, FontName: font_name, FontBBox: font_bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
             Ascent: @ascender, Descent: @descender, CapHeight: cap_height, XHeight: x_height, FontFile2: font_file
           )
           first_code, last_code = subset.glyph_by_code.keys.minmax
