@@ -171,6 +171,7 @@ module Gamba
             coverage.each_key { |glyph| substitutions[glyph] ||= (glyph + delta) & 0xFFFF }
           when 2
             count = table.unpack1("@#{subtable + 4} n")
+            spend(count)
             substitutes = table.unpack("@#{subtable + 6} n#{count}")
             raise Error, "Malformed font: a single substitution lists fewer glyphs than it covers" if substitutes.compact.size < count || coverage.each_value.any? { _1 >= count }
 

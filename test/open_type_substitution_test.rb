@@ -167,6 +167,16 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
   end
 
+  # 3,600 extension lookups sharing one subtable of 65,535 substitutes that covers a single glyph.
+  def test_lookups_sharing_one_long_substitute_list_raise_at_once
+    count = 3600
+    shared = single_format2(glyphs: [1], substitutes: Array.new(0xFFFF, 5))
+    lookups = Array.new(count) { |index| [7, [[1, 1, (16 * (count - index)) - 8].pack("n2 N")]] }
+    table = gsub({"smcp" => [*0...count]}, lookups) + shared
+
+    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
+  end
+
   def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
     offsets = Array.new(200, 2 + (2 * 200))
     long_ligature = [1, 8, 1, 14].pack("n*") + coverage([1]) + [200, *offsets].pack("n*") + [9, 0xFFFF, *Array.new(0xFFFE, 2)].pack("n*")
