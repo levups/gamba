@@ -221,6 +221,31 @@ class HostileInputTest < Minitest::Test
     assert_equal [[:bold]], fragments.map { _1[:styles] }.uniq
   end
 
+  def test_text_its_encoding_cannot_read_raises_an_error_naming_the_bytes
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    truncated = "caf\xC3 alice"
+    calls = {
+      text: -> { _1.text truncated },
+      text_box: -> { _1.text_box truncated, at: [0, 700], width: 100 },
+      formatted_text: -> { _1.formatted_text [{text: "alice "}, {text: truncated}] },
+      draw_text: -> { _1.draw_text truncated, at: [0, 0] },
+      width_of: -> { _1.width_of truncated },
+      inline_format: -> { _1.text "<b>#{truncated}</b>", inline_format: true }
+    }
+    calls.each do |name, call|
+      [FONT, "Helvetica"].each do |font|
+        error = assert_raises(Prawn::Errors::IncompatibleStringEncoding, "#{name} in #{font}") do
+          Prawn::Document.new.tap { _1.font font }.then(&call)
+        end
+        next if font == "Helvetica" && name != :inline_format
+
+        assert_equal 'Your document includes text that is not valid UTF-8: "\xC3" is not a character in it. ' \
+          "Fix the encoding where the text comes from, or remove such bytes with String#scrub.", error.message, "#{name} in #{font}"
+      end
+    end
+  end
+
   def test_an_encrypted_identifier_tells_nothing_without_the_password
     invoice = lambda do |amount, password|
       Prawn::Document.new { text "Amount due: #{amount} EUR" }.tap { _1.encrypt_document(user_password: password) }.render

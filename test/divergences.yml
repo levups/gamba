@@ -158,6 +158,10 @@
   proof: 'ISO 32000-1 §7.9.4: a date string ends with the offset from UT as O HH '' mm, "mm shall be the absolute value of the offset from UT in minutes"; Prawn chops the minutes of %z and writes ''00'''
   prawn_issue:
   examples: []
+- bug: Text holding bytes its encoding cannot read, such as truncated UTF-8, raises ArgumentError in a TrueType font or with inline formatting
+  proof: 'Prawn documents Prawn::Errors::IncompatibleStringEncoding as "raised when [...] the user attempts to add text that isn''t compatible with UTF-8 to their document", and its built-in fonts raise it for such text; Prawn::Fonts::TTF#normalize_encoding encodes UTF-8 into UTF-8, which Ruby does without checking the bytes, so they reach String#scan, and the inline format parser hands them to String#gsub first. Gamba raises IncompatibleStringEncoding naming the first bytes it cannot read, in every font; the error is raised and no PDF written, so no example renders it'
+  prawn_issue:
+  examples: []
 - bug: Wrapped text with a positive character spacing runs past the right edge of its box, or past the left one aligned right
   proof: 'ISO 32000-1 §9.3.2 adds the character spacing to the displacement of every glyph, the last one of a word too, and Prawn documents :width as the width of the box its text is wrapped in; Prawn::Text::Formatted::LineWrap measures a line word by word with width_of, which counts the spacing between the glyphs of a word only, so each word on a line is a spacing short and a line takes words that do not fit. Gamba counts a positive spacing after each word before the next one of the same fragment, and none after a soft hyphen dropped within the line; a negative one only breaks lines a little early, inside the box, and stays as in Prawn'
   prawn_issue:

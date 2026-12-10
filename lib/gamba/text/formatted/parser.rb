@@ -28,6 +28,8 @@ module Gamba
           SUFFIX_BY_STYLE = PREFIX_BY_STYLE.transform_values { _1.sub("<", "</") }.freeze
 
           def self.format(string, *_arguments)
+            raise Errors.invalid_text(string) unless string.valid_encoding?
+
             array_from_tokens(tokens(string.gsub(%r{<br\s*/?>}, "\n")))
           end
 

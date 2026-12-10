@@ -57,6 +57,22 @@ class NativeDocumentTest < Minitest::Test
     assert_includes invalid.message, "Windows-1252"
   end
 
+  def test_text_its_encoding_cannot_read_raises_naming_the_box
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    laid_out, parsed = [{}, {inline_format: true}].map do |options|
+      assert_raises(Prawn::Errors::IncompatibleStringEncoding) do
+        Gamba.document.tap { |document|
+          document.register_font "DejaVu", normal: FONT
+          document.text "caf\xC3 alice", font: "DejaVu", **options
+        }.to_s
+      end
+    end
+
+    assert_match(/\Athe text "caf. alice": Your document includes text that is not valid UTF-8: "\\xC3"/, laid_out.message)
+    assert_match(/\AYour document includes text that is not valid UTF-8: "\\xC3"/, parsed.message)
+  end
+
   def test_text_in_another_encoding_is_checked_as_unicode
     skip CORPUS_MISSING_MESSAGE unless File.exist?(LATIN_FONT)
 

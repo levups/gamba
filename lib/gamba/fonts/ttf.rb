@@ -67,6 +67,8 @@ module Gamba
         # One pass over the characters, adding each kerning offset before the character it precedes: the same
         # sums, in the same order, as measuring the runs of #kern.
         def compute_width_of(string, options = {})
+          # measured_string hands UTF-8 over unchecked; widths are cached, so this runs once per string.
+          raise Errors.invalid_text(string) unless string.valid_encoding?
           return shaped_width_of(string, options) if @layout
 
           scale = (options[:size] || size) / 1000.0
@@ -162,11 +164,17 @@ module Gamba
         end
 
         def normalize_encoding(text)
-          text.encode(::Encoding::UTF_8)
-        rescue
-          raise Errors::IncompatibleStringEncoding,
-            "Encoding #{text.encoding} can not be transparently converted to UTF-8. " \
-            "Please ensure the encoding of the string you are attempting to use is set correctly"
+          utf8 = begin
+            text.encode(::Encoding::UTF_8)
+          rescue
+            raise Errors::IncompatibleStringEncoding,
+              "Encoding #{text.encoding} can not be transparently converted to UTF-8. " \
+              "Please ensure the encoding of the string you are attempting to use is set correctly"
+          end
+          # Encoding UTF-8 into UTF-8 copies the bytes as they are, valid or not.
+          raise Errors.invalid_text(utf8) unless utf8.valid_encoding?
+
+          utf8
         end
 
         def to_utf8(text)
