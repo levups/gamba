@@ -136,7 +136,7 @@ module Gamba
       # A patched to_s, or a Prawn::View or a delegator, which forward public methods only: the whole file, as before.
       if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !prawn.respond_to?(:render_to, true)
         destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
-      elsif destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:write) && !destination.respond_to?(:to_path))
+      elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || !destination.respond_to?(:to_path))
         prawn.__send__(:render_to, destination)
       else
         prawn.__send__(:render_to_file, File.path(destination))

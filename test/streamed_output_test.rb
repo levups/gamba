@@ -157,6 +157,20 @@ class StreamedOutputTest < Minitest::Test
     [reader, writer].compact.each { _1.close unless _1.closed? }
   end
 
+  # An upload answers to_io and to_path but not write: it is written by its name, as before.
+  def test_an_io_wrapper_without_write_is_written_by_its_name
+    upload_class = Struct.new(:tempfile) do
+      def to_io = tempfile.to_io
+
+      def to_path = tempfile.path
+    end
+    Tempfile.create(["upload", ".pdf"]) do |tempfile|
+      Gamba.document { |document| document.text "Hello" }.write(upload_class.new(tempfile))
+
+      assert_equal Gamba.document { |document| document.text "Hello" }.to_s, File.binread(tempfile.path)
+    end
+  end
+
   def test_render_file_returns_the_size_written
     Dir.mktmpdir do |directory|
       path = File.join(directory, "hello.pdf")
@@ -251,7 +265,9 @@ class StreamedOutputTest < Minitest::Test
     end
     reader, writer = IO.pipe
     assert_raises(TypeError) { Gamba.document { |document| document.text "Hello" }.write(writer.fileno) }
+    assert_raises(TypeError) { Prawn::Document.new { text "Hello" }.render_file(writer.fileno) }
     refute writer.closed?
+    assert_equal 1, writer.write("x")
   ensure
     [reader, writer].compact.each(&:close)
   end

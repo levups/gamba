@@ -279,8 +279,10 @@ module Gamba
         io
       end
 
-      # render_file, and Gamba::Document#write to a file name, which a render_file of a subclass does not change.
+      # render_file, and Gamba::Document#write to a file name, which a render_file of a subclass does not change. A
+      # descriptor is no name: File.open would write it, then close it behind its IO.
       def render_to_file(filename)
+        filename = File.path(filename)
         output = file_output
         File.open(filename, "wb") { write_output(output, _1) }
       end
