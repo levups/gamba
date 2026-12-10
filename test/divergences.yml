@@ -162,6 +162,15 @@
   proof: 'Prawn documents Prawn::Errors::IncompatibleStringEncoding as "raised when [...] the user attempts to add text that isn''t compatible with UTF-8 to their document", and its built-in fonts raise it for such text; Prawn::Fonts::TTF#normalize_encoding encodes UTF-8 into UTF-8, which Ruby does without checking the bytes, so they reach String#scan, and the inline format parser and the paragraph splitter of indent_paragraphs hand them to String#gsub and String#scan first. Gamba raises IncompatibleStringEncoding naming the first bytes it cannot read, in every font; the error is raised and no PDF written, so no example renders it'
   prawn_issue:
   examples: []
+- bug: The line a text box cannot hold goes back to the text for the next box without its soft hyphens and zero-width spaces, and right to left text reversed
+  proof: 'Prawn documents a text box as returning "Any text that did not print under the current settings", and its manual''s line wrapping chapter says "Soft hyphens can be used to indicate where words can be hyphenated" and the zero width space "serves to mark word boundaries"; Prawn::Text::Formatted::Arranger#repack_unretrieved gives back each fragment of that line as drawn, the breaks inside it dropped and right to left text reversed, which the next box then breaks between any two letters, or reverses back. Gamba gives back the text as it was given'
+  prawn_issue:
+  examples:
+    - text_box_excess_keeps_soft_hyphens
+  differences:
+    - 'page 1: glyph 14 is ["-", "Helvetica", 12.0, 83.89, 84.62] instead of ["n", "Helvetica", 12.0, 83.89, 84.62]'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
 - bug: Wrapped text with a positive character spacing runs past the right edge of its box, or past the left one aligned right
   proof: 'ISO 32000-1 §9.3.2 adds the character spacing to the displacement of every glyph, the last one of a word too, and Prawn documents :width as the width of the box its text is wrapped in; Prawn::Text::Formatted::LineWrap measures a line word by word with width_of, which counts the spacing between the glyphs of a word only, so each word on a line is a spacing short and a line takes words that do not fit. Gamba counts a positive spacing after each word before the next one of the same fragment, and none after a soft hyphen dropped within the line; a negative one only breaks lines a little early, inside the box, and stays as in Prawn'
   prawn_issue:
