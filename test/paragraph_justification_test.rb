@@ -83,6 +83,41 @@ class ParagraphJustificationTest < Minitest::Test
     assert_equal lines_of(one_box.render).flatten, lines_of(chained.render).flatten.grep_v(/Bob|door/)
   end
 
+  def test_a_box_shrunk_to_fit_in_between_leaves_the_plan_of_the_rest
+    spans = [{text: "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 4, size: 3}, {text: ALICE * 2}]
+    options = {at: [0, 700], width: 200, align: :justify, justify: :paragraph}
+    one_box = Prawn::Document.new { formatted_text_box spans, height: 5000, **options }
+    chained = Prawn::Document.new do
+      rest = formatted_text_box spans, height: 40, **options
+      formatted_text_box [{text: "Bob opened the door. " * 40}], height: 20, overflow: :shrink_to_fit, **options, at: [250, 700]
+      start_new_page
+      formatted_text_box rest, height: 5000, **options
+    end
+
+    assert_equal lines_of(one_box.render).flatten, lines_of(chained.render).flatten.grep_v(/Bob|door/)
+  end
+
+  def test_an_inline_formatted_paragraph_breaks_across_pages_as_on_one
+    words = "Alice opened #{"x" * 60} and then #{ALICE * 3}".split.each_with_index.map { |word, index| index.even? ? "<b>#{word}</b>" : "<i>#{word}</i>" }
+    text = words.join(" ")
+    tall = lines_of(Prawn::Document.new(page_size: [300, 8000], margin: 50) { text text, align: :justify, justify: :paragraph, inline_format: true }.render)
+    [200, 270, 300].each do |height|
+      paged = lines_of(Prawn::Document.new(page_size: [300, height], margin: 50) { text text, align: :justify, justify: :paragraph, inline_format: true }.render)
+
+      assert_equal tall.flatten, paged.flatten, height
+    end
+  end
+
+  def test_a_box_widening_line_by_line_stretches_no_line_past_it
+    Prawn::Text::Formatted::Box.extensions << Module.new { def available_width = 80 + height * 2 }
+    pdf = Prawn::Document.new
+    pdf.formatted_text_box [{text: "#{ALICE[/\A.*?in it/]}."}], at: [0, 700], width: 300, height: 300, align: :justify, justify: :paragraph
+
+    assert_operator pdf_word_spacings(pdf.render).max, :<, 60
+  ensure
+    Prawn::Text::Formatted::Box.extensions.clear
+  end
+
   def test_the_rest_a_text_box_gives_back_breaks_as_in_one_box
     text = "Alice opened #{"x" * 80} and then #{ALICE * 3}"
     options = {at: [0, 7900], width: 200, align: :justify, justify: :paragraph}

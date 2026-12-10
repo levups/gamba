@@ -80,7 +80,10 @@ module Gamba
                 Paragraph.lines(document: @document, arranger: @arranger, fragments: paragraph, width: available_width, kerning: @kerning, hyphenated: !@hyphenation.nil?) || []
               @paragraph_consumed = 0
               @paragraph_length = visible_length(paragraph)
+              @planned_width = available_width
             end
+            # A box whose width changes from line to line, as an extension may make it, wraps the rest line by line.
+            @planned_lines.clear unless available_width == @planned_width
             line_end, width = @planned_lines.first
             [line_end - @paragraph_consumed, width] if line_end
           end
@@ -94,17 +97,20 @@ module Gamba
 
           # A paragraph the box ran out of room for goes on in the next box, on the next page: that box takes the rest of
           # the plan when it is given the rest of the paragraph, rather than measure it all again on every page. The
-          # rest starts past the printed lines by the white space the line that did not fit dropped at its start. The
-          # last few plans are kept: boxes in between, or a box wrapped first to be aligned, may keep their own.
+          # rest starts past the printed lines by the white space the line that did not fit dropped at its start. Only a
+          # box that draws keeps its plan, not one measured or tried at another size, and the last few are kept, for
+          # boxes drawn in between.
           def keep_paragraph_plan
             # An empty plan is kept too: a paragraph wrapped line by line goes on so, and a last line needs none.
-            return if @planned_lines.nil? || @arranger.finished?
+            return if !@inked || @planned_lines.nil? || @arranger.finished?
 
             paragraph = unconsumed_paragraph
             rest_start = @paragraph_length - visible_length(paragraph)
+            key = paragraph_plan_key(paragraph)
             kept_plans = @document.send(:kept_paragraph_plans)
+            kept_plans.delete(key)
             kept_plans.delete(kept_plans.first.first) if kept_plans.size >= KEPT_PARAGRAPH_PLANS
-            kept_plans[paragraph_plan_key(paragraph)] = @planned_lines.map { |line_end, width| [line_end - rest_start, width] }
+            kept_plans[key] = @planned_lines.map { |line_end, width| [line_end - rest_start, width] }
           end
 
           def unconsumed_paragraph
@@ -124,7 +130,8 @@ module Gamba
           # hyphenates again the line this one gave back whole, in runs of the same measured formats, however the
           # fragments split it (Prawn's text_box gives back its rest as one string).
           def paragraph_plan_key(paragraph)
-            fragments = paragraph.chunk_while { _1.slice(*MEASURED_FORMATS) == _2.slice(*MEASURED_FORMATS) }.map do |run|
+            # An empty fragment, all white space a line dropped, is given back but never wrapped again.
+            fragments = paragraph.reject { _1[:text].empty? }.chunk_while { _1.slice(*MEASURED_FORMATS) == _2.slice(*MEASURED_FORMATS) }.map do |run|
               text = run.map { _1[:text] }.join
               soft_hyphen = LineWrap::BREAKS_BY_ENCODING[text.encoding].soft_hyphen
               [run.first.slice(*MEASURED_FORMATS), soft_hyphen ? text.delete(soft_hyphen) : text]

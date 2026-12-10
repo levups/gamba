@@ -136,17 +136,26 @@ module Gamba
               elsif @hyphenated
                 fits = syllable_fits?(segment, breaks)
               else
-                segment_width = (segment == breaks.zero_width_space) ? 0 : width_of(segment)
-                @fit_width = @accumulated_width + segment_width
-                if (fits = @fit_width <= @width && !(@word_width_limit && segment_width > @word_width_limit))
+                segment_width = if segment == breaks.zero_width_space
+                  0
+                elsif @width_by_string
+                  width_of(segment)
+                else
+                  @document.width_of(segment, @width_options)
+                end
+                fit_width = @accumulated_width + segment_width
+                if (fits = fit_width <= @width && !(@word_width_limit && segment_width > @word_width_limit))
                   @accumulated_width += segment_width
                   @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
                 end
+                @fit_width = fit_width if @segments
               end
               if fits
                 @fragment_output << segment
-                @consumed_length += visible_segment_length(segment, breaks) if @counted
-                @segments&.push([segment, @consumed_length, @fit_width, @accumulated_width])
+                if @counted
+                  @consumed_length += visible_segment_length(segment, breaks)
+                  @segments&.push([segment, @consumed_length, @fit_width, @accumulated_width])
+                end
               else
                 @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
                 end_of_the_line_reached(segment)
