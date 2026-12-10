@@ -120,10 +120,11 @@ module Gamba
       PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g")
     end
 
-    # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise.
+    # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise. PDFDocEncoding reads the control
+    # characters 0x18-0x1F as accents.
     def field_text(text)
       text = text.to_s
-      return PDF::Core::LiteralString.new(text) if text.ascii_only?
+      return PDF::Core::LiteralString.new(text) if text.ascii_only? && !text.match?(/[\x18-\x1F]/)
 
       PDF::Core::ByteString.new("\xFE\xFF".b + text.encode(::Encoding::UTF_16BE).b)
     end

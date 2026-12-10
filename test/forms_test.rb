@@ -91,6 +91,17 @@ class FormsTest < Minitest::Test
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.fill(form, "name" => "Ελένη") }
   end
 
+  # A control character PDFDocEncoding reads as an accent is written in UTF-16, so the name or option reads back as given.
+  def test_a_field_named_with_a_control_character_is_filled_by_its_name
+    form = Prawn::Document.new do
+      text_field "a\u0018b", at: [0, 700], width: 100, height: 20
+      choice_field "colour", at: [0, 650], width: 100, height: 20, options: ["x\u0019y", "Red"]
+    end.render
+    filled = Gamba.fill(form, "a\u0018b" => "alice", "colour" => "x\u0019y")
+
+    assert_equal({"a\u0018b" => "u:alice", "colour" => "u:x\u0019y"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
   # Names in PDFDocEncoding read as they mean, and so do names whose UTF-8 does not decode; the bytes it leaves
   # undefined keep two names apart.
   def test_fill_reads_field_names_in_pdf_doc_encoding
