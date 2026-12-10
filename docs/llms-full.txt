@@ -1468,7 +1468,7 @@ A document written with Gamba’s own API. The block receives the document, so y
 
 Options
 
-`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `output_intent`
+`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `debug` `output_intent`
 
 ```ruby
 Gamba.document(page_size: [360, 90], margin: 18) do |document|
@@ -1480,7 +1480,7 @@ end
 
 `write` renders the document into a path or an IO; `to_s` returns the bytes of the PDF. [More in the guide](https://levups.github.io/gamba/guide.html#output).
 
-#### `pdf.gamba { |document| … }`
+#### `pdf.gamba(debug: …) { |document| … }`
 
 In a Prawn document, a block of the native API at the cursor: the block receives a `Gamba::Document` drawing on this one, and the cursor is left below what it drew. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
 
@@ -1532,7 +1532,7 @@ A paragraph: a String, or spans, each a String or a Hash of its text and the att
 
 Attributes
 
-`font` `size` `weight` `italic` `color` `align` `leading` `line_height` `inline_format` `wrap` `widows` `orphans` `keep_with_next` `role` `lang` `overflow` `min_size` `hyphenate` `trim`
+`font` `size` `weight` `italic` `color` `align` `justify` `leading` `line_height` `inline_format` `wrap` `widows` `orphans` `keep_with_next` `role` `lang` `overflow` `min_size` `hyphenate` `trim`
 
 Span attributes
 
@@ -1549,7 +1549,7 @@ Text attributes under a name, which `style:` then gives a text. The `:default` s
 
 Attributes
 
-`font` `size` `weight` `italic` `color` `align` `leading` `line_height` `inline_format` `wrap` `widows` `orphans` `keep_with_next` `role` `lang` `overflow` `min_size` `hyphenate` `trim`
+`font` `size` `weight` `italic` `color` `align` `justify` `leading` `line_height` `inline_format` `wrap` `widows` `orphans` `keep_with_next` `role` `lang` `overflow` `min_size` `hyphenate` `trim`
 
 ```ruby
 document.style :default, size: 10, color: "333333"

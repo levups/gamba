@@ -57,7 +57,7 @@
         <h3 class="reference-signature"><code>Gamba.document(**options) { |document| … }</code></h3>
         <p>A document written with Gamba’s own API. The block receives the document, so your own methods and instance variables stay in reach; options are keywords, and an unknown one raises an <code>ArgumentError</code> that lists the accepted ones. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
-          <dt>Options</dt><dd><code>page_size</code> <code>page_layout</code> <code>margin</code> <code>left_margin</code> <code>right_margin</code> <code>top_margin</code> <code>bottom_margin</code> <code>background</code> <code>info</code> <code>print_scaling</code> <code>pdf_a</code> <code>pdf</code> <code>lang</code> <code>background_pdf</code> <code>background_pdf_page</code> <code>watermark</code> <code>bleed</code> <code>crop_marks</code> <code>fallback_fonts</code> <code>output_intent</code></dd>
+          <dt>Options</dt><dd><code>page_size</code> <code>page_layout</code> <code>margin</code> <code>left_margin</code> <code>right_margin</code> <code>top_margin</code> <code>bottom_margin</code> <code>background</code> <code>info</code> <code>print_scaling</code> <code>pdf_a</code> <code>pdf</code> <code>lang</code> <code>background_pdf</code> <code>background_pdf_page</code> <code>watermark</code> <code>bleed</code> <code>crop_marks</code> <code>fallback_fonts</code> <code>debug</code> <code>output_intent</code></dd>
         </dl>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="no">Gamba</span><span class="p">.</span><span class="nf">document</span><span class="p">(</span><span class="ss">page_size: </span><span class="p">[</span><span class="mi">360</span><span class="p">,</span> <span class="mi">90</span><span class="p">],</span> <span class="ss">margin: </span><span class="mi">18</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">document</span><span class="o">|</span>
@@ -71,7 +71,7 @@
         <p><code>write</code> renders the document into a path or an IO; <code>to_s</code> returns the bytes of the PDF. <a href="guide.html#output">More in the guide</a>.</p>
       </article>
       <article id="gamba-block" class="reference-entry">
-        <h3 class="reference-signature"><code>pdf.gamba { |document| … }</code></h3>
+        <h3 class="reference-signature"><code>pdf.gamba(debug: …) { |document| … }</code></h3>
         <p>In a Prawn document, a block of the native API at the cursor: the block receives a <code>Gamba::Document</code> drawing on this one, and the cursor is left below what it drew. <a href="guide.html#from-prawn">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="no">Prawn</span><span class="o">::</span><span class="no">Document</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="ss">page_size: </span><span class="p">[</span><span class="mi">360</span><span class="p">,</span> <span class="mi">110</span><span class="p">],</span> <span class="ss">margin: </span><span class="mi">18</span><span class="p">)</span> <span class="k">do</span>
@@ -122,7 +122,7 @@
         <h3 class="reference-signature"><code>document.text(content, style: …, **attributes)</code><br><code>container.text(content, style: …, width: …, grow: …, **attributes)</code></h3>
         <p>A paragraph: a String, or spans, each a String or a Hash of its text and the attributes it changes. In a row, <code>width</code> and <code>grow</code> share the row’s width; <code>width: :fit</code> is as wide as the text unwrapped. <a href="guide.html#native">More in the guide</a>.</p>
         <dl class="reference-options">
-          <dt>Attributes</dt><dd><code>font</code> <code>size</code> <code>weight</code> <code>italic</code> <code>color</code> <code>align</code> <code>leading</code> <code>line_height</code> <code>inline_format</code> <code>wrap</code> <code>widows</code> <code>orphans</code> <code>keep_with_next</code> <code>role</code> <code>lang</code> <code>overflow</code> <code>min_size</code> <code>hyphenate</code> <code>trim</code></dd>
+          <dt>Attributes</dt><dd><code>font</code> <code>size</code> <code>weight</code> <code>italic</code> <code>color</code> <code>align</code> <code>justify</code> <code>leading</code> <code>line_height</code> <code>inline_format</code> <code>wrap</code> <code>widows</code> <code>orphans</code> <code>keep_with_next</code> <code>role</code> <code>lang</code> <code>overflow</code> <code>min_size</code> <code>hyphenate</code> <code>trim</code></dd>
           <dt>Span attributes</dt><dd><code>text</code> <code>font</code> <code>size</code> <code>weight</code> <code>italic</code> <code>color</code> <code>link</code> <code>underline</code></dd>
         </dl>
         <div class="reference-example">
@@ -135,7 +135,7 @@
         <h3 class="reference-signature"><code>document.style(name, **attributes)</code></h3>
         <p>Text attributes under a name, which <code>style:</code> then gives a text. The <code>:default</code> style applies to every text, and what a call passes wins over its style.</p>
         <dl class="reference-options">
-          <dt>Attributes</dt><dd><code>font</code> <code>size</code> <code>weight</code> <code>italic</code> <code>color</code> <code>align</code> <code>leading</code> <code>line_height</code> <code>inline_format</code> <code>wrap</code> <code>widows</code> <code>orphans</code> <code>keep_with_next</code> <code>role</code> <code>lang</code> <code>overflow</code> <code>min_size</code> <code>hyphenate</code> <code>trim</code></dd>
+          <dt>Attributes</dt><dd><code>font</code> <code>size</code> <code>weight</code> <code>italic</code> <code>color</code> <code>align</code> <code>justify</code> <code>leading</code> <code>line_height</code> <code>inline_format</code> <code>wrap</code> <code>widows</code> <code>orphans</code> <code>keep_with_next</code> <code>role</code> <code>lang</code> <code>overflow</code> <code>min_size</code> <code>hyphenate</code> <code>trim</code></dd>
         </dl>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">style</span> <span class="ss">:default</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">10</span><span class="p">,</span> <span class="ss">color: </span><span class="s2">"333333"</span>
