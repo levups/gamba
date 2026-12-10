@@ -128,6 +128,13 @@ Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per 
 font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
+A variable font embeds as the static font of the position asked, by its axes or by the name of an instance:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
+```
+
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
 `document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
 

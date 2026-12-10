@@ -205,7 +205,12 @@ module Gamba
         end
 
         def read_ttf_file
-          Gamba::TrueType::File.open(@name)
+          Gamba::TrueType::File.open(@name, **variation_options)
+        end
+
+        # A variable font's position: variations: (axis tags and values) and instance: (a named instance's name).
+        def variation_options
+          @options.slice(:variations, :instance)
         end
 
         attr_reader :cmap
@@ -363,8 +368,10 @@ module Gamba
           font_name = :"#{subset_tag_for(program.original_glyphs)}+#{basename.delete("\0")[0, 33]}"
           font_bytes = program.bytes("cmap" => mac_roman_cmap)
           font_file = @document.ref!({Length1: font_bytes.bytesize}, font_bytes)
+          # An instance's glyphs move past the default's extremes, which head keeps: its box is that of those embedded.
+          font_bbox = @ttf.variation_coordinates ? program.extremes.map { _1 * scale_factor }.then { |x_min, y_min, x_max, y_max| [x_min.floor, y_min.floor, x_max.ceil, y_max.ceil] } : bbox
           descriptor = @document.ref!(
-            Type: :FontDescriptor, FontName: font_name, FontBBox: bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
+            Type: :FontDescriptor, FontName: font_name, FontBBox: font_bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
             Ascent: @ascender, Descent: @descender, CapHeight: cap_height, XHeight: x_height, FontFile2: font_file
           )
           first_code, last_code = subset.glyph_by_code.keys.minmax
@@ -379,7 +386,8 @@ module Gamba
 
         # Six capital letters derived from the glyphs kept, as ISO 32000-1 §9.6.4 asks of a subset's name.
         def subset_tag_for(glyphs)
-          tag = Digest::MD5.digest(glyphs.pack("n*")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
+          # Two instances of one variable font, drawing the same glyphs, still need different tags (ISO 32000-1 §9.6.4).
+          tag = Digest::MD5.digest(glyphs.pack("n*") + (@ttf.variation_coordinates&.to_a&.inspect || "")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
           # MuPDF takes a font named DF… or DLC… for a DynaLab one and forces its hinting, which moves its glyphs.
           tag.start_with?("DF", "DLC") ? tag.chars.rotate.join : tag
         end
@@ -399,7 +407,7 @@ module Gamba
 
         def read_ttf_file
           index = @options[:font].is_a?(Numeric) ? @options[:font] : self.class.font_names(@name).index(@options[:font]) || 0
-          Gamba::TrueType::File.open(@name, index:)
+          Gamba::TrueType::File.open(@name, index:, **variation_options)
         end
       end
 
@@ -407,7 +415,7 @@ module Gamba
         private
 
         def read_ttf_file
-          Gamba::TrueType::File.open(@name, index: @options[:font] || 0, resource: true)
+          Gamba::TrueType::File.open(@name, index: @options[:font] || 0, resource: true, **variation_options)
         end
       end
     end
