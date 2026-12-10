@@ -13,6 +13,9 @@ module Gamba
           Breaks = Data.define(:soft_hyphen, :zero_width_space, :scan_pattern, :word_division_pattern, :ends_with_break_pattern,
             :last_word_pattern, :begins_with_break_pattern, :white_space_pattern)
 
+          # Far below what any reader can see, far above floating point rounding.
+          SPACED_WIDTH_TOLERANCE_POINTS = 0.000001
+
           BREAKS_BY_ENCODING = Hash.new do |cache, encoding|
             cache[encoding] = breaks_for(encoding)
           end
@@ -124,6 +127,17 @@ module Gamba
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
             # A paragraph measured whole meets the same words and spaces again and again, in this fragment's font.
             @width_by_string = {} if @segments
+            character_spacing = counted_character_spacing
+            # Character spacing follows every glyph, the last one of a word too, but a word measured alone counts it
+            # only between its own glyphs: the spacing after the last glyph goes before the next word. Not before the
+            # next fragment, drawn where the widths of those before it end, without that spacing.
+            @spacing_after_line = 0
+            # Measured word by word, spaced text sums to a hair more than its own width_of: a line that wide still fits,
+            # unspaced fragments after it too.
+            @fit_width = @width + SPACED_WIDTH_TOLERANCE_POINTS unless character_spacing.zero?
+            zero_width_space = breaks.zero_width_space
+            # A zero-width space is never drawn, so no spacing follows it: white space holding one is measured without it.
+            without_zero_width_spaces = zero_width_space && !character_spacing.zero?
             if @hyphenated
               @word_start_width = @accumulated_width
               @word_prefix = +""
@@ -131,30 +145,49 @@ module Gamba
             # Words are read one at a time: a line stops long before the end of its paragraph.
             scanner = StringScanner.new(fragment)
             while (segment = scanner.scan(breaks.scan_pattern))
+              # The spacing measured before the segment, which it leaves behind when it starts a line.
+              if @segments
+                leading_spacing = if !@hyphenated
+                  @spacing_after_line
+                elsif @word_prefix.empty?
+                  @word_start_width - @accumulated_width
+                else
+                  character_spacing
+                end
+              end
               if @planned_length && past_planned_break?(segment, breaks)
                 fits = false
               elsif @hyphenated
-                fits = syllable_fits?(segment, breaks)
+                fits = syllable_fits?(segment, breaks, character_spacing, without_zero_width_spaces)
               else
-                segment_width = if segment == breaks.zero_width_space
-                  0
-                elsif @width_by_string
-                  width_of(segment)
+                measured = (without_zero_width_spaces && segment.include?(zero_width_space)) ? segment.delete(zero_width_space) : segment
+                if segment == zero_width_space || measured.empty?
+                  fits = @accumulated_width <= @fit_width
+                  @segment_end_width = @accumulated_width if @segments
                 else
-                  @document.width_of(segment, @width_options)
+                  measured_width = @width_by_string ? width_of(measured) : @document.width_of(measured, @width_options)
+                  segment_width = measured_width + @spacing_after_line
+                  segment_end_width = @accumulated_width + segment_width
+                  @segment_end_width = segment_end_width if @segments
+                  # Measuring a paragraph, a word wider than a line stops it: it would start its own line, after no spacing.
+                  if (fits = segment_end_width <= @fit_width && !(@word_width_limit && measured_width > @word_width_limit))
+                    @accumulated_width += segment_width
+                    if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
+                      # A soft hyphen is dropped within a line, and the spacing after it; alone, it adds nothing.
+                      lone_soft_hyphen = segment == breaks.soft_hyphen
+                      @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) + (lone_soft_hyphen ? @spacing_after_line : character_spacing)
+                      @spacing_after_line = character_spacing unless lone_soft_hyphen
+                    else
+                      @spacing_after_line = character_spacing
+                    end
+                  end
                 end
-                fit_width = @accumulated_width + segment_width
-                if (fits = fit_width <= @width && !(@word_width_limit && segment_width > @word_width_limit))
-                  @accumulated_width += segment_width
-                  @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
-                end
-                @fit_width = fit_width if @segments
               end
               if fits
                 @fragment_output << segment
                 if @counted
                   @consumed_length += visible_segment_length(segment, breaks)
-                  @segments&.push([segment, @consumed_length, @fit_width, @accumulated_width])
+                  @segments&.push([segment, @consumed_length, @segment_end_width, @accumulated_width, !character_spacing.zero?, leading_spacing])
                 end
               else
                 @line_contains_more_than_one_word = false if @accumulated_width.zero? && @line_contains_more_than_one_word
@@ -169,25 +202,30 @@ module Gamba
 
           # Text a box hyphenates: kerning joins the syllables a soft hyphen ends, so each is measured with those of
           # its word before it, and with its hyphen for the line to end there. Measured alone, they let lines overflow.
-          def syllable_fits?(segment, breaks)
-            @fit_width = @accumulated_width
-            return @accumulated_width <= @width if segment == breaks.zero_width_space
-
+          def syllable_fits?(segment, breaks, character_spacing, without_zero_width_spaces)
+            zero_width_space = breaks.zero_width_space
             word = @word_prefix + segment
-            word_width = width_of(word)
+            measured = (without_zero_width_spaces && word.include?(zero_width_space)) ? word.delete(zero_width_space) : word
+            if segment == zero_width_space || measured.empty?
+              @segment_end_width = @accumulated_width
+              return @accumulated_width <= @fit_width
+            end
+
+            word_width = width_of(measured)
             if @word_width_limit && word_width > @word_width_limit
               # Measuring a paragraph: a word wider than a line breaks at one of its soft hyphens all the same, so it
               # is measured again from the last one, which also keeps the words measured no longer than a line.
               return false if @word_prefix.empty?
 
-              @word_start_width = @accumulated_width
+              @word_start_width = @accumulated_width + character_spacing
               @word_prefix = +""
               word = segment
-              word_width = width_of(word)
+              measured = (without_zero_width_spaces && word.include?(zero_width_space)) ? word.delete(zero_width_space) : word
+              word_width = width_of(measured)
               return false if word_width > @word_width_limit
             end
-            @fit_width = @word_start_width + word_width
-            return false unless @fit_width <= @width
+            @segment_end_width = @word_start_width + word_width
+            return false unless @segment_end_width <= @fit_width
 
             soft_hyphen = breaks.soft_hyphen
             if soft_hyphen && segment.end_with?(soft_hyphen)
@@ -195,9 +233,10 @@ module Gamba
               @accumulated_width = @word_start_width + @document.width_of(@word_prefix, @width_options)
             else
               @accumulated_width = @word_start_width + word_width
-              @word_start_width = @accumulated_width
+              @word_start_width = @accumulated_width + character_spacing
               @word_prefix = +""
             end
+            @spacing_after_line = character_spacing
             true
           end
 
@@ -235,6 +274,7 @@ module Gamba
             @word_width_limit = options[:word_width_limit]
             @consumed_length = 0
             @accumulated_width = 0
+            @fit_width = @width
             @line_empty = true
             @line_contains_more_than_one_word = false
             @arranger = options[:arranger]
@@ -299,12 +339,14 @@ module Gamba
           def wrap_by_char(segment)
             return wrap_hyphenated_by_char(segment) if @hyphenated
 
+            character_spacing = counted_character_spacing
             segment.each_char do |character|
-              character_width = @document.width_of(character)
-              break unless @accumulated_width + character_width <= @width
+              character_width = @document.width_of(character) + @spacing_after_line
+              break unless @accumulated_width + character_width <= @fit_width
 
               @accumulated_width += character_width
               @fragment_output << character
+              @spacing_after_line = character_spacing
             end
           end
 
@@ -314,12 +356,14 @@ module Gamba
           def wrap_hyphenated_by_char(segment)
             soft_hyphen = BREAKS_BY_ENCODING[segment.encoding].soft_hyphen
             letters = (soft_hyphen && segment.end_with?(soft_hyphen)) ? segment.chomp(soft_hyphen) : segment
+            character_spacing = counted_character_spacing
             added_widths = []
             letters.each_grapheme_cluster do |grapheme|
-              grapheme_width = grapheme.each_char.sum { @document.width_of(_1) }
-              break unless @accumulated_width + grapheme_width <= @width
+              grapheme_width = grapheme.each_char.sum { @document.width_of(_1) + character_spacing } - character_spacing + @spacing_after_line
+              break unless @accumulated_width + grapheme_width <= @fit_width
 
               @accumulated_width += grapheme_width
+              @spacing_after_line = character_spacing
               @fragment_output << grapheme
               added_widths << [grapheme.length, grapheme_width]
             end
@@ -334,6 +378,12 @@ module Gamba
           def drop_leading_soft_hyphens(fragment)
             soft_hyphen = BREAKS_BY_ENCODING[fragment.encoding].soft_hyphen
             fragment.slice!(0) while soft_hyphen && fragment.start_with?(soft_hyphen)
+          end
+
+          # Negative spacing left uncounted only makes a line break a little early, inside its box, as in Prawn: only
+          # positive spacing, which overflows, is counted after each word.
+          def counted_character_spacing
+            [@document.character_spacing, 0].max
           end
         end
       end
