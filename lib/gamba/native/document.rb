@@ -134,7 +134,7 @@ module Gamba
     # held whole in memory. A path that answers write, a Pathname, is written by its name, as File.binwrite would.
     def write(destination)
       # A patched to_s, or a Prawn::View or a delegator, which forward public methods only: the whole file, as before.
-      if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !prawn.respond_to?(:render_to, true)
+      if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !(Gamba::Prawn::Document === prawn) # rubocop:disable Style/CaseEquality -- a forwarder may answer is_a? for its document
         destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
       elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || !destination.respond_to?(:to_path))
         prawn.__send__(:render_to, destination)

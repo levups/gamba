@@ -87,6 +87,7 @@ module Gamba
           @object_stream = object_stream(@object_stream_identifier, packed_objects, @location_by_identifier) unless packed_objects.empty?
           @stream_objects.each do |reference|
             raise TypeError, "object #{reference.identifier} has bytes, so its value is a dictionary: a Hash, not #{reference.data.class}" unless reference.data.is_a?(Hash)
+            raise TypeError, "the bytes of object #{reference.identifier} are a String, not #{reference.stream.class}" unless reference.stream.is_a?(String)
 
             PDF::Core.serialize(reference.data) unless @serialized
           end

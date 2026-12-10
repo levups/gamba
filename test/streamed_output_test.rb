@@ -217,7 +217,8 @@ class StreamedOutputTest < Minitest::Test
   def test_an_object_that_cannot_be_written_leaves_an_io_untouched
     {info: ->(document) { document.prawn.info[:Custom] = Object.new },
      stream: ->(document) { document.prawn.ref!({Custom: Object.new}, +"bytes") },
-     stream_array: ->(document) { document.prawn.ref!([:Custom], +"bytes") }}.each do |kind, spoil|
+     stream_array: ->(document) { document.prawn.ref!([:Custom], +"bytes") },
+     stream_bytes: ->(document) { document.prawn.ref!({}, [1]) }}.each do |kind, spoil|
       document = Gamba.document { _1.text "Hello" }
       spoil.call(document)
       recorder = Recorder.new
@@ -234,6 +235,23 @@ class StreamedOutputTest < Minitest::Test
     Gamba::Document.new(view).write(recorder)
 
     assert_equal Gamba::Document.new(Class.new { include Prawn::View }.new.tap { _1.text "Hello" }).to_s, recorder.bytes
+  end
+
+  # A forwarder may answer for private methods too, yet call public ones only.
+  def test_write_takes_a_forwarder_answering_for_private_methods
+    forwarder_class = Class.new(BasicObject) do
+      define_method(:initialize) { |document| @document = document }
+      define_method(:respond_to?) { |name, include_all = false| @document.respond_to?(name, include_all) }
+      define_method(:method_missing) do |name, *arguments, &block|
+        ::Kernel.raise ::NoMethodError, "undefined method '#{name}'" unless @document.respond_to?(name)
+
+        @document.public_send(name, *arguments, &block)
+      end
+    end
+    recorder = Recorder.new
+    Gamba::Document.new(forwarder_class.new(Prawn::Document.new { text "Hello" })).write(recorder)
+
+    assert_equal Prawn::Document.new { text "Hello" }.render, recorder.bytes
   end
 
   # A view's own render is what to_s gives, and what write writes to a file name too.
