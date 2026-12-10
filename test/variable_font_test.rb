@@ -160,12 +160,12 @@ class VariableFontTest < Minitest::Test
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     file = Gamba::TrueType::File.new(font, variations: {wght: 700})
+    assert_equal 1522, file.advance_widths[file.glyph_by_code["H".ord]]
     error = assert_raises(Gamba::TrueType::Error) { file.glyph_data(15) }
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
-    assert_match "its variations move more than", error.message
+    assert_match "its glyphs read and move more than", error.message
     assert_operator elapsed, :<, 5
-    assert_equal 1522, file.advance_widths[file.glyph_by_code["H".ord]]
   end
 
   # Crafted glyphs that each stay under what one glyph may move once added up to minutes over a font: the budget is
@@ -179,31 +179,157 @@ class VariableFontTest < Minitest::Test
     error = assert_raises(Gamba::TrueType::Error) { glyphs.each { file.glyph_data(_1) } }
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
-    assert_match "its variations move more than", error.message
+    assert_match "its glyphs read and move more than", error.message
     assert_operator elapsed, :<, 10
+  end
+
+  # The instance is cached for the life of the process, and the budget sized from the font: one whose glyphs store a
+  # delta for each point they move, as real glyphs do, draws all of them, 4 million points in all here.
+  def test_a_font_whose_deltas_are_stored_draws_all_its_glyphs
+    glyphs = (1..102).to_a
+    file = Gamba::TrueType::File.new(crafted_font(glyphs:, tuple_count: 20, point_count: 2_000, zero_deltas: false), variations: {wght: 700})
+
+    assert(glyphs.all? { file.glyph_data(_1).bytesize > 10 })
+  end
+
+  # Each composite keeps its component's points, moved: 71 of one 30,000-point glyph would hold 2 million, and a
+  # thousand of them gigabytes, without a single variation.
+  def test_composites_crafted_to_hold_many_points_raise
+    composite = [-1, 0, 0, 0, 0].pack("s>5") + [0x0002, 15, 0, 0].pack("n2 c2")
+    glyphs = {15 => big_glyph(30_000)}.merge((30..100).to_h { [_1, composite] })
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs, gvar: gvar_table({}), without: %w[HVAR]), variations: {wght: 700})
+
+    error = assert_raises(Gamba::TrueType::Error) { (30..100).each { file.glyph_data(_1) } }
+    assert_match "its glyphs read and move more than", error.message
+  end
+
+  # fvar instance records of 0 bytes would all read the same bytes, as many times as the header asks.
+  def test_fvar_records_that_overlap_raise
+    fvar = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("fvar").dup
+    fvar[14, 2] = [0].pack("n")
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(rebuilt_font(fvar:), variations: {wght: 600}) }
+    assert_equal "Malformed font: its fvar instances are 0 bytes, for 1 axes", error.message
+  end
+
+  # Each region index and delta HVAR reads counts: item data offsets two bytes apart overlap, and each glyph's
+  # advance would otherwise read 32,767 regions anew.
+  def test_an_hvar_table_crafted_to_read_its_regions_for_every_glyph_raises
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(rebuilt_font(hvar: crafted_hvar), variations: {wght: 900}) }
+    assert_match "its HVAR table has more than", error.message
+  end
+
+  # fontTools' _setCoordinates: the side bearing is the bounds' left edge less the moved left phantom point, which
+  # .notdef, empty, puts 328 units to the left of the origin.
+  def test_side_bearings_are_measured_from_the_left_phantom_point
+    default = Gamba::TrueType::File.new(File.binread(VARIABLE))
+    instance = Gamba::TrueType::File.new(File.binread(VARIABLE), variations: {wght: 400})
+
+    assert_equal 328, instance.left_side_bearing(0)
+    assert_equal Array.new(default.glyph_count) { default.default_left_side_bearing(_1).then { |raw| (raw >= 0x8000) ? raw - 0x10000 : raw } },
+      Array.new(default.glyph_count) { instance.left_side_bearing(_1) }
+  end
+
+  # Two points 32,000 units apart, moved 600 units further each: their 33,200 apart do not fit glyf's 16-bit step.
+  def test_points_moved_too_far_apart_raise
+    glyph = [1, -16_000, 0, 16_000, 0].pack("s>5") + [1, 0].pack("n2") + [0x21, 0x21].pack("C2") + [-16_000, 32_000].pack("s>2")
+    tuple = "\x00".b + [0x45, -600, 600, 0, 0, 0, 0].pack("C s>6") + [0x85].pack("C")
+    variation = [1, 10, tuple.bytesize, 0xA000, 0x4000].pack("n2 n2 s>") + tuple
+    font = rebuilt_font(glyph_by_index: {15 => glyph}, gvar: gvar_table({15 => variation}), without: %w[HVAR])
+
+    assert_equal [-16_000, 16_000], Gamba::TrueType::File.new(font, variations: {wght: 400}).glyph_data(15).unpack("@2 s> x2 s>")
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(font, variations: {wght: 900}).glyph_data(15) }
+    assert_match "more than 32,767 units apart", error.message
+  end
+
+  # Names are read once each: 10,000 named instances took a pass over the name table's 10,000 records each.
+  def test_a_font_naming_many_instances_opens_quickly
+    count = 10_000
+    fvar = [1, 0, 16, 2, 1, 20, count, 8].pack("n8") + ["wght", 100 << 16, 400 << 16, 900 << 16, 0, 256].pack("a4 l>3 n2") +
+      Array.new(count) { [256 + _1, 0, 400 << 16].pack("n2 l>") }.join
+    names = Array.new(count) { [3, 1, 0x409, 256 + _1, 8, 0] }
+    font = rebuilt_font(fvar:, name: name_table(names, "Thin".encode(Encoding::UTF_16BE).b), without: %w[avar])
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal "unnamed_600wght", Gamba::TrueType::File.new(font, variations: {wght: 600}).postscript_name
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3
+  end
+
+  # A Windows record in Arabic (0x0401) sorts before US English (0x0409): instances are found and named in English.
+  def test_instances_are_named_in_english
+    original = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("name")
+    count, strings_offset = original.unpack("@2 n2")
+    records = Array.new(count) { original.unpack("@#{6 + (_1 * 12)} n6") }
+    strings = original.byteslice(strings_offset..)
+    arabic = "عادي".encode(Encoding::UTF_16BE).b
+    localized = records.select { _1[0] == 3 }.map { |platform, encoding, _, id, _, _| [platform, encoding, 0x401, id, arabic.bytesize, strings.bytesize] }
+    font = rebuilt_font(name: name_table((localized + records).sort_by { _1.first(4) }, strings + arabic))
+
+    assert_equal %w[Inter-SemiBold Inter_650wght], [{instance: "SemiBold"}, {variations: {wght: 650}}].map { Gamba::TrueType::File.new(font, **_1).postscript_name }
+  end
+
+  def test_an_instance_is_bold_or_italic_as_its_position_is
+    document = Prawn::Document.new
+    fonts = [{}, {variations: {wght: 400}}, {variations: {wght: 700}}, {instance: "Black"}].map { document.font(VARIABLE, **_1) }
+
+    assert_equal [false, false, true, true], fonts.map(&:bold?)
+    assert_equal [false, false, false, false], fonts.map(&:italic?)
+  end
+
+  def test_a_family_takes_variations_per_face
+    error = assert_raises(ArgumentError) do
+      Prawn::Document.new do
+        font_families.update("Inter" => {normal: VARIABLE})
+        font "Inter", variations: {wght: 650}
+      end
+    end
+    assert_match "a family takes them per face", error.message
   end
 
   private
 
-  # The variable fixture without HVAR, the given glyphs replaced by one of 30,000 points, half of them moved by each
-  # of tuple_count variations.
-  def crafted_font(glyphs:, tuple_count:)
-    point_count = 30_000
-    big_glyph = [1, 0, 0, point_count, point_count, point_count - 1, 0].pack("s>5 n2") +
-      ([0x3F, 255].pack("C2") * (point_count / 256)) + [0x3F, (point_count % 256) - 1].pack("C2") + ("\x01".b * point_count * 2)
-    deltas = [0xBF].pack("C") * ((point_count / 2 / 64) + 1)
+  # A gvar table for the variable fixture's 103 glyphs, varying those given.
+  def gvar_table(variation_by_glyph)
+    glyph_count = 103
+    offsets = Array.new(glyph_count + 1) { |glyph| variation_by_glyph.sum { |varied, data| (varied < glyph) ? data.bytesize : 0 } }
+    [1, 0, 1, 0, 0, glyph_count, 1, 20 + (offsets.size * 4)].pack("n2 n2 N n2 N") + offsets.pack("N*") + variation_by_glyph.sort.map(&:last).join
+  end
+
+  def name_table(records, strings)
+    [0, records.size, 6 + (records.size * 12)].pack("n3") + records.map { _1.pack("n6") }.join + strings
+  end
+
+  # An HVAR whose 103 item data offsets lie two bytes apart in a run of 0x7FFF words, each read as data of 32,767
+  # items over 32,767 regions, of a list of 32,768; glyph n maps to item 0 of data n.
+  def crafted_hvar
+    region_count = 32_768
+    regions = [1, region_count].pack("n2") + ([0, 0x4000, 0x4000].pack("s>3") * region_count)
+    store_header_size = 8 + (103 * 4)
+    store = [1, store_header_size, 103].pack("n N n") + Array.new(103) { store_header_size + regions.bytesize + (_1 * 2) }.pack("N*") +
+      regions + ([0x7FFF].pack("n") * 70_000)
+    mapping = [0, 0x17, 103].pack("C2 n") + Array.new(103) { _1 << 8 }.pack("n*")
+    [1, 0, 20 + mapping.bytesize, 20, 0, 0].pack("n2 N4") + mapping + store
+  end
+
+  # The variable fixture without HVAR, the given glyphs replaced by one of point_count points, half of them moved by
+  # each of tuple_count variations.
+  def crafted_font(glyphs:, tuple_count:, point_count: 30_000, zero_deltas: true)
+    big_glyph = big_glyph(point_count)
+    deltas = (zero_deltas ? [0xBF].pack("C") : ([0x3F] + ([1] * 64)).pack("C*")) * ((point_count / 2 / 64) + 1)
     points = [0x80 | ((point_count / 2) >> 8), (point_count / 2) & 0xFF].pack("C2") +
       Array.new((point_count / 2 / 128.0).ceil) { |run| [[127, (point_count / 2) - 1 - (run * 128)].min].pack("C") + ([2].pack("C") * [128, (point_count / 2) - (run * 128)].min) }.join
     headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize * 2, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
     variation_data = headers + points + (deltas * 2 * tuple_count)
-    glyph_count = 103
-    offsets = Array.new(glyph_count + 1) { |glyph| glyphs.count { _1 < glyph } * variation_data.bytesize }
-    gvar = [1, 0, 1, 0, 0, glyph_count, 1, 20 + (offsets.size * 4)].pack("n2 n2 N n2 N") + offsets.pack("N*") + (variation_data * glyphs.size)
-    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar:, without: %w[HVAR])
+    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar: gvar_table(glyphs.to_h { [_1, variation_data] }), without: %w[HVAR])
   end
 
-  # The variable fixture with glyphs replaced, a gvar table of its own, or tables left out.
-  def rebuilt_font(glyph_by_index: {}, gvar: nil, name: nil, avar: nil, without: [])
+  # One contour of point_count points a unit apart, in a few hundred bytes: repeated flags, one byte per coordinate.
+  def big_glyph(point_count)
+    [1, 0, 0, point_count, point_count, point_count - 1, 0].pack("s>5 n2") +
+      ([0x3F, 255].pack("C2") * (point_count / 256)) + [0x3F, (point_count % 256) - 1].pack("C2") + ("\x01".b * point_count * 2)
+  end
+
+  # The variable fixture with glyphs replaced, tables of its own, or tables left out.
+  def rebuilt_font(glyph_by_index: {}, gvar: nil, name: nil, avar: nil, fvar: nil, hvar: nil, without: [])
     bytes = File.binread(VARIABLE)
     file = Gamba::TrueType::File.new(bytes)
     tables = Array.new(bytes.unpack1("@4 n")) { |index| bytes.unpack1("@#{12 + (index * 16)} a4") }.to_h { [_1, file.table(_1)] }
@@ -214,6 +340,8 @@ class VariableFontTest < Minitest::Test
     tables["gvar"] = gvar if gvar
     tables["name"] = name if name
     tables["avar"] = avar if avar
+    tables["fvar"] = fvar if fvar
+    tables["HVAR"] = hvar if hvar
     Gamba::TrueType::Subset.assemble(tables.except(*without))
   end
 

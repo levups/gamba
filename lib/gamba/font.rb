@@ -73,6 +73,11 @@ module Gamba
 
       def find_font(name, options = {})
         if font_families.key?(name)
+          # Text that changes style looks the family up again, without them: each face carries its own position.
+          if options[:variations] || options[:instance]
+            raise ArgumentError, "variations: and instance: go with a font file; a family takes them per face, such as {file: \"Inter.ttf\", variations: {wght: 700}}"
+          end
+
           family = name
           name = font_families[name][options[:style] || :normal]
           if name.is_a?(::Hash)

@@ -863,7 +863,7 @@ font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga k
 
 #### Variable fonts
 
-A variable TrueType font holds every weight, or width, in one file. `variations:` picks a position on its axes, `instance:` one of the instances it names, and the font is embedded as the static font of that position, named after it (`Inter-SemiBold`, or `Inter_650wght` between instances). In Gamba’s API, each face of `register_font` takes the same options:
+A variable TrueType font holds every weight, or width, in one file. `variations:` picks a position on its axes, `instance:` one of the instances it names, and the font is embedded as the static font of that position, named after it (`Inter-SemiBold`, or `Inter_650wght` between instances). A family takes them per face, as a hash with the file (`{file: "InterVariable.ttf", instance: "Bold"}`), in `font_families` and in each face of Gamba’s `register_font`; `font` refuses them with a family’s name, whose bold or italic text would otherwise come out at the default position:
 
 ```ruby
 font "InterVariable.ttf", variations: {wght: 650}
