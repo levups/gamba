@@ -10,7 +10,7 @@ read = ->(name) { File.read(File.join(directory, name), encoding: "UTF-8") }
 version = read.call("DerivedBidiClass.txt")[/\A# DerivedBidiClass-(\d+\.\d+\.\d+)\.txt/, 1] or abort "#{directory} holds no DerivedBidiClass.txt"
 
 # The long names the @missing lines give the default classes in.
-CLASS_BY_LONG_NAME = {"Left_To_Right" => "L", "Right_To_Left" => "R", "Arabic_Letter" => "AL", "European_Terminator" => "ET"}.freeze
+CLASS_BY_LONG_NAME = {"Right_To_Left" => "R", "Arabic_Letter" => "AL", "European_Terminator" => "ET"}.freeze
 RANGE = /\A(\h+)(?:\.\.(\h+))?\z/
 
 class_by_code_point = {}

@@ -18,11 +18,12 @@ end
 # Files downloaded one by one, each checked against its SHA-256, into one directory.
 def fetch_files(name, source, directory)
   stamp = File.join(directory, ".files")
-  digests = source.fetch("files").to_a.join("\n")
+  files = source.fetch("files")
+  digests = files.to_a.join("\n")
   return puts("#{name}: up to date") if File.exist?(stamp) && File.read(stamp) == digests
 
   Dir.mktmpdir do |download_directory|
-    source.fetch("files").each do |path, sha256|
+    files.each do |path, sha256|
       destination = File.join(download_directory, File.basename(path))
       download(URI.join(source.fetch("url"), path).to_s, destination)
       actual = Digest::SHA256.file(destination).hexdigest

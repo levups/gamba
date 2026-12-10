@@ -15,7 +15,7 @@ module Gamba
     NEUTRAL_OR_ISOLATE = %i[B S WS ON LRI RLI FSI PDI].freeze
     # Rule L1 brings these back to the paragraph's level before a segment or paragraph separator and at the end of a
     # line, with the characters X9 removed.
-    TRAILING = %i[WS LRI RLI FSI PDI RLE LRE RLO LRO PDF BN].freeze
+    TRAILING = (%i[WS PDI] + ISOLATE_INITIATORS + REMOVED_BY_X9).freeze
     # BD16 matches a bracket to its canonical equivalent: U+2329 and U+232A decompose to U+3008 and U+3009.
     CANONICAL_BRACKET = {0x2329 => 0x3008, 0x232A => 0x3009}.freeze
     LOAD_LOCK = Mutex.new
@@ -26,7 +26,7 @@ module Gamba
     class << self
       def bidi_class(code_point)
         load_data
-        return @bmp_classes.getbyte(code_point).then { CLASSES[_1] } if code_point < 0x10000
+        return CLASSES[@bmp_classes.getbyte(code_point)] if code_point < 0x10000
 
         index = @astral_starts.bsearch_index { _1 > code_point } || @astral_starts.size
         (index.positive? && code_point <= @astral_ends[index - 1]) ? @astral_classes[index - 1] : :L
@@ -204,7 +204,7 @@ module Gamba
         @removed = @classes.map { REMOVED_BY_X9.include?(_1) }
         isolating_run_sequences.each { resolve_sequence(_1) }
         reset_trailing_levels
-        @levels.each_index.map { @removed[_1] ? nil : @levels[_1] }
+        @levels.zip(@removed).map! { |level, removed| level unless removed }
       end
 
       private
@@ -218,7 +218,7 @@ module Gamba
           case bidi_class
           when :RLE, :LRE, :RLO, :LRO
             @levels[index] = level
-            new_level = (bidi_class == :RLE || bidi_class == :RLO) ? (level + 1) | 1 : (level + 2) & ~1
+            new_level = next_level(level, bidi_class == :RLE || bidi_class == :RLO)
             if new_level <= MAX_DEPTH && overflow_isolates.zero? && overflow_embeddings.zero?
               stack << [new_level, OVERRIDE_BY_CLASS[bidi_class], false]
             elsif overflow_isolates.zero?
@@ -229,7 +229,7 @@ module Gamba
             @types[index] = override if override
             right_to_left = bidi_class == :RLI ||
               (bidi_class == :FSI && Bidi.first_strong_level(@classes, index + 1, @pdi_by_initiator[index] || @classes.size, @pdi_by_initiator) == 1)
-            new_level = right_to_left ? (level + 1) | 1 : (level + 2) & ~1
+            new_level = next_level(level, right_to_left)
             if new_level <= MAX_DEPTH && overflow_isolates.zero? && overflow_embeddings.zero?
               valid_isolates += 1
               stack << [new_level, nil, true]
@@ -268,6 +268,11 @@ module Gamba
             @types[index] = override if override
           end
         end
+      end
+
+      # X2 to X5: the least odd level above for a right-to-left embedding or isolate, the least even one otherwise.
+      def next_level(level, right_to_left)
+        right_to_left ? (level + 1) | 1 : (level + 2) & ~1
       end
 
       # BD13 and X10: level runs chained through matching isolate initiators and PDIs, each with its sos and eos.

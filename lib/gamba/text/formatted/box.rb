@@ -173,6 +173,8 @@ module Gamba
             VALID_OPTIONS
           end
 
+          private
+
           # A justified line fills the box from edge to edge, and its last line sits on its paragraph's side. Prawn's
           # :rtl starts every line where it would sit unjustified, its word spacing then pushing it past the right
           # edge: kept for :rtl, which draws as Prawn does.
@@ -181,8 +183,6 @@ module Gamba
 
             @at[0] + @width - line_width
           end
-
-          private
 
           def ink_fragment(fragment, x, y, word_spacing)
             fragment.callback_objects.each { |callback| callback.render_behind(fragment) if callback.respond_to?(:render_behind) }

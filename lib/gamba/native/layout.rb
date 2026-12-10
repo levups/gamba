@@ -492,8 +492,6 @@ module Gamba
 
         with_font(prawn) do
           fragments = @fragments
-          # With direction: :auto, the direction of the paragraph the rest of the text goes on with.
-          @continued_paragraph_level = nil
           loop do
             at = relative(prawn, left, cursor.y)
             # Measured already, by a box kept with this one: its lines serve again. The rest of a paragraph is
@@ -519,6 +517,7 @@ module Gamba
             cursor.y -= advance(box)
             break if unprinted.empty?
 
+            # With direction: :auto, the direction of the paragraph the rest of the text goes on with.
             @continued_paragraph_level = box.unfinished_paragraph_level
             fragments = unprinted
             cursor.next_page
