@@ -186,7 +186,7 @@ module Gamba
         end
 
         def glyph_present?(character)
-          cmap[character.codepoints.first].positive?
+          character.valid_encoding? && cmap[character.codepoints.first].positive?
         end
 
         def glyphs_present?(text)

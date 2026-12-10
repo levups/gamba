@@ -84,6 +84,8 @@ module Gamba
             paragraph = []
             previous_string = "\n"
             array.each do |hash|
+              raise Errors.invalid_text(hash[:text]) unless hash[:text].valid_encoding?
+
               hash[:text].scan(/[^\n]+|\n/).each do |string|
                 if string == "\n"
                   paragraph << hash.merge(text: "\n") if previous_string == "\n"

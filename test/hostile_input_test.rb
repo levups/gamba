@@ -231,19 +231,25 @@ class HostileInputTest < Minitest::Test
       formatted_text: -> { _1.formatted_text [{text: "alice "}, {text: truncated}] },
       draw_text: -> { _1.draw_text truncated, at: [0, 0] },
       width_of: -> { _1.width_of truncated },
-      inline_format: -> { _1.text "<b>#{truncated}</b>", inline_format: true }
-    }
-    calls.each do |name, call|
-      [FONT, "Helvetica"].each do |font|
-        error = assert_raises(Prawn::Errors::IncompatibleStringEncoding, "#{name} in #{font}") do
-          Prawn::Document.new.tap { _1.font font }.then(&call)
-        end
-        next if font == "Helvetica" && name != :inline_format
-
-        assert_equal 'Your document includes text that is not valid UTF-8: "\xC3" is not a character in it. ' \
-          "Fix the encoding where the text comes from, or remove such bytes with String#scrub.", error.message, "#{name} in #{font}"
+      inline_format: -> { _1.text "<b>#{truncated}</b>", inline_format: true },
+      indent_paragraphs: -> { _1.text truncated, indent_paragraphs: 20 },
+      fallback_fonts: lambda do |document|
+        document.font_families.update("DejaVu" => {normal: FONT})
+        document.text truncated, fallback_fonts: ["DejaVu", "Helvetica"]
       end
+    }
+    message = 'Your document includes text that is not valid UTF-8: "\xC3" is not a character in it. ' \
+      "Fix the encoding where the text comes from, or remove such bytes with String#scrub."
+    raise_in = ->(font, call) { assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Prawn::Document.new.tap { _1.font font }.then(&call) } }
+    calls.each do |name, call|
+      assert_equal message, raise_in.call(FONT, call).message, name
+      raise_in.call("Helvetica", call)
     end
+    assert_equal message, raise_in.call("Helvetica", calls[:inline_format]).message
+    utf16 = raise_in.call("Helvetica", -> { _1.text "a\x00b".dup.force_encoding(Encoding::UTF_16LE), inline_format: true })
+    assert_includes utf16.message, "not valid UTF-16LE"
+    # Not text at all: Prawn raises the same.
+    raise_in.call(FONT, -> { _1.formatted_text [{text: :alice}] })
   end
 
   def test_an_encrypted_identifier_tells_nothing_without_the_password
