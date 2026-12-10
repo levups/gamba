@@ -193,6 +193,8 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.text_field "code", comb: true, max_length: 0 }
     assert_raises(ArgumentError) { document.text_field "name", width: -50 }
     assert_raises(ArgumentError) { document.check_box "agree", width: 4 }
+    %i[multiline password comb].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :value => "1234", :max_length => 4, option => "no" } }
+    assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], list: 1 }
 
     document.radio_button "size", value: "s", selected: true
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
