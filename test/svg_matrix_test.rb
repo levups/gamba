@@ -38,7 +38,29 @@ class SvgMatrixTest < Minitest::Test
     assert_nil Matrix3.new(2, 4, 0, 1, 2, 0, 0, 0, 1).inverse
   end
 
+  def test_repeated_gradients_flattened_to_a_line_paint_nothing
+    gradients = <<~SVG
+      <defs>
+        <linearGradient id="stripes" spreadMethod="repeat" x2="0.2">
+          <stop offset="0" stop-color="#4a7"/><stop offset="1" stop-color="#246"/>
+        </linearGradient>
+        <linearGradient id="flat" spreadMethod="reflect" gradientUnits="userSpaceOnUse" gradientTransform="scale(0)" x2="20">
+          <stop offset="0" stop-color="#e33"/><stop offset="1" stop-color="#a47"/>
+        </linearGradient>
+      </defs>
+      <line x1="5" y1="10" x2="95" y2="10" stroke="url(#stripes)" stroke-width="4"/>
+      <rect x="5" y="20" width="90" height="25" fill="url(#flat)" stroke="#333"/>
+    SVG
+    border = %(<rect x="5" y="20" width="90" height="25" fill="none" stroke="#333"/>)
+
+    assert_empty Gamba::PdfCheck.page_differences(svg_page(border), svg_page(gradients))
+  end
+
   private
+
+  def svg_page(body)
+    Gamba::Prawn::Document.new { svg %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">#{body}</svg>), width: bounds.width }.render
+  end
 
   # Mostly the affine matrices of transforms, gradients and patterns, with a third of their entries anything.
   def entry(random)
