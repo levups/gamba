@@ -378,6 +378,13 @@ class VariableFontTest < Minitest::Test
       Gamba::TrueType::File.open(VARIABLE, variations: false, instance: "SemiBold").postscript_name
   end
 
+  # One document asking for a position with and without instance: false embeds the font once.
+  def test_false_beside_a_position_is_the_same_font
+    document = Prawn::Document.new
+
+    assert_same document.find_font(VARIABLE, variations: {wght: 700}), document.find_font(VARIABLE, variations: {wght: 700}, instance: false)
+  end
+
   # The points of a glyph that fails count once: drawing it again and again leaves the font's other glyphs drawable.
   def test_a_glyph_that_fails_fails_alone
     file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: {15 => big_glyph(30_000).byteslice(0..-1_000)}, gvar: gvar_table({})), variations: {wght: 700})

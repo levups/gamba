@@ -85,6 +85,9 @@ module Gamba
             name = options[:file]
           end
         end
+        # false, as `bold && {wght: 700}` gives, is left out as nil is: the same font, under the same key.
+        options = options.except(:variations) if options[:variations] == false
+        options = options.except(:instance) if options[:instance] == false
         key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}"
         if options[:variations] || options[:instance]
           TrueType::Instance.check_arguments(options[:variations], options[:instance])
