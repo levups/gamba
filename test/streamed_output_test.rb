@@ -24,7 +24,7 @@ class StreamedOutputTest < Minitest::Test
     end
 
     def write(bytes)
-      @pieces << bytes.b
+      @pieces << bytes
       bytes.bytesize
     end
 
@@ -42,6 +42,7 @@ class StreamedOutputTest < Minitest::Test
       recorder = Recorder.new
       report(**options).write(recorder)
 
+      assert_equal [Encoding::BINARY], recorder.pieces.map(&:encoding).uniq, "#{kind}: pieces a Rack body can join"
       assert_equal report(**options).to_s, recorder.bytes, kind
       assert_operator recorder.pieces.size, :>, 3 * 3, kind
       assert_operator recorder.pieces.map { _1.scan(/^\d+ 0 obj$/).size }.max, :<=, 1, "#{kind}: one object to a piece at most"
@@ -152,6 +153,7 @@ class StreamedOutputTest < Minitest::Test
 
       assert_raises(PDF::Core::Errors::FailedObjectConversion) { Prawn::Document.new(info: {Custom: Object.new}) { text "Hello" }.render_file(path) }
       assert_raises(PDF::Core::Errors::FailedObjectConversion) { Gamba.document(info: {Custom: Object.new}) { _1.text "Hello" }.write(path) }
+      assert_raises(PDF::Core::Errors::FailedObjectConversion) { Prawn::Document.new(trailer: {Custom: Object.new}) { text "Hello" }.render_file(path) }
       assert_equal "the previous report", File.binread(path)
       assert_equal ["report.pdf"], Dir.children(directory)
     end
@@ -178,14 +180,40 @@ class StreamedOutputTest < Minitest::Test
   # Every object is serialized before the first byte: a Rack stream gets an error, never the start of a PDF.
   def test_an_object_that_cannot_be_written_leaves_an_io_untouched
     {info: ->(document) { document.prawn.info[:Custom] = Object.new },
-     stream: ->(document) { document.prawn.ref!({Custom: Object.new}, +"bytes") }}.each do |kind, spoil|
+     stream: ->(document) { document.prawn.ref!({Custom: Object.new}, +"bytes") },
+     stream_array: ->(document) { document.prawn.ref!([:Custom], +"bytes") }}.each do |kind, spoil|
       document = Gamba.document { _1.text "Hello" }
       spoil.call(document)
       recorder = Recorder.new
 
-      assert_raises(PDF::Core::Errors::FailedObjectConversion, kind.to_s) { document.write(recorder) }
+      assert_raises(PDF::Core::Errors::FailedObjectConversion, TypeError, kind.to_s) { document.write(recorder) }
       assert_empty recorder.pieces, kind
     end
+  end
+
+  # A Prawn::View or a delegator forwards public methods only; Gamba's document gets the whole file at once.
+  def test_write_takes_a_view
+    view = Class.new { include Prawn::View }.new.tap { _1.text "Hello" }
+    recorder = Recorder.new
+    Gamba::Document.new(view).write(recorder)
+
+    assert_equal Gamba::Document.new(Class.new { include Prawn::View }.new.tap { _1.text "Hello" }).to_s, recorder.bytes
+  end
+
+  # A path that answers write, which may replace the file each time, is written by its name; a descriptor is no name.
+  def test_a_path_answering_write_is_written_by_its_name
+    path_class = Struct.new(:to_path) { define_method(:write) { |bytes| File.binwrite(to_path, bytes) } }
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      Gamba.document { |document| document.text "Hello" }.write(path_class.new(path))
+
+      assert_equal Gamba.document { |document| document.text "Hello" }.to_s, File.binread(path)
+    end
+    reader, writer = IO.pipe
+    assert_raises(TypeError) { Gamba.document { |document| document.text "Hello" }.write(writer.fileno) }
+    refute writer.closed?
+  ensure
+    [reader, writer].compact.each(&:close)
   end
 
   # Prawn's render_file goes through render, which a subclass may extend.
@@ -217,11 +245,48 @@ class StreamedOutputTest < Minitest::Test
     end
   end
 
-  # A file is written in place, as File.binwrite does: a device, a link to a file yet to be created, a long name.
+  # A subclass may have its own method method; a plugin may patch render itself, alias and all.
+  def test_render_is_found_whatever_patches_it
+    subclass = Class.new(Prawn::Document) { attr_reader :method }
+    assert_equal Prawn::Document.new { text "Hello" }.render, subclass.new { text "Hello" }.tap { _1.render_file(File::NULL) }.render
+
+    Prawn::Document.class_eval do
+      alias_method :render_before_stamp, :render
+      define_method(:render) { |*arguments| draw_text("Stamped", at: [0, 0]) && render_before_stamp(*arguments) }
+    end
+    recorder = Recorder.new
+    Gamba::Document.new(Prawn::Document.new { text "Hello" }).write(recorder)
+    assert_equal Prawn::Document.new { text "Hello" }.render, recorder.bytes
+  ensure
+    Prawn::Document.class_eval do
+      if method_defined?(:render_before_stamp)
+        alias_method :render, :render_before_stamp
+        remove_method :render_before_stamp
+      end
+    end
+  end
+
+  # Gamba::Document#write went through to_s, which a subclass may extend.
+  def test_write_goes_through_a_to_s_of_a_subclass
+    subclass = Class.new(Gamba::Document) { define_method(:to_s) { super() + "% stamped\n" } }
+    recorder = Recorder.new
+    subclass.new { _1.text "Hello" }.write(recorder)
+
+    assert recorder.bytes.end_with?("%%EOF\n% stamped\n")
+  end
+
+  # A file is written in place, as File.binwrite does: a device, a pipe, a link to a file yet to be created, a long
+  # name.
   def test_a_file_name_is_written_in_place
     hello = Gamba.document { |document| document.text "Hello" }.to_s
     Dir.mktmpdir do |directory|
       Gamba.document { |document| document.text "Hello" }.write(File::NULL)
+      fifo = File.join(directory, "fifo")
+      File.mkfifo(fifo)
+      reading = Thread.new { File.binread(fifo) }
+      assert_equal hello.bytesize, Prawn::Document.new { text "Hello" }.render_file(fifo)
+      assert_equal hello, reading.value
+      File.delete(fifo)
       target = File.join(directory, "target.pdf")
       File.symlink(target, File.join(directory, "link.pdf"))
       Gamba.document { |document| document.text "Hello" }.write(File.join(directory, "link.pdf"))

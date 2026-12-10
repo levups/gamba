@@ -126,15 +126,20 @@ module Gamba
     def to_s
       prawn.render
     end
+    # Patched by a subclass or a plugin, to_s is what write writes.
+    TO_S = instance_method(:to_s)
 
-    # Writes the file to an IO, anything answering write (a File, a socket, a Rack stream), or a file name, in pieces:
-    # each stream goes out once compressed, and the file is never held whole in memory. A Pathname, which answers
-    # write too, is a file name.
+    # Writes the file to an IO, anything else answering write but not to_path (a socket, a Rack stream), or a file
+    # name, in pieces: each stream goes out once compressed, and the file is never held whole in memory. A path that
+    # answers write, a Pathname or a Tempfile, is written by its name, as File.binwrite would.
     def write(destination)
-      if destination.respond_to?(:write) && !destination.is_a?(Pathname)
-        prawn.__send__(:render_to, destination)
+      if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S
+        destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
+      elsif destination.is_a?(IO) || (destination.respond_to?(:write) && !destination.respond_to?(:to_path))
+        # A Prawn::View, or a delegator, forwards public methods only.
+        prawn.respond_to?(:render_to, true) ? prawn.__send__(:render_to, destination) : destination.write(prawn.render)
       else
-        prawn.render_file(destination)
+        prawn.render_file(File.path(destination))
       end
       self
     end

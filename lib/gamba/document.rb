@@ -179,6 +179,8 @@ module Gamba
         output << pdf if output.respond_to?(:<<)
         pdf
       end
+      # Patched by a subclass, an extension or a plugin, render is what render_file writes.
+      RENDER = instance_method(:render)
 
       def svg(data, options = {}, &)
         require "gamba/svg"
@@ -186,13 +188,11 @@ module Gamba
       end
 
       # Writes the file in pieces, never whole in memory: the same bytes as render. The file is opened once the
-      # document is final and every object serialized, so that an error leaves it as it was. Returns the size written.
+      # document is final and every object serialized, so that an object which cannot be written leaves it as it was;
+      # an interruption while writing leaves it partial, as in Prawn. Returns the size written.
       def render_file(filename)
         output = file_output
-        File.open(filename, "wb") do |file|
-          write_output(output, file)
-          file.pos
-        end
+        File.open(filename, "wb") { write_output(output, _1) }
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
@@ -281,16 +281,21 @@ module Gamba
       end
 
       # What render_file and render_to write: the document finalized (see render_output), or render's bytes when a
-      # subclass or an extension has its own render, which Prawn's render_file goes through.
+      # subclass, an extension or a plugin has its own render, which Prawn's render_file goes through. Kernel's method,
+      # since a subclass may have one of its own.
       def file_output
-        return render unless method(:render).owner == Gamba::Prawn::Document
+        return render unless Kernel.instance_method(:method).bind_call(self, :render).unbind == RENDER
 
         run_repeaters
         render_output
       end
 
+      # Returns the size written: a pipe has no position.
       def write_output(output, io)
-        output.is_a?(String) ? io.write(output) : output.call(io)
+        return io.write(output) if output.is_a?(String)
+
+        output.call(io)
+        output.size
       end
 
       # What render does before writing: the watermark's stamps, and the repeaters on every page.

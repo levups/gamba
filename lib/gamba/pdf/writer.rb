@@ -85,8 +85,18 @@ module Gamba
           @loose = loose.map { |reference, data| [reference.identifier, "#{reference.identifier} 0 obj\n#{PDF::Core.serialize(data)}\nendobj\n"] }
           @object_stream_identifier = objects.size + (@encryption_reference ? 2 : 1)
           @object_stream = object_stream(@object_stream_identifier, packed_objects, @location_by_identifier) unless packed_objects.empty?
-          @stream_objects.each { PDF::Core.serialize(_1.data) } unless @serialized
+          @stream_objects.each do |reference|
+            raise TypeError, "object #{reference.identifier} has bytes, so its value is a dictionary: a Hash, not #{reference.data.class}" unless reference.data.is_a?(Hash)
+
+            PDF::Core.serialize(reference.data) unless @serialized
+          end
+          PDF::Core.serialize(trailer)
           self
+        end
+
+        # The bytes the last call wrote.
+        def size
+          @offset
         end
 
         private
@@ -129,10 +139,10 @@ module Gamba
           @encryption.encrypt(bytes, @encryption_key, identifier)
         end
 
-        # A binary StringIO, like an IO, takes the bytes of a string whatever its encoding.
+        # Every piece binary, so that a Rack body or anything else joining them can: an XMP stream is UTF-8.
         def emit(bytes)
           @offset += bytes.bytesize
-          @destination.write(bytes)
+          @destination.write((bytes.encoding == Encoding::BINARY) ? bytes : bytes.b)
         end
 
         # Streams and the strings of their dictionary are encrypted, the stream once compressed; the cross-reference
