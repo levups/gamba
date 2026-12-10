@@ -224,10 +224,11 @@ Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and si
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
-Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
+Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, and the
+press's ICC profile as output intent:
 
 ```ruby
-Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc") do
   fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
 end
 ```
@@ -394,6 +395,7 @@ ORACLE_CANDIDATE=prawn bundle exec rake test                     # Prawn against
 FUZZ_SEED=42 FUZZ_CASES=500 bundle exec ruby -Itest test/fuzz_test.rb  # random documents, compared with Prawn
 INPUT_FUZZ_SEED=42 INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_test.rb  # corrupted images and fonts
 bundle exec rake bench                                           # writes docs/benchmarks.json
+bundle exec rake bench:combine                                   # Gamba.combine on 500 labels, without JIT and with YJIT
 ```
 
 `ruby -Itest script/fuzz_minimize.rb tmp/fuzz/documents/fuzz_0042.rb` shrinks a failing fuzz document. PDF/A
