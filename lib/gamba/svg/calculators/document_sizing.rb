@@ -34,7 +34,8 @@ module Gamba
 
         if @view_box
           values = @view_box.strip.split(Prawn::SVG::Elements::COMMA_WSP_REGEXP)
-          @x_offset, @y_offset, @viewport_width, @viewport_height = values.map(&:to_f)
+          # Corrupt input: a viewBox short of four numbers counts the missing ones as 0, which makes the sizing invalid.
+          @x_offset, @y_offset, @viewport_width, @viewport_height = Array.new(4) { |index| values[index].to_f }
 
           if @viewport_width.positive? && @viewport_height.positive?
             # If neither the width nor height was specified, use the entire width and the viewbox ratio
