@@ -96,6 +96,9 @@ document.row(gap: 24, padding: 12, background: "f5f5f5") do |row|
 end
 ```
 
+`Gamba.document(debug: true)` draws the margins, the outline of every box and the baseline of every line over each
+page, to see why a layout came out as it did; it moves nothing.
+
 Code written for Prawn adopts it one block at a time, `gamba { |document| document.text "Total", style: :title }`,
 and `document.prawn` gives a native document all of Prawn's API. A header and a footer are declared once, and know
 their page:
@@ -762,6 +765,8 @@ document.stack(role: :list, numbering: :decimal) do |list|
   end
 end
 ```
+
+To see why a layout came out as it did, `Gamba.document(debug: true)` draws over each page, once the document is rendered, the margins dashed in grey, the outline of every box in magenta, a box split across pages outlined on each, headers and footers included, and the baseline of every line of text in blue. The overlay is drawn last, as an artifact in a tagged document, and moves nothing: the text sits where it sits without it, and with `debug: false` the document is the same to the byte. In code written for Prawn, `gamba(debug: true) { … }` turns it on for the native boxes from there on. Baselines are drawn where text is set, before any `rotate` or `scale` around it: under a transform they are off, and text drawn by an SVG, a stamp or a `repeat` without `dynamic: true` has none.
 
 You don’t have to rewrite anything to start. In code written for Prawn, `gamba` opens a native block at the cursor, and leaves the cursor below what it drew:
 
