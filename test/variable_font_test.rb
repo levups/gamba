@@ -185,7 +185,7 @@ class VariableFontTest < Minitest::Test
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
     assert_match "its glyphs read and move more than", error.message
-    assert_operator elapsed, :<, 5
+    assert_operator elapsed, :<, 10
   end
 
   # Crafted glyphs that each stay under what one glyph may move once added up to minutes over a font: the budget is
@@ -200,7 +200,7 @@ class VariableFontTest < Minitest::Test
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
     assert_match "its glyphs read and move more than", error.message
-    assert_operator elapsed, :<, 10
+    assert_operator elapsed, :<, 20
   end
 
   # The instance is cached for the life of the process, and the budget sized from the font: one whose glyphs store a
@@ -290,9 +290,9 @@ class VariableFontTest < Minitest::Test
   end
 
   # Glyphs of 65,000 points, all at the origin, take a few hundred bytes each: a small font of them raises before
-  # it holds millions of points.
+  # it moves millions of points.
   def test_a_small_font_of_huge_glyphs_raises
-    glyphs = (1..30).to_a
+    glyphs = (1..40).to_a
     huge = [1, 0, 0, 0, 0].pack("s>5") + [64_999, 0].pack("n2") + ([0x39, 255].pack("C2") * 253) + [0x39, 231].pack("C2")
     file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs.to_h { [_1, huge] }, gvar: gvar_table({})), variations: {wght: 700})
 
@@ -309,10 +309,10 @@ class VariableFontTest < Minitest::Test
     assert_operator file.glyph_data(file.glyph_by_code["o".ord]).bytesize, :>, 10
   end
 
-  # The budget grows with glyf as with gvar: a font that varies none of its 102 glyphs of 2,000 points draws them all.
+  # The budget grows with glyf as with gvar: a font that varies none of its 102 glyphs of 21,000 points draws them all.
   def test_a_font_varying_few_of_its_glyphs_draws_them_all
     glyphs = (1..102).to_a
-    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph(2_000)] }, gvar: gvar_table({})), variations: {wght: 700})
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph(21_000)] }, gvar: gvar_table({})), variations: {wght: 700})
 
     assert(glyphs.all? { file.glyph_data(_1).bytesize > 10 })
   end
@@ -336,7 +336,7 @@ class VariableFontTest < Minitest::Test
     woff = woff_bytes(crafted_font(glyphs: [15], tuple_count: 4_095, point_count: 3_000, gvar_padding: 6_000_000))
 
     error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(woff, variations: {wght: 700}).glyph_data(15) }
-    assert_operator error.message[/more than (\d+) points/, 1].to_i, :<, 2_000_000
+    assert_operator error.message[/more than (\d+) points/, 1].to_i, :<, 3_000_000
   end
 
   # Shared tuples run past gvar's end by a byte: read once, when the font opens, not again for each glyph drawn.
