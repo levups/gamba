@@ -90,12 +90,11 @@ module Gamba
       until values.empty?
         case (value = values.pop)
         when PDF::Core::Reference then values << value.data if reached.add?(value)
-        when Hash then values.concat(value.values)
-        when Array then values.concat(value)
+        when Hash then value.each_value { values << _1 }
+        when Array then value.each { values << _1 }
+        when PDF::Core::Serializable then values << value.to_hash
         end
       end
-      return @objects if reached.size == @objects.size
-
       @objects.select { reached.include?(_1) }.each.with_index(1) { |reference, identifier| reference.identifier = identifier }
     end
 

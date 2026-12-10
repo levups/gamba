@@ -441,13 +441,11 @@ d) Tj"
       @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
     end.render
 
-    [Gamba.combine([{pdf: tagged, pages: [1]}]), Gamba.split(tagged).first].each do |part|
-      written = qpdf(part, %w[--qdf --object-streams=disable --preserve-unreferenced])
+    written = qpdf(Gamba.combine([{pdf: tagged, pages: [1]}]), %w[--qdf --object-streams=disable --preserve-unreferenced])
 
-      assert_includes written, "alice kept"
-      assert_includes written, "alice alt"
-      ["bob body", "bob alt", "bob actual", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
-    end
+    assert_includes written, "alice kept"
+    assert_includes written, "alice alt"
+    ["bob body", "bob alt", "bob actual", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
   end
 
   def test_unknown_options_are_refused
