@@ -19,6 +19,14 @@ module Gamba
       # fills the page to the point would be cut. Measured a hair higher, it fits with room to spare or moves.
       PAGE_BREAK_SLACK_POINTS = 0.001
       WIDEST_COLUMNS_NAMED = 3
+      # Why a too wide column is as wide as it is, and what could narrow it.
+      NARROWINGS = {
+        width: ["its width", "a smaller width for %s"],
+        min_width: ["its min_width", "a lower min_width for %s"],
+        fit: ["width: :fit", "a width in points for %s instead of :fit"],
+        block: ["set in the table's block", "a smaller width for %s in the table's block"],
+        content: ["its cells' least width", "a smaller size or less padding in the cells of %s"]
+      }.freeze
 
       def initialize(rows, styling, styles, **options)
         Styles.check_options(options, OPTIONS)
@@ -169,7 +177,6 @@ module Gamba
       def table(prawn, width)
         return @table if @table_width == width
 
-        @block_widths = {}
         @table = made_table(prawn, width, column_widths(prawn, width))
         @table_width = width
         @table
@@ -181,91 +188,65 @@ module Gamba
         raise exception.class, "#{description}#{message}", exception.backtrace, cause: nil
       end
 
-      # Prawn's table refuses a width below the sum of its columns' minimums: what that sum is, the widest columns
-      # and what would narrow them. nil unless that is what failed, at the box's width: @made is set once the table's
-      # block has run, which may give the table a width of its own.
+      # Prawn's table refuses a width below its columns' minimum: that minimum and the widest of its terms, as Prawn
+      # measured them, why each is that wide where that is certain, and what could narrow it. nil unless that is what
+      # failed, at the box's width: @made is the table that raised, set once its block has run, which may give the
+      # table a width of its own. When the :fit probe raised, the table it sizes needs at least as much.
       def too_narrow(width)
-        return unless @made && (@made.width - width).abs < Prawn::FLOAT_PRECISION && @made.cells.min_width - width > Prawn::FLOAT_PRECISION
+        return unless @made && (@made.width - width).abs < Prawn::FLOAT_PRECISION
+
+        needed = @made.cells.min_width
+        return unless @made.width - needed < -Prawn::FLOAT_PRECISION
 
         count = @made.column_length
-        min_width_by_column = Prawn::Table::ColumnWidthCalculator.new(@made.cells).cell_values_by_index(:column, :avg_spanned_min_width, :max)
-        columns = (0...count).map { |index| narrowing(index, count, min_width_by_column.fetch(index, 0)) }
-        needed = columns.sum { |_, _, minimum| minimum }
-        widest = columns.min_by(WIDEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
-        takes = widest.map { |name, kind, minimum| "#{name} #{column_need(kind, minimum)}" }
-        more = count > widest.size
-        fixes = widest.group_by { |_, kind| (kind == :fixed) ? :told : kind }.map do |kind, named|
-          [column_fix(kind, named.map(&:first), more), named.sum { |_, _, minimum| minimum }]
+        width_by_column = Prawn::Table::ColumnWidthCalculator.new(@made.cells).cell_values_by_index(:column, :avg_spanned_min_width, :max)
+        named = count == @columns.size && @made.cells.none? { |cell| cell.colspan > 1 || cell.rowspan > 1 }
+        widest = (0...count).min_by(WIDEST_COLUMNS_NAMED) { |index| [-width_by_column.fetch(index, 0), index] }
+        columns = widest.map do |index|
+          measured = width_by_column.fetch(index, 0)
+          name = named ? @columns.keys[index] : "column #{index + 1}"
+          [name.is_a?(Symbol) ? name.inspect : name, measured, (narrowing(index, measured) if named)]
         end
-        enough = fixes.filter_map { |fix, points| fix if points >= needed - width }
+        takes = columns.map { |name, measured, reason| "#{name} takes #{measured.to_f.round(1)} pt#{" (#{NARROWINGS[reason].first})" if reason}" }
+        fixes = columns.select(&:last).group_by(&:last).map { |reason, named| format(NARROWINGS[reason].last, alternatives(named.map(&:first))) }
         needed_text, width_text = distinct_points(needed, width)
-        " needs #{needed_text} pt#{" for its #{count} columns" if more}, its box has #{width_text} pt: " \
-          "#{takes.join(", ")}; #{enough.any? ? enough.join(", or ") : fixes.map(&:first).join(", and ")}"
+        " needs at least #{needed_text} pt#{" for its #{count} columns" if count > widest.size}, its box has #{width_text} pt: " \
+          "#{takes.join(", ")}#{"; it narrows with #{fixes.join(", or ")}" if fixes.any?}"
       end
 
-      # A column's name, why it is as wide as it is, and that width: held at its min_width, given a width by the table's
-      # block, fitted to its widest cell, told a width, or its cells' own minimum, as Prawn measured it across the
-      # table. The :fit probe leaves min_width out, unless the block holds the column; the table it sizes already
-      # counts it. A span in the rows shifts the columns: those are named by position, and keep the options of the
-      # column at that position, as Prawn does.
-      def narrowing(index, count, measured)
-        column = @made.column(index)
-        name = (count == @columns.size) ? @columns.keys[index] : "column #{index + 1}"
+      # Why a column of a table without spans is as wide as Prawn measured it, read off the table that raised; nil
+      # unless certain. The block holds a column only when it gave every cell of it a width.
+      def narrowing(index, measured)
         options = @columns.values[index]
-        fit = options && options[:width] == :fit
-        held_by_block = (block_width = @block_widths[index]) && (block_width - column.map(&:min_width_ignoring_span).max).abs < Prawn::FLOAT_PRECISION
-        min_width = options[:min_width] if fit && !held_by_block
-        minimum = @probing ? [measured, min_width || 0].max : measured
-        at_minimum = ->(points) { points.is_a?(Numeric) && (points - minimum).abs < Prawn::FLOAT_PRECISION }
-        kind = if at_minimum.call(min_width) then :min_width
-        elsif column.none? { |cell| at_minimum.call(cell.min_width) && at_minimum.call(cell.max_width) } then :content
-        elsif at_minimum.call(@block_widths[index]) then :block
-        elsif fit then :fit
-        elsif options && at_minimum.call(options[:width]) then :told
-        else :fixed
+        cells = @made.column(index)
+        set = @block_cells_by_column.fetch(index, [])
+        measured_at = ->(points) { points.is_a?(Numeric) && (points - measured).abs < Prawn::FLOAT_PRECISION }
+        if set.any?
+          :block if set.size == cells.size && measured_at.call(set.map { |cell| cell.instance_variable_get(:@width) }.max)
+        elsif options[:width] == :fit
+          # The probe measures a :fit column without its min_width: not the width the table it sizes gives it.
+          unless @probing
+            if measured_at.call(options[:min_width]) then :min_width
+            elsif !@probe_block_columns.include?(index) then :fit
+            end
+          end
+        elsif options[:width]
+          :width if measured_at.call(options[:width])
+        elsif cells.all? { |cell| cell.is_a?(Prawn::Table::Cell::Text) && cell.instance_variable_get(:@width).nil? }
+          :content
         end
-        [name.is_a?(Symbol) ? name.inspect : name, kind, minimum, index]
       end
 
-      # Runs the table's block, and notes the widest width it gives cells of each column, in the probe or the table it
-      # sizes: the block holds a column only at that width.
+      # "a, b or c".
+      def alternatives(words)
+        (words.size > 1) ? "#{words[0..-2].join(", ")} or #{words.last}" : words.first
+      end
+
+      # Runs the table's block, and notes the cells it gives a width, by column.
       def styled_widths(table)
-        cell_widths = -> { (0...table.column_length).map { |index| table.column(index).map { _1.instance_variable_get(:@width) } } }
-        before = cell_widths.call
+        before = table.cells.map { _1.instance_variable_get(:@width) }
         yield
-        after = cell_widths.call
-        before.each_with_index do |column_before, index|
-          set = column_before.zip(after[index]).filter_map { |old, new| new if new != old }.max
-          @block_widths[index] = [@block_widths[index], set].compact.max if set
-        end
-      end
-
-      def column_need(kind, minimum)
-        points = minimum.to_f.round(1)
-        case kind
-        when :told then "is told #{points} pt"
-        when :min_width then "is held at #{points} pt by its min_width"
-        when :block then "is set to #{points} pt in the table's block"
-        when :fit then "is fitted to #{points} pt by width: :fit"
-        when :fixed then "is #{points} pt wide"
-        else "takes #{points} pt at least"
-        end
-      end
-
-      def column_fix(kind, names, more)
-        listed = sentence(names)
-        case kind
-        when :told, :fixed then "give #{listed} #{(names.size > 1) ? "narrower widths" : "a narrower width"}"
-        when :min_width then "lower the min_width of #{listed}"
-        when :block then "narrow #{listed} in the table's block"
-        when :fit then "give #{listed} #{(names.size > 1) ? "widths" : "a width"} in points instead of :fit"
-        else "give the cells a smaller size or less padding#{", or the table fewer columns" if more}"
-        end
-      end
-
-      # "a, b and c".
-      def sentence(words)
-        (words.size > 1) ? "#{words[0..-2].join(", ")} and #{words.last}" : words.first.to_s
+        @block_cells_by_column = table.cells.zip(before).filter_map { |cell, width| cell unless cell.instance_variable_get(:@width) == width }.group_by(&:column)
       end
 
       # The width needed and the box's, rounded apart: never "needs 540.0 pt, its box has 540.0 pt". Prawn refuses a
@@ -283,6 +264,7 @@ module Gamba
           @styles.with_default_font_size do
             @made = nil
             @probing = !filling
+            @block_cells_by_column = {}
             prawn.make_table(data, options) do |table|
               table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
               style_columns(table)
@@ -303,6 +285,7 @@ module Gamba
         return widths unless widths.include?(:fit)
 
         probe = made_table(prawn, width, widths.map { (_1 == :fit) ? nil : _1 }, filling: false)
+        @probe_block_columns = @block_cells_by_column.keys
         @columns.each_value.with_index.map do |options, index|
           next options[:width] unless options[:width] == :fit
 
