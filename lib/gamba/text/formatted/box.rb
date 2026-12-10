@@ -16,9 +16,9 @@ module Gamba
           SHRINK_STEP = 0.5
 
           attr_reader :text, :at, :line_height, :ascender, :descender, :leading
-          # With direction: :auto, the level of the paragraph this box goes on with, from the box before it, which
-          # its first letter may contradict.
-          attr_writer :continued_paragraph_level
+          # With direction: :auto, the paragraph this box goes on with, as the box before it resolved it: its first
+          # letter may contradict it, and its embeddings may have started there.
+          attr_writer :continued_paragraph
 
           # Modules every new box of this class extends itself with: a subclass starts with its parent's.
           def self.extensions
@@ -68,9 +68,9 @@ module Gamba
             super
           end
 
-          # The level of the paragraph its last line leaves unfinished, nil when that line ends one.
-          def unfinished_paragraph_level
-            @paragraph_level
+          # The paragraph its last line leaves unfinished, for the next box to go on with: nil when that line ends one.
+          def unfinished_paragraph
+            @bidi_paragraph
           end
 
           def nothing_printed?

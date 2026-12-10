@@ -64,7 +64,7 @@ module Gamba
             @consumed.each do |hash|
               fragment = Fragment.new(hash[:text], hash.except(:text), @document)
               # Measured as drawn: with direction: :auto, without its directional formatting characters.
-              fragment.default_direction = :auto if @direction == :auto
+              fragment.bidi! if @direction == :auto
               @fragments << fragment
               measure(fragment)
               @max_line_height = [@max_line_height, fragment.line_height].compact.max
@@ -169,12 +169,8 @@ module Gamba
             new_unconsumed = []
             while (fragment = retrieve_fragment)
               fragment.include_trailing_white_space!
-              new_unconsumed << if @direction == :auto && fragment.direction == :auto
-                # The next box reads the text as given: its directional formatting characters too, not the :auto set here.
-                fragment.format_state.except(:direction).merge(text: fragment.bidi_text)
-              else
-                fragment.format_state.merge(text: fragment.text)
-              end
+              # With direction: :auto, the text as given, with its directional formatting characters: the same text otherwise.
+              new_unconsumed << fragment.format_state.merge(text: fragment.bidi_text)
             end
             @unconsumed = new_unconsumed.concat(@unconsumed)
           end
@@ -217,7 +213,8 @@ module Gamba
               break if hash[:text] == "\n"
 
               hash[:exclude_trailing_white_space] = true
-              break unless hash[:text].strip.empty? && @consumed.length > 1
+              text = (@direction == :auto) ? Bidi.without_formatting_characters(hash[:text]) : hash[:text]
+              break unless text.strip.empty? && @consumed.length > 1
             end
           end
         end

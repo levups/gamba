@@ -22,6 +22,10 @@ module Gamba
     # The explicit directional formatting characters and marks (LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI, PDI, LRM,
     # RLM and ALM): they steer the algorithm, and are never drawn.
     FORMATTING_CHARACTERS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
+    # White space at the start or end of a line, with the formatting characters among it, which stay.
+    LEADING_WHITE_SPACE = /\A[\t-\r \u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/
+    TRAILING_WHITE_SPACE = /[\0\t-\r \u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+\z/
+    WHITE_SPACE = "\0\t-\r "
 
     class << self
       def bidi_class(code_point)
@@ -35,6 +39,28 @@ module Gamba
       # The string without its directional formatting characters, the same string when it has none.
       def without_formatting_characters(string)
         (string.encoding == ::Encoding::UTF_8 && string.match?(FORMATTING_CHARACTERS)) ? string.gsub(FORMATTING_CHARACTERS, "") : string
+      end
+
+      # String#lstrip! and #rstrip as they would strip the string without its formatting characters, which stay:
+      # the white space a line breaks on goes, even past a mark.
+      def lstrip!(string)
+        return string.lstrip! unless string.encoding == ::Encoding::UTF_8
+
+        string.sub!(LEADING_WHITE_SPACE) { _1.delete(WHITE_SPACE) }
+      end
+
+      def rstrip(string)
+        return string.rstrip unless string.encoding == ::Encoding::UTF_8
+
+        string.sub(TRAILING_WHITE_SPACE) { _1.delete(WHITE_SPACE) }
+      end
+
+      # The text in UTF-8, nil when it has no such reading.
+      def utf8(text)
+        text = text.encode(::Encoding::UTF_8) unless text.encoding == ::Encoding::UTF_8
+        text if text.valid_encoding?
+      rescue EncodingError
+        nil
       end
 
       # Whether a string holds anything that could draw it other than in the order it is written, in a paragraph

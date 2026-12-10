@@ -537,14 +537,14 @@ module Gamba
             cursor.y -= advance(box)
             break if unprinted.empty?
 
-            # With direction: :auto, the direction of the paragraph the rest of the text goes on with.
-            @continued_paragraph_level = box.unfinished_paragraph_level
+            # With direction: :auto, the paragraph the rest of the text goes on with.
+            @continued_paragraph = box.unfinished_paragraph
             fragments = unprinted
             cursor.next_page
           end
         end
       ensure
-        @continued_paragraph_level = nil
+        @continued_paragraph = nil
       end
 
       # A page can start with this paragraph's first `orphans` lines, or with all of it when it is shorter. A trimmed
@@ -719,15 +719,19 @@ module Gamba
         line_pitch = @line_height ? {leading: line_height_leading(prawn, size)} : {}
         sized = size ? {size:} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
-          **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback).tap { _1.continued_paragraph_level = @continued_paragraph_level }
+          **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback).tap { _1.continued_paragraph = @continued_paragraph }
       end
 
       # The side a balanced text with no align: sits on: with direction: :auto, its first paragraph's.
       def balanced_side(prawn, fragments)
         return :left unless @text_options.fetch(:direction, prawn.text_direction) == :auto
 
-        text = fragments.filter_map { _1[:text] if _1[:text].encoding == ::Encoding::UTF_8 && _1[:text].valid_encoding? }.join[/\A[^\n]*/]
-        (@continued_paragraph_level || Bidi.paragraph_level(text) || 0).odd? ? :right : :left
+        level = if @continued_paragraph.nil?
+          Bidi.paragraph_level(fragments.filter_map { Bidi.utf8(_1[:text]) }.join[/\A[^\n]*/]).to_i
+        else
+          @continued_paragraph ? @continued_paragraph.paragraph_level : 0
+        end
+        level.odd? ? :right : :left
       end
 
       # With overflow: :shrink_to_line, the size at which none of its lines wraps at this width, half a point at a

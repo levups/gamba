@@ -65,7 +65,7 @@ module Gamba
             while (fragment = @arranger.next_string)
               @fragment_output = +""
               if first_fragment_on_this_line?(fragment)
-                fragment.lstrip!
+                @bidi ? Bidi.lstrip!(fragment) : fragment.lstrip!
                 drop_leading_soft_hyphens(fragment) if @hyphenated
               end
               next if empty_line?(fragment)

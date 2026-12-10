@@ -339,8 +339,69 @@ class BidiTest < Minitest::Test
       block.call
     end
     pdf.text "שלום <link href='https://example.com'>קישור</link> עולם", inline_format: true, direction: :auto
+    pdf.text "עולם <link href='https://example.com'>שלום123</link> עולם", inline_format: true, direction: :auto
 
-    assert_equal ["קישור"], words
+    assert_equal ["קישור", "שלום123"], words.reject(&:empty?)
+  end
+
+  def test_the_rest_of_a_paragraph_in_another_box_goes_on_with_its_levels
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    [["שלום abc - def", "שלום abc", "- def"], ["abc \u202Edef ghi jkl\u202C mno", "abc fed", "lkj ihg"]].each do |text, first_line, second_line|
+      [{}, {indent_paragraphs: 10}].each do |options|
+        lines = recorded_lines do
+          pdf = Prawn::Document.new(margin: 0)
+          pdf.font FONT
+          pdf.bounding_box([0, 700], width: pdf.width_of(Gamba::Bidi.without_formatting_characters(first_line)) + 2 + options.fetch(:indent_paragraphs, 0)) { pdf.text text, direction: :auto, **options }
+        end
+
+        assert_equal second_line, lines[1][1], "#{text.inspect}, #{options}: #{lines.map { _1[1] }}"
+      end
+    end
+  end
+
+  def test_combining_marks_stay_after_their_letter
+    text = "שָלוֹם"
+
+    assert_equal text.grapheme_clusters.reverse.join, visual(text)
+  end
+
+  def test_formatting_characters_the_fonts_lack_still_steer_a_native_text
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    lines = recorded_lines do
+      Gamba.document(page_size: [300, 200], margin: 20) do |document|
+        document.register_font "DejaVu", normal: FONT
+        document.style :default, font: "DejaVu"
+        document.prawn.text_direction :auto
+        document.text "\u2066abc\u2069 שלום"
+      end.to_s
+    end
+
+    assert_equal ["םולש abc"], lines.map { _1[1] }
+  end
+
+  def test_a_fragment_with_its_own_direction_draws_without_formatting_characters
+    assert_equal "abc def", visual([{text: "abc \u2066def\u2069", direction: :ltr}])
+  end
+
+  def test_indented_paragraphs_mixing_encodings_render
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    pdf = Prawn::Document.new
+    pdf.font FONT
+    pdf.formatted_text [{text: "été "}, {text: (+"\xE9t\xE9").force_encoding(Encoding::Windows_1252)}], direction: :auto, indent_paragraphs: 10
+
+    assert_equal 1, pdf.page_count
+  end
+
+  def test_white_space_a_line_breaks_on_goes_past_formatting_characters
+    [["aaa bbb \u200F ccc", "aaa bbb"], ["אאא בבב \u2067 גגג\u2069", "אאא בבב"]].each do |text, first_line|
+      lines = drawn(text, width: text_width(first_line) + 1).chunk_while { _1[2] == _2[2] }.map { |line| line.map { _1[1] }.join }
+
+      assert_equal 2, lines.size, text.inspect
+      lines.each { assert_equal _1.strip, _1, text.inspect }
+    end
   end
 
   def test_the_word_break_follows_the_last_piece_of_its_line

@@ -112,6 +112,13 @@ module Gamba
             update_text
           end
 
+          # In a box drawn with direction: :auto, the Unicode Bidirectional Algorithm reads its text as written, whatever
+          # its own direction.
+          def bidi!
+            @bidi = true
+            update_text
+          end
+
           def include_trailing_white_space!
             @format_state.delete(:exclude_trailing_white_space)
             update_text
@@ -207,18 +214,18 @@ module Gamba
           # reads, which #bidi_text keeps: rule X9 removes them, and a font without a glyph for them would draw boxes.
           def update_text
             @bidi_text = process_text(@original_text)
-            @text = (direction == :auto) ? Bidi.without_formatting_characters(@bidi_text) : @bidi_text
+            @text = (@bidi || direction == :auto) ? Bidi.without_formatting_characters(@bidi_text) : @bidi_text
           end
 
           def process_text(text)
             string = (text.encoding == ::Encoding::UTF_8) ? text.gsub(ZWSP, "") : text
             if @format_state[:exclude_trailing_white_space]
-              string = string.rstrip
+              string = (@bidi || direction == :auto) ? Bidi.rstrip(string) : string.rstrip
               string = process_soft_hyphens(string[0..-2]) + string[-1..] if soft_hyphens_need_processing?(string)
             elsif soft_hyphens_need_processing?(string)
               string = process_soft_hyphens(string)
             end
-            (direction == :rtl) ? string.reverse : string
+            (direction == :rtl && !@bidi) ? string.reverse : string
           end
 
           def soft_hyphens_need_processing?(string)

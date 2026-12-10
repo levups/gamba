@@ -79,8 +79,7 @@ module Gamba
             @paragraph_level = @bidi_paragraph ? @bidi_paragraph.paragraph_level : 0
             @line_direction = @paragraph_level.odd? ? :rtl : :ltr
             @align = (@line_direction == :rtl) ? :right : :left if @auto_align
-            # Read as written, in UTF-8: a fragment's own direction: :rtl holds its text reversed.
-            texts = fragments.map { utf8((_1.direction == :rtl) ? _1.bidi_text.reverse : _1.bidi_text) }
+            texts = fragments.map { Bidi.utf8(_1.bidi_text) }
             unless @bidi_paragraph && texts.each_with_index.all? { |text, index| text&.length == fragments[index].bidi_text.length }
               fragments.last.word_break_after = true if word_break
               return fragments
@@ -97,9 +96,19 @@ module Gamba
             end
             runs = level_runs(fragments, texts, levels)
             order = Bidi.visual_order(runs.map(&:last))
+            first_index_by_fragment = {}.compare_by_identity
             last_index_by_fragment = {}.compare_by_identity
-            order.reverse_each { |index| last_index_by_fragment[runs[index].first] ||= index }
-            drawn = order.map { |index| bidi_piece(*runs[index], line, last: last_index_by_fragment[runs[index].first] == index) }
+            order.each do |index|
+              first_index_by_fragment[runs[index].first] ||= index
+              last_index_by_fragment[runs[index].first] = index
+            end
+            text_by_fragment = fragments.zip(texts).to_h.compare_by_identity
+            drawn = order.map do |index|
+              fragment = runs[index].first
+              # A link reads its words as written, once: the first piece drawn holds them all.
+              logical_text = (first_index_by_fragment[fragment] == index) ? text_by_fragment[fragment] : ""
+              bidi_piece(*runs[index], line, logical_text:, last: last_index_by_fragment[fragment] == index)
+            end
             drawn.each { _1.word_break_after = false }
             drawn.last.word_break_after = true if word_break
             drawn
@@ -125,17 +134,18 @@ module Gamba
             level_runs
           end
 
-          # A piece of a fragment, drawn reversed and mirrored at an odd level. Each piece but the last drawn of its
-          # fragment keeps the character spacing its last glyph had in the fragment, measured whole.
-          def bidi_piece(fragment, start, length, level, line, last:)
-            return fragment if length == fragment.text.length && fragment.direction != :rtl && (length.zero? || level.even?)
+          # A piece of a fragment, drawn reversed and mirrored at an odd level, a grapheme at a time: combining marks
+          # stay after their letter. Each piece but the last drawn of its fragment keeps the character spacing its
+          # last glyph had in the fragment, measured whole.
+          def bidi_piece(fragment, start, length, level, line, logical_text:, last:)
+            return fragment if length == fragment.text.length && (length.zero? || level.even?)
 
-            logical_text = line[start, length]
-            text = level.odd? ? mirrored(fragment, logical_text.reverse) : logical_text
+            text = line[start, length]
+            text = mirrored(fragment, text.grapheme_clusters.reverse.join) if level.odd?
             encoding = fragment.text.encoding
             text = text.encode(encoding) unless encoding == ::Encoding::UTF_8
             piece = Fragment.new(text, fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
-            piece.logical_text = logical_text if level.odd?
+            piece.logical_text = logical_text
             @arranger.measure(piece)
             # The line keeps the width it was wrapped at.
             piece.width = piece.width + fragment.character_spacing unless last
@@ -144,27 +154,17 @@ module Gamba
           end
 
           # Rules X1 to I2 over the paragraph, from this line to its end, read once: isolates and embeddings may span
-          # fragments and lines. A line ending on a newline ends its paragraph: what follows is the next one's. False
-          # for a left-to-right paragraph nothing reorders.
+          # fragments, lines and boxes. A line ending on a newline ends its paragraph: what follows is the next one's.
+          # False for a left-to-right paragraph nothing reorders.
           def bidi_paragraph(fragments, newline)
-            texts = fragments.map { _1.original_text }
+            texts = fragments.map(&:original_text)
             (newline ? [] : @arranger.unconsumed).each do |hash|
               break if hash[:text] == "\n"
 
               texts << hash[:text]
             end
-            paragraph = texts.filter_map { utf8(_1) }.join
-            return false if @paragraph_level.to_i.zero? && !Bidi.reorders?(paragraph)
-
-            Bidi::ParagraphLines.new(paragraph, @paragraph_level)
-          end
-
-          # The text in UTF-8, nil when it has no such reading.
-          def utf8(text)
-            text = text.encode(::Encoding::UTF_8) unless text.encoding == ::Encoding::UTF_8
-            text if text.valid_encoding?
-          rescue EncodingError
-            nil
+            paragraph = texts.filter_map { Bidi.utf8(_1) }.join
+            Bidi.reorders?(paragraph) && Bidi::ParagraphLines.new(paragraph, nil)
           end
 
           # A line drawn from right to left mirrors only the characters its font has a mirror image for.
@@ -211,8 +211,9 @@ module Gamba
             @baseline_y = 0
             @printed_lines = []
             @laid_out_lines&.clear
-            @paragraph_level = @continued_paragraph_level
-            @bidi_paragraph = nil
+            # Each box reads the lines of a paragraph it goes on with from where the box before it stopped.
+            @bidi_paragraph = @continued_paragraph&.dup
+            @paragraph_level = nil
             @nothing_printed = true
             @everything_printed = false
           end

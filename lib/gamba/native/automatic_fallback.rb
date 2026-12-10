@@ -231,6 +231,9 @@ module Gamba
           end
           return hyphen_font if hyphen_font
         end
+        # With direction: :auto, the box reads the directional formatting characters, then draws without them.
+        return previous || OWN if @direction == :auto && Bidi.without_formatting_characters(cluster).empty?
+
         candidates = (previous.nil? || previous == OWN) ? [OWN] : [previous, OWN]
         candidates.find do |font|
           candidate_font = (font == OWN) ? own_font : @document.font(font[0], style: font[1])

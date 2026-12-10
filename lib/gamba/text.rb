@@ -36,8 +36,8 @@ module Gamba
         array = array.map { |fragment| fragment[:color] ? fragment : fragment.merge(color:) } if color
 
         # A text drawn while this one moves to a new page, such as a header, has paragraphs of its own.
-        outer_paragraph_level = @bidi_paragraph_level
-        @bidi_paragraph_level = nil
+        outer_paragraph = @bidi_paragraph
+        @bidi_paragraph = nil
         if @indent_paragraphs
           text_formatter.array_paragraphs(array).each do |paragraph|
             remaining_text = draw_indented_formatted_line(paragraph, options)
@@ -55,7 +55,7 @@ module Gamba
           draw_remaining_formatted_text_on_new_pages(remaining_text, options)
         end
       ensure
-        @bidi_paragraph_level = outer_paragraph_level
+        @bidi_paragraph = outer_paragraph
       end
 
       def text_box(string, options = {})
@@ -234,8 +234,8 @@ module Gamba
       def draw_indented_formatted_line(string, options)
         direction = options.fetch(:direction, text_direction)
         if direction == :auto
-          @bidi_paragraph_level = Bidi.paragraph_level(string.map { _1[:text] }.join) || 0
-          direction = @bidi_paragraph_level.odd? ? :rtl : :ltr
+          @bidi_paragraph = nil
+          direction = Bidi.paragraph_level(string.filter_map { Bidi.utf8(_1[:text]) }.join).to_i.odd? ? :rtl : :ltr
         end
         gap = (direction == :ltr) ? [@indent_paragraphs, 0] : [0, @indent_paragraphs]
         indent(*gap) { fill_formatted_text_box(string, options.merge(single_line: true)) }
@@ -244,9 +244,9 @@ module Gamba
       def fill_formatted_text_box(text, options)
         merge_text_box_positioning_options(options)
         box = Formatted::Box.new(text, options)
-        box.continued_paragraph_level = @bidi_paragraph_level
+        box.continued_paragraph = @bidi_paragraph
         remaining_text = box.render
-        @bidi_paragraph_level = box.unfinished_paragraph_level
+        @bidi_paragraph = box.unfinished_paragraph
         @no_text_printed = box.nothing_printed?
         @all_text_printed = box.everything_printed?
         self.y -= box.height
