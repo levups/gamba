@@ -83,18 +83,42 @@ class OutputIntentTest < Minitest::Test
     end
   end
 
-  def test_a_pathname_is_read_as_bytes_whatever_the_default_encodings
+  def test_a_pathname_or_a_file_is_read_as_bytes_whatever_the_default_encodings
     external, internal = Encoding.default_external, Encoding.default_internal
     verbose, $VERBOSE = $VERBOSE, nil
     Encoding.default_external, Encoding.default_internal = Encoding::ISO_8859_1, Encoding::UTF_8
-    pdf = with_profile_file(CmykProfile.bytes) { Prawn::Document.new(output_intent: Pathname.new(_1)).render }
+    pdfs = with_profile_file(CmykProfile.bytes) do |path|
+      [Prawn::Document.new(output_intent: Pathname.new(path)).render, File.open(path) { Prawn::Document.new(output_intent: _1).render }]
+    end
     Encoding.default_external, Encoding.default_internal = external, internal
-    objects = PdfObjects.new(pdf)
 
-    assert_equal CmykProfile.bytes, objects.stream(objects.value(objects.catalog.fetch("/OutputIntents").first)["/DestOutputProfile"])
+    pdfs.each do |pdf|
+      objects = PdfObjects.new(pdf)
+      assert_equal CmykProfile.bytes, objects.stream(objects.value(objects.catalog.fetch("/OutputIntents").first)["/DestOutputProfile"])
+    end
   ensure
     Encoding.default_external, Encoding.default_internal = external, internal
     $VERBOSE = verbose
+  end
+
+  def test_a_pipe_is_read_as_it_comes
+    reader, writer = IO.pipe
+    writer.write(CmykProfile.bytes)
+    writer.close
+    objects = PdfObjects.new(Prawn::Document.new(output_intent: reader).render)
+
+    assert_equal 4, objects.value(objects.value(objects.catalog.fetch("/OutputIntents").first)["/DestOutputProfile"])["/N"]
+  ensure
+    reader&.close
+  end
+
+  def test_an_io_read_before_or_an_attachment_gives_the_whole_profile
+    io = StringIO.new(CmykProfile.bytes)
+    attachment = Struct.new(:download).new(CmykProfile.bytes)
+    [io, io, attachment].each do |profile|
+      objects = PdfObjects.new(Prawn::Document.new(output_intent: profile).render)
+      assert_equal CmykProfile.bytes, objects.stream(objects.value(objects.catalog.fetch("/OutputIntents").first)["/DestOutputProfile"])
+    end
   end
 
   def test_a_name_ruby_cannot_write_in_unicode_raises_at_once
@@ -129,6 +153,8 @@ class OutputIntentTest < Minitest::Test
     assert_match(/needs profile/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: {identifier: "FOGRA39"}) }.message)
     assert_match(/give a string/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: {profile: profile.call, identifier: :fogra39}) }.message)
     assert_match(/path or an IO/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: 39) }.message)
+    assert_match(/StringIO.new\(bytes\)/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: CmykProfile.bytes) }.message)
+    assert_match(/missing.icc not found/, assert_raises(ArgumentError) { Prawn::Document.new(output_intent: Pathname.new("missing.icc")) }.message)
     assert_raises(ArgumentError) { Gamba.document(output_intents: profile.call) }
   end
 

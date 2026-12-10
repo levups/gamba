@@ -64,15 +64,30 @@ module Gamba
     private
 
     def read(profile)
-      unless profile.is_a?(String) || profile.is_a?(Pathname) || profile.respond_to?(:read) || profile.respond_to?(:download)
+      bytes = if profile.is_a?(String) || profile.is_a?(Pathname)
+        raise ArgumentError, "output_intent's profile is bytes, not a path: give them as StringIO.new(bytes)" if profile.to_s.include?("\0")
+        raise ArgumentError, "output_intent's profile #{profile} not found" unless File.file?(profile)
+
+        File.binread(profile)
+      elsif profile.respond_to?(:read)
+        # A text-mode File would transcode the profile as it reads it.
+        profile.binmode if profile.respond_to?(:binmode)
+        rewind(profile)
+        profile.read
+      elsif profile.respond_to?(:download)
+        profile.download
+      else
         raise ArgumentError, "output_intent's profile is #{profile.inspect}: give the ICC profile's path or an IO"
       end
+      raise ArgumentError, "output_intent's profile is empty" if bytes.nil? || bytes.empty?
 
-      # Pathname answers read, which would read it as text: its path is read as bytes.
-      bytes = ImportedPage.bytes(profile.is_a?(Pathname) ? profile.to_path : profile)
-      raise ArgumentError, "output_intent's profile is empty" if bytes.empty?
+      bytes.b
+    end
 
-      bytes
+    def rewind(io)
+      io.rewind if io.respond_to?(:rewind)
+    rescue Errno::ESPIPE # a pipe, read from where it stands
+      nil
     end
 
     # Written as UTF-16 unless ASCII, so it must convert to Unicode.
