@@ -1612,6 +1612,7 @@ module Gamba
       # a page, unless it opens this one or its start would not fit one anyway, and breaks as if it were not kept.
       # A background or a border is drawn on each page around what it holds of the stack.
       def flow(prawn, cursor, left, width)
+        check_header_fields(prawn)
         page_height = cursor.page_height
         return super if moves_whole?(prawn, width, page_height) || (decorated? && cursor.fits?(height(prawn, width)))
 
@@ -1692,14 +1693,18 @@ module Gamba
         child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
       end
 
-      # A header leaves room on a page for what follows it. A tagged document reads its copies as artifacts, which
-      # hold no form field: one in the header raises before the stack is drawn, not on the page its data grows to.
+      # A tagged document reads a header's copies as artifacts, which hold no form field: one in the header raises
+      # before the stack is drawn, whether or not it grows to another page.
+      def check_header_fields(prawn)
+        return unless repeats_header? && prawn.tagged? && (field = @children.first.field)
+
+        raise prawn.send(:tagging_violation), "#{prawn.send(:tagging_standard)} reads a stack's header again on each page as an " \
+          "artifact, which holds no form field, and #{field.send(:description)} is in one: place it below the header"
+      end
+
+      # A header leaves room on a page for what follows it.
       def header_bounds(prawn, cursor, left, width)
         header = @children.first
-        if prawn.tagged? && (field = header.field)
-          raise prawn.send(:tagging_violation), "#{prawn.send(:tagging_standard)} reads a stack's header again on each page as an " \
-            "artifact, which holds no form field, and #{field.send(:description)} is in one: place it below the header"
-        end
         header_width = child_width(header, width)
         header_height = header.height(prawn, header_width) + @gap
         if header_height >= cursor.page_height

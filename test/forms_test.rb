@@ -109,12 +109,17 @@ class FormsTest < Minitest::Test
     assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { ua.call.text_field "name", tooltip: "Name", value: "Alice" }
     assert_raises(Prawn::Errors::PdfAViolation) { Gamba.document(pdf_a: :a, lang: "en").prawn.check_box "agree", at: [0, 700], tooltip: "Agree" }
 
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
-      ua.call.stack(header: true) do |stack|
-        stack.row { _1.check_box "all", tooltip: "Select all" }
-        stack.text "Alice"
+    [{}, {background: "eeeeee"}, {keep_together: true}].each do |options|
+      assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
+        ua.call.stack(header: true, **options) do |stack|
+          stack.row { _1.check_box "all", tooltip: "Select all" }
+          stack.text "Alice"
+        end
       end
     end
+
+    helvetica = ua.call.tap { _1.register_font "Helvetica", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf") }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { helvetica.text_field "name", tooltip: "Name", value: "Zoë" }
 
     document = ua.call
     document.radio_button "size", value: "s", tooltip: "Size"
@@ -133,6 +138,19 @@ class FormsTest < Minitest::Test
     assert_equal 1, page["/Annots"].size
     assert_equal 1, objects.of_type("/StructElem").count { _1["/S"] == "/Form" }
     assert_equal({"agree" => "I agree"}, tooltips(pdf))
+    assert_valid_pdf_ua pdf
+  end
+
+  def test_a_deleted_page_takes_its_fields_form_elements_with_it
+    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}))
+    document.text "Order", role: :h1
+    document.check_box "agree", tooltip: "I agree"
+    document.page_break
+    document.check_box "news", tooltip: "Send me news"
+    document.prawn.delete_page(-1)
+    pdf = document.to_s
+
+    assert_equal 1, PdfObjects.new(pdf).of_type("/StructElem").count { _1["/S"] == "/Form" }
     assert_valid_pdf_ua pdf
   end
 

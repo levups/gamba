@@ -424,7 +424,8 @@ module Gamba
       reference.data.replace(Type: :StructElem, S: element.type, P: parent, **element.attributes)
       reference.data[:K] = element.kids.filter_map do |kid|
         case kid
-        when Tagging::Element then structure_reference(kid, reference, references, kept_pages)
+        # A Form element holds one widget, and goes with the page it is on (ISO 14289-1 §7.18.4).
+        when Tagging::Element then structure_reference(kid, reference, references, kept_pages) unless kid.type == :Form && kid.kids.none? { kept_pages[_1.page] }
         when Tagging::Annotation then {Type: :OBJR, Obj: kid.reference, Pg: kid.page.dictionary} if kept_pages[kid.page]
         else
           page, mcid = kid

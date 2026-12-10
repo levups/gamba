@@ -115,7 +115,7 @@ module Gamba
       raise ArgumentError, "a field named #{name.inspect} is already written, and it is not radio buttons: give each field its own name" if group && !radio_group?(group)
       named = tooltip && field_text(tooltip)
       if named && group&.data&.key?(:TU) && group.data[:TU] != named
-        raise ArgumentError, "the radio buttons #{name.inspect} already have a tooltip: give it to one button, or the same to each"
+        raise ArgumentError, "the radio buttons #{name.inspect} already have a tooltip: give it to the first button, or the same to each"
       end
 
       group ||= radio_group(name, tooltip)
@@ -293,11 +293,14 @@ module Gamba
       ref!({Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height], Resources: resources}, content)
     end
 
+    # Raised under PDF/UA whatever font family "Helvetica" names: the appearance writes the unembedded /Helv.
     def form_helvetica
+      if pdf_ua?
+        raise Prawn::Errors::PdfUaViolation, "PDF/UA embeds every font, and form fields draw their values and options in Helvetica, " \
+          "which Gamba does not embed yet: leave the value out, and choose from a dropdown rather than a list box"
+      end
+
       @form_helvetica ||= find_font("Helvetica")
-    rescue Prawn::Errors::PdfUaViolation
-      raise Prawn::Errors::PdfUaViolation, "PDF/UA embeds every font, and form fields draw their values and options in Helvetica, " \
-        "which Gamba does not embed yet: leave the value out, and choose from a dropdown rather than a list box"
     end
 
     def form_fonts(name)
