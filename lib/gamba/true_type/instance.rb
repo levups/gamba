@@ -56,6 +56,9 @@ module Gamba
       # the work and memory stay in proportion to the font's size.
       MAXIMUM_POINTS_MOVED = 100_000
       MAXIMUM_POINTS_MOVED_PER_BYTE = 2
+      # Bytes of glyf and gvar counted per byte given: real WOFF 2 fonts unpack them 1.2 to 1.8 times, a crafted WOFF
+      # of zeros a thousand times.
+      MAXIMUM_UNPACKED_BYTES_PER_BYTE = 10
       # Region indices and deltas HVAR's advances read, each item once: a real font reads its glyph count times the
       # few regions of each (Noto Sans SC, 31,037). Item data offsets that overlap would have a crafted font of 65,535
       # regions read them for every glyph.
@@ -94,12 +97,15 @@ module Gamba
         @named = @named_instances.find { _1.coordinates == @coordinates }
         @normalized = apply_avar(@axes.map { |axis| normalize(axis, @coordinates.fetch(axis.tag)) })
         @gvar = file.table("gvar")
+        # Read and checked once: a malformed header would otherwise be read again for each glyph drawn.
+        @glyph_variation_offsets, @shared_tuples = read_gvar_header if @gvar
         @hvar = file.table("HVAR")
         @outline_by_glyph = {}
         @failure_by_glyph = {}
         @scalar_by_shared_tuple = {}
         @points_moved = 0
-        @maximum_points_moved = MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_BYTE * (@gvar.to_s.bytesize + file.table("glyf").to_s.bytesize))
+        font_size = [@gvar.to_s.bytesize + file.table("glyf").to_s.bytesize, file.source_size * MAXIMUM_UNPACKED_BYTES_PER_BYTE].min
+        @maximum_points_moved = MAXIMUM_POINTS_MOVED + (MAXIMUM_POINTS_MOVED_PER_BYTE * font_size)
         @hvar_values_read = 0
       end
 
@@ -531,7 +537,7 @@ module Gamba
           peaks = if index.anybits?(EMBEDDED_PEAK_TUPLE)
             read_tuple(data, position).tap { position += @axes.size * 2 }
           else
-            shared_tuples[index & TUPLE_INDEX_MASK] || raise(Error, "shared tuple #{index & TUPLE_INDEX_MASK} missing")
+            @shared_tuples[index & TUPLE_INDEX_MASK] || raise(Error, "shared tuple #{index & TUPLE_INDEX_MASK} missing")
           end
           starts = ends = nil
           if index.anybits?(INTERMEDIATE_REGION)
@@ -567,29 +573,23 @@ module Gamba
       end
 
       def glyph_variation_data(glyph)
-        offsets = glyph_variation_offsets
+        offsets = @glyph_variation_offsets
         @gvar.byteslice(offsets[glyph], offsets[glyph + 1] - offsets[glyph]) || "".b
       end
 
-      def glyph_variation_offsets
-        @glyph_variation_offsets ||= begin
-          axis_count, _, _, glyph_count, flags, data_offset = @gvar.unpack("@4 n2 N n2 N")
-          raise Error, "Malformed font: its gvar table varies #{axis_count} axes, its fvar declares #{@axes.size}" unless axis_count == @axes.size
-          raise Error, "Malformed font: its gvar table holds #{glyph_count} glyphs, the font #{@file.glyph_count}" unless glyph_count == @file.glyph_count
+      # Each glyph's variation data offsets, then the peaks variations share.
+      def read_gvar_header
+        axis_count, shared_count, shared_offset, glyph_count, flags, data_offset = @gvar.unpack("@4 n2 N n2 N")
+        raise Error, "Malformed font: its gvar table varies #{axis_count} axes, its fvar declares #{@axes.size}" unless axis_count == @axes.size
+        raise Error, "Malformed font: its gvar table holds #{glyph_count} glyphs, the font #{@file.glyph_count}" unless glyph_count == @file.glyph_count
 
-          offsets = flags.anybits?(1) ? @gvar.unpack("@20 N#{glyph_count + 1}") : @gvar.unpack("@20 n#{glyph_count + 1}").map { _1 * 2 }
-          raise Error, "Malformed font: its gvar offsets run past the table" if offsets.any?(nil)
-          raise Error, "Malformed font: its gvar offsets are out of order" unless offsets.each_cons(2).all? { |first, last| first <= last }
+        offsets = flags.anybits?(1) ? @gvar.unpack("@20 N#{glyph_count + 1}") : @gvar.unpack("@20 n#{glyph_count + 1}").map { _1 * 2 }
+        raise Error, "Malformed font: its gvar offsets run past the table" if offsets.any?(nil)
+        raise Error, "Malformed font: its gvar offsets are out of order" unless offsets.each_cons(2).all? { |first, last| first <= last }
+        raise Error, "Malformed font: its gvar shared tuples run past the table" if shared_offset + (shared_count * axis_count * 2) > @gvar.bytesize
 
-          offsets.map { _1 + data_offset }
-        end
-      end
-
-      def shared_tuples
-        @shared_tuples ||= begin
-          shared_count, shared_offset = @gvar.unpack("@6 n N")
-          Array.new(shared_count) { |index| read_tuple(@gvar, shared_offset + (index * @axes.size * 2)) }
-        end
+        shared_tuples = Array.new(shared_count) { |index| read_tuple(@gvar, shared_offset + (index * axis_count * 2)) }
+        [offsets.map { _1 + data_offset }, shared_tuples]
       end
 
       # Packed point numbers: a count, then runs of increments, bytes or words. A count of 0 means every point.

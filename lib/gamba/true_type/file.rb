@@ -66,7 +66,8 @@ module Gamba
       end
       private_class_method :cache
 
-      attr_reader :bytes, :offset
+      # source_size: the bytes given, before a WOFF or WOFF 2 font unpacks.
+      attr_reader :bytes, :offset, :source_size
 
       # variations: (axis tags and values) or instance: (a named instance) read a variable font as the static font
       # at that position of its design space.
@@ -270,6 +271,7 @@ module Gamba
       end
 
       def read(bytes, index, resource, variations, instance)
+        @source_size = bytes.bytesize
         bytes = Woff.decode(bytes.b) if Woff.woff?(bytes.b)
         @bytes = bytes.b.freeze
         @offset = resource ? resource_offset(index) : 0

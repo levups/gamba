@@ -2,11 +2,14 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
+require_relative "support/woff_bytes"
 
 # A variable TrueType font draws as the static font of the position asked. The fixtures are subsets of Inter 4 (SIL
 # Open Font License, in Inter-OFL.txt): Inter-Variable-Subset.ttf from the variable font, Inter-SemiBold-Subset.otf
 # from the foundry's own SemiBold, both cut with fontTools' pyftsubset to the characters these tests draw.
 class VariableFontTest < Minitest::Test
+  include WoffBytes
+
   FIXTURES = File.join(__dir__, "fixtures/fonts")
   VARIABLE = File.join(FIXTURES, "Inter-Variable-Subset.ttf")
   SEMIBOLD = File.join(FIXTURES, "Inter-SemiBold-Subset.otf")
@@ -311,6 +314,24 @@ class VariableFontTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba::TrueType::File.new(File.binread(VARIABLE), variations: {"\xFFght".b => 650}) }
   end
 
+  # 6 MB of zeros past gvar's last glyph shrink to a few kilobytes in a WOFF: the budget follows the bytes given,
+  # which would otherwise let a 60 KB file hold a request for a minute.
+  def test_a_compressed_font_is_budgeted_by_the_bytes_given
+    woff = woff_bytes(crafted_font(glyphs: [15], tuple_count: 4_095, point_count: 3_000, gvar_padding: 6_000_000))
+
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(woff, variations: {wght: 700}).glyph_data(15) }
+    assert_operator error.message[/more than (\d+) points/, 1].to_i, :<, 2_000_000
+  end
+
+  # Shared tuples run past gvar's end by a byte: read once, when the font opens, not again for each glyph drawn.
+  def test_a_gvar_whose_shared_tuples_run_past_its_end_raises_on_open
+    tuples_offset = 20 + (104 * 4)
+    gvar = [1, 0, 1, 65_535, tuples_offset, 103, 1, tuples_offset + 131_069].pack("n4 N n2 N") + ([0].pack("N") * 104) + ("\x00".b * 131_069)
+
+    error = assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(rebuilt_font(gvar:), variations: {wght: 700}) }
+    assert_equal "Malformed font: its gvar shared tuples run past the table", error.message
+  end
+
   def test_a_position_is_cached_however_it_is_written
     assert_same Gamba::TrueType::File.open(VARIABLE, variations: {wght: 700}), Gamba::TrueType::File.open(VARIABLE, variations: {"wght" => 700.0})
   end
@@ -372,14 +393,15 @@ class VariableFontTest < Minitest::Test
 
   # The variable fixture without HVAR, the given glyphs replaced by one of point_count points, half of them moved by
   # each of tuple_count variations.
-  def crafted_font(glyphs:, tuple_count:, point_count: 30_000, zero_deltas: true)
+  def crafted_font(glyphs:, tuple_count:, point_count: 30_000, zero_deltas: true, gvar_padding: 0)
     big_glyph = big_glyph(point_count)
     deltas = (zero_deltas ? [0xBF].pack("C") : ([0x3F] + ([1] * 64)).pack("C*")) * ((point_count / 2 / 64) + 1)
     points = [0x80 | ((point_count / 2) >> 8), (point_count / 2) & 0xFF].pack("C2") +
       Array.new((point_count / 2 / 128.0).ceil) { |run| [[127, (point_count / 2) - 1 - (run * 128)].min].pack("C") + ([2].pack("C") * [128, (point_count / 2) - (run * 128)].min) }.join
     headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize * 2, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
     variation_data = headers + points + (deltas * 2 * tuple_count)
-    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar: gvar_table(glyphs.to_h { [_1, variation_data] }), without: %w[HVAR])
+    gvar = gvar_table(glyphs.to_h { [_1, variation_data] }) + ("\x00".b * gvar_padding)
+    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar:, without: %w[HVAR])
   end
 
   # One contour of point_count points a unit apart, in a few hundred bytes: repeated flags, one byte per coordinate.
