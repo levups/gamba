@@ -49,10 +49,11 @@ module Gamba
       # File::MAXIMUM_CMAP_CODES bounds.
       def painted(ranges)
         bounds = ranges.flat_map { |first, last| [first, last + 1] }.sort!.uniq
+        run_by_bound = bounds.each_with_index.to_h
         range_by_run = Array.new(bounds.size)
         ranges.each do |range|
           first, last = range
-          (bounds.bsearch_index { _1 >= first }...bounds.bsearch_index { _1 > last }).each { range_by_run[_1] = range }
+          (run_by_bound[first]...run_by_bound[last + 1]).each { range_by_run[_1] = range }
         end
         range_by_run.each_with_index.filter_map { |range, run| [bounds[run], bounds[run + 1] - 1, range[2]] if range }
       end
