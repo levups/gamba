@@ -88,6 +88,30 @@ class CharacterSpacingTest < Minitest::Test
     end
   end
 
+  def test_a_paragraph_justified_as_a_whole_stays_inside_its_box
+    mixed = "<font character_spacing='3'>#{TEXT.sub("by her sister", '\0</font>')}"
+    [[TEXT * 2, 1, {}], [TEXT * 2, 1.5, {hyphenate: "en"}], [mixed, 1, {inline_format: true}]].each do |text, spacing, options|
+      words = words_of { text_box text, at: [LEFT, 700], width: WIDTH, align: :justify, justify: :paragraph, character_spacing: spacing, size: 10, **options }
+
+      assert_inside words, "character_spacing #{spacing}, #{options}"
+    end
+  end
+
+  def test_a_paragraph_justified_as_a_whole_fits_a_box_as_wide_as_its_last_line
+    pdf = Prawn::Document.new
+    line = "had of into into bank"
+    [0.1, 1, 2].each do |spacing|
+      pdf.character_spacing(spacing) do
+        [line, "#{line} #{line}"].each do |text|
+          box = Prawn::Text::Box.new(text, document: pdf, at: [0, 700], width: pdf.width_of(line, size: 9), size: 9, align: :justify, justify: :paragraph)
+          box.render(dry_run: true)
+
+          assert_equal text.scan(line), box.text.lines.map(&:chomp), "character_spacing #{spacing}"
+        end
+      end
+    end
+  end
+
   def test_hyphenated_lines_with_zero_width_spaces_stay_inside_their_box
     font_file = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
     skip CORPUS_MISSING_MESSAGE unless File.exist?(font_file)

@@ -61,7 +61,11 @@ module Gamba
             @narrowest_space_width = Float::INFINITY
             previous_width = 0
             last_word = nil
-            segments.each do |text, offset, fit_width, width|
+            # Where the last text set with character spacing ends: the wrapper lets a line holding some come out a hair
+            # wider than its box.
+            @spaced_text_end_width = -Float::INFINITY
+            segments.each do |text, offset, fit_width, width, spaced, leading_spacing|
+              @spaced_text_end_width = width if spaced
               breaks = LineWrap::BREAKS_BY_ENCODING[text.encoding]
               if text.match?(breaks.white_space_pattern)
                 if (count = text.count(" ")).positive?
@@ -71,6 +75,10 @@ module Gamba
                 end
                 add_space_break(last_word, width, space_width, spaces) if last_word
               else
+                # A word starting a line starts its own fragment there, without the character spacing it was measured
+                # after.
+                line_start = @breaks.last
+                line_start.start_width += leading_spacing if line_start.start_width == previous_width
                 last_word = Break.new(offset, width, width, space_width, space_width, spaces, spaces, 0)
                 soft_hyphen = breaks.soft_hyphen && text.end_with?(breaks.soft_hyphen)
                 if soft_hyphen || text.end_with?("-")
@@ -143,8 +151,12 @@ module Gamba
           # when it does not fit.
           def line_badness(start, line_end, width, last_line)
             slack = width - (line_end.end_width - start.start_width)
-            # The last line is wrapped at the box's width, by the wrapper, which takes a line exactly as wide but no wider.
-            return slack.negative? ? nil : 0 if last_line
+            # The last line is wrapped at the box's width, by the wrapper, which takes a line exactly as wide but no wider,
+            # unless it holds spaced text.
+            if last_line
+              tolerance = (@spaced_text_end_width > start.start_width) ? LineWrap::SPACED_WIDTH_TOLERANCE_POINTS : 0
+              return (slack < -tolerance) ? nil : 0
+            end
 
             if slack.negative?
               shrink = shrink(start, line_end)
