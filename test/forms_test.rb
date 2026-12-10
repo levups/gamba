@@ -76,12 +76,26 @@ class FormsTest < Minitest::Test
     assert_equal rasterized(filled), rasterized(flat)
   end
 
+  # Tagged, the widget is also an object reference of a /Form element.
   def test_a_flattened_password_field_leaves_its_value_nowhere_in_the_file
-    flat = Gamba.fill(order_form, {"secret" => "swordfish"}, flatten: true)
-    written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
+    tagged = Prawn::Document.new do
+      text_field "secret", at: [0, 550], width: 120, height: 20, password: true
+      page = state.page.dictionary
+      widget = page.data[:Annots].first
+      root = ref!(Type: :StructTreeRoot)
+      form = ref!(Type: :StructElem, S: :Form, P: root, Pg: page, K: [{Type: :OBJR, Obj: widget, Pg: page}])
+      root.data.update(K: [form], ParentTree: ref!(Nums: [0, form]), ParentTreeNextKey: 1)
+      widget.data[:StructParent] = 0
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
 
-    assert_includes written, "Alice Martin"
-    ["swordfish", "hunter2", "/Widget"].each { refute_includes written, _1 }
+    [order_form, tagged].each do |form|
+      flat = Gamba.fill(form, {"secret" => "swordfish"}, flatten: true)
+      written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
+
+      assert_includes written, "*********"
+      ["swordfish", "hunter2", "/Widget"].each { refute_includes written, _1 }
+    end
   end
 
   def test_fill_drops_javascript_and_refuses_what_a_field_cannot_take

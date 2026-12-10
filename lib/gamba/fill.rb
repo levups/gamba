@@ -189,6 +189,7 @@ module Gamba
     # Each widget's appearance drawn where it sits, through the matrix that fits its box into its rectangle; the
     # widgets and the form go.
     def flatten_pages
+      flattened = {}.compare_by_identity
       @page_copies.each do |page|
         annotations = value_of(page.data[:Annots])
         next unless annotations.is_a?(Array)
@@ -196,6 +197,7 @@ module Gamba
         widgets, others = annotations.partition { value_of(_1).is_a?(Hash) && value_of(_1)[:Subtype] == WIDGET }
         next if widgets.empty?
 
+        widgets.each { flattened[value_of(_1)] = true }
         drawing = +"Q\n"
         xobjects = {}
         widgets.each_with_index do |widget, index|
@@ -217,6 +219,19 @@ module Gamba
         closing = reference({}).tap { _1.stream = drawing }
         page.data[:Contents] = [opening, *Array(value_of(page.data[:Contents])), closing]
       end
+      drop_object_references(flattened) if @structure
+    end
+
+    # A flattened widget leaves the structure tree too: an object reference to it would still write it, and its field's
+    # value with it.
+    def drop_object_references(widgets)
+      structure_elements(@structure[:kids], {}.compare_by_identity, 0).each_key do |element|
+        next unless element[:K].is_a?(Array)
+
+        element[:K] = element[:K].reject { |kid| (kid = value_of(kid)).is_a?(Hash) && content_reference?(kid) && widgets.key?(value_of(kid[:Obj])) }
+      end
+      keys = widgets.each_key.filter_map { _1[:StructParent] }
+      @structure[:nums].replace(@structure[:nums].each_slice(2).to_h.except(*keys).flatten(1))
     end
 
     def appearance(widget)
