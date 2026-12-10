@@ -4,6 +4,7 @@ require_relative "test_helper"
 require "json"
 require "open3"
 require "gamba/prawn"
+require_relative "support/pdf_objects"
 
 # Form fields a reader fills in: read back by qpdf as a viewer's form would see them, and drawn by their own
 # appearances, which MuPDF and Poppler both show.
@@ -116,6 +117,55 @@ class FormsTest < Minitest::Test
       refute_match(/\b(NaN|Inf)\b/, filled, max_length.inspect)
       assert_includes filled, "(AB) Tj", max_length.inspect
     end
+  end
+
+  # A control character PDFDocEncoding reads as an accent is written in UTF-16, so the name or option reads back as given.
+  def test_a_field_named_with_a_control_character_is_filled_by_its_name
+    form = Prawn::Document.new do
+      text_field "a\u0018b", at: [0, 700], width: 100, height: 20
+      choice_field "colour", at: [0, 650], width: 100, height: 20, options: ["x\u0019y", "Red"]
+    end.render
+    filled = Gamba.fill(form, "a\u0018b" => "alice", "colour" => "x\u0019y")
+
+    assert_equal({"a\u0018b" => "u:alice", "colour" => "u:x\u0019y"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
+  # Names in PDFDocEncoding read as they mean, and so do names whose UTF-8 does not decode; the bytes it leaves
+  # undefined keep two names apart.
+  def test_fill_reads_field_names_in_pdf_doc_encoding
+    names = {"\x92 mark" => 700, "a\x7F" => 650, "a\xAD" => 600, "\xEF\xBB\xBFa\xE9" => 550, "\xEF\xBB\xBFa\xE8" => 500}
+    form = Prawn::Document.new do
+      names.each_with_index do |(name, y), index|
+        widget = text_field "field#{index}", at: [0, y], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new(name.b)
+      end
+    end.render
+    filled = Gamba.fill(form, "™ mark" => "alice", "a\u007F" => "bob", "a­" => "carol", "ï»¿aé" => "dave", "ï»¿aè" => "erin")
+
+    assert_equal %w[u:alice u:bob u:carol u:dave u:erin], acro_form_fields(filled).map { _1["value"] }.sort
+  end
+
+  # A breve (0x18 in PDFDocEncoding) is not in Helvetica's Windows-1252: another option shows it as "?".
+  def test_a_list_box_draws_an_option_helvetica_cannot_and_sets_another
+    form = Prawn::Document.new do
+      widget = choice_field "colour", at: [0, 700], width: 100, height: 40, options: %w[Red Blue], list: true
+      widget.data[:Opt] = [PDF::Core::LiteralString.new("Red"), PDF::Core::LiteralString.new("x\x18y".b)]
+    end.render
+    filled = Gamba.fill(form, "colour" => "Red")
+
+    assert_equal "u:Red", acro_form_fields(filled).first["value"]
+  end
+
+  # The option set is the one highlighted, not another that draws the same once its breve shows as "?".
+  def test_a_list_box_highlights_only_the_option_set
+    form = Prawn::Document.new do
+      widget = choice_field "colour", at: [0, 700], width: 100, height: 40, options: %w[Red Blue], list: true
+      widget.data[:Opt] = [PDF::Core::LiteralString.new("x?y"), PDF::Core::LiteralString.new("x\x18y".b)]
+    end.render
+    objects = PdfObjects.new(Gamba.fill(form, "colour" => "x?y"))
+    widget = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+
+    assert_equal 1, objects.stream(widget["/AP"]["/N"]).scan(/ re f$/).size
   end
 
   def test_combined_forms_keep_their_fields_renamed_where_two_share_a_name
@@ -346,6 +396,45 @@ class FormsTest < Minitest::Test
         row.text_field "name", value: "Alice"
       end
     end
+  end
+
+  # Names are compared as they read, whatever their encoding, so that both fields can still be filled.
+  def test_combined_fields_named_alike_in_other_encodings_are_renamed
+    forms = ["Pr\xE9nom", "\xEF\xBB\xBFPr\xC3\xA9nom", "\xFE\xFF\x00P\x00r\x00\xE9\x00n\x00o\x00m"].map do |name|
+      Prawn::Document.new do
+        widget = text_field "name", at: [0, 700], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new(name.b)
+      end.render
+    end
+    filled = Gamba.fill(Gamba.combine(forms), "Prénom" => "alice", "Prénom_2" => "bob", "Prénom_3" => "carol")
+
+    assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob", "Prénom_3" => "u:carol"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
+  # A control character PDFDocEncoding reads as an accent stays one in the new name.
+  def test_combined_fields_named_with_a_control_character_are_renamed_as_they_read
+    forms = Array.new(2) do
+      Prawn::Document.new do
+        widget = text_field "name", at: [0, 700], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new("\xFE\xFF\x00a\x00\x18".b)
+      end.render
+    end
+    filled = Gamba.fill(Gamba.combine(forms), "a\u0018" => "alice", "a\u0018_2" => "bob")
+
+    assert_equal({"a\u0018" => "u:alice", "a\u0018_2" => "u:bob"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
+  # Fill renames as it copies: the new name must read back the same before the file is written.
+  def test_filling_a_form_whose_fields_share_a_name_beyond_ascii
+    form = Prawn::Document.new do
+      2.times do |index|
+        widget = text_field "name#{index}", at: [0, 700 - (30 * index)], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new("Pr\xE9nom".b)
+      end
+    end.render
+    filled = Gamba.fill(form, "Prénom" => "alice", "Prénom_2" => "bob")
+
+    assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
   end
 
   private

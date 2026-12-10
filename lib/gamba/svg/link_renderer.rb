@@ -24,10 +24,10 @@ module Gamba
       matrix = load_matrix(prawn.current_transformation_matrix_with_translation(*prawn.bounds.anchor))
 
       corners = [
-        matrix * Vector[x0, y0, 1.0],
-        matrix * Vector[x0, y1, 1.0],
-        matrix * Vector[x1, y0, 1.0],
-        matrix * Vector[x1, y1, 1.0]
+        matrix.apply(x0, y0, 1.0),
+        matrix.apply(x0, y1, 1.0),
+        matrix.apply(x1, y0, 1.0),
+        matrix.apply(x1, y1, 1.0)
       ]
 
       xs = corners.map { |c| c[0] }

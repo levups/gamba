@@ -20,7 +20,6 @@ Gem::Specification.new do |spec|
   }
   spec.licenses = %w[Nonstandard GPL-2.0-only GPL-3.0-only MIT]
   spec.required_ruby_version = ">= 3.3"
-  spec.add_dependency "matrix", "~> 0.4"
   spec.add_dependency "rexml", ">= 3.4.2", "< 4"
   spec.files = Dir["lib/**/*.rb", "sig/**/*.rbs", "data/**/*", "LICENSE", "LICENSE-prawn-svg", "LICENSE-css_parser", "COPYING", "GPLv2", "GPLv3", "README.md", "CHANGELOG.md"]
 end
