@@ -14,6 +14,9 @@ module Gamba
     # Input, display, output and colour space conversion profiles: the classes ICCBased takes.
     DEVICE_CLASSES = %w[scnr mntr prtr spac].freeze
     CONNECTION_SPACES = ["XYZ ", "Lab "].freeze
+    # What converts a profile's colours (ICC.1:2010 §8): a lookup table, AToB0, for any colour space, or the gray
+    # tone curve, or RGB's matrix and curves.
+    MATRIX_TAGS_BY_COMPONENTS = {1 => %w[kTRC], 3 => %w[rXYZ gXYZ bXYZ rTRC gTRC bTRC]}.freeze
     # The PDF version that reads each version of ICC (ISO 32000-1 Table 67): 2.0 and 2.1 from PDF 1.3, 2.2 and
     # later from 1.4, 4.0 to 4.2 as OutputIntent says. ICC 4.3 and later need PDF 2.0, which Gamba does not write.
     PDF_VERSION_BY_ICC_2_MINOR = {0 => 1.3, 1 => 1.3}.freeze
@@ -47,16 +50,24 @@ module Gamba
       end
     end
 
-    # Every tag lies within the profile: a reader follows their offsets.
+    # Every tag lies after the tag table and within the profile, as a reader follows their offsets, and the tags
+    # that convert its colours are there.
     def check_tags
       size = @bytes.bytesize
       count = @bytes.unpack1("N", offset: HEADER_BYTES)
-      raise Invalid, "lists #{count} tags, more than it holds" if HEADER_BYTES + 4 + (count * TAG_ENTRY_BYTES) > size
+      table_end = HEADER_BYTES + 4 + (count * TAG_ENTRY_BYTES)
+      raise Invalid, "lists #{count} tags, more than it holds" if table_end > size
 
-      count.times do |index|
-        offset, length = @bytes.unpack("x4NN", offset: HEADER_BYTES + 4 + (index * TAG_ENTRY_BYTES))
-        raise Invalid, "has a tag beyond its end" if offset + length > size
+      signatures = Array.new(count) do |index|
+        signature, offset, length = @bytes.unpack("a4NN", offset: HEADER_BYTES + 4 + (index * TAG_ENTRY_BYTES))
+        raise Invalid, "has a tag outside its data" if offset < table_end || offset + length > size
+
+        signature
       end
+      matrix_tags = MATRIX_TAGS_BY_COMPONENTS[@components]
+      return if signatures.include?("A2B0") || (matrix_tags && (matrix_tags - signatures).empty?)
+
+      raise Invalid, "has no tag converting its colours"
     end
   end
 end

@@ -88,6 +88,11 @@ class ImageProfileTest < Minitest::Test
       "a cut profile" => jpeg("cmyk.jpg", profile.byteslice(0, 600)),
       "a tag beyond the end" => jpeg("cmyk.jpg", beyond),
       "too many tags" => jpeg("cmyk.jpg", profile.dup.tap { _1[128, 4] = [0xFFFFFFFF].pack("N") }),
+      "no tags" => jpeg("cmyk.jpg", [132].pack("N") + profile.byteslice(4, 124) + [0].pack("N")),
+      "a tag inside the header" => jpeg("cmyk.jpg", profile.dup.tap { _1[128 + 4 + 4, 4] = [0].pack("N") }),
+      "no A2B0 tag" => jpeg("cmyk.jpg", profile.sub("A2B0", "XXXX")),
+      "an RGB profile with no matrix" => png(profile: SRGB.sub("rXYZ", "XXXX")),
+      "a gray profile with no tone curve" => jpeg("gray.jpg", gray_profile.sub("kTRC", "XXXX")),
       "ICC 4.3, which needs PDF 2.0" => jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x04300000)),
       "ICC 5" => jpeg("cmyk.jpg", CmykProfile.bytes(version: 0x05000000)),
       "an abstract profile" => jpeg("cmyk.jpg", CmykProfile.bytes(device_class: "abst")),
@@ -99,7 +104,7 @@ class ImageProfileTest < Minitest::Test
     }.each do |what, data|
       pdf = render(data)
 
-      assert_match %r{\A/Device}, color_spaces(pdf).first, what
+      assert_match %r{\A/Device}, color_spaces(pdf).first.to_s, what
     end
   end
 
