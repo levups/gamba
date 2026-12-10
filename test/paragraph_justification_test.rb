@@ -210,22 +210,60 @@ class ParagraphJustificationTest < Minitest::Test
     assert_equal by_line.first[0..first_paragraph], by_paragraph.first[0..first_paragraph]
   end
 
-  def test_a_style_the_font_lacks_past_the_end_of_a_box_raises_nothing_as_unplanned
+  def test_a_word_its_font_cannot_measure_past_the_end_of_a_box_raises_nothing_as_unplanned
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
-    # A font without a family raises BadFontFamily on bold text, a family without a bold face UnknownFont, one whose bold
-    # face is missing Errno::ENOENT.
-    [FONT, "Alice", "Bob"].each do |font|
+    broken_bold = File.join(Dir.tmpdir, "gamba-broken-bold.ttf")
+    File.binwrite(broken_bold, "Alice")
+    # The font with its cmap subtables moved to platform 2, which holds no Unicode cmap.
+    bytes = File.binread(FONT)
+    cmap = Array.new(bytes.unpack1("@4 n")) { bytes.unpack("@#{12 + (16 * _1)} a4 x4 N") }.find { _1.first == "cmap" }.last
+    bytes.unpack1("@#{cmap + 2} n").times { bytes[cmap + 4 + (8 * _1), 2] = [2].pack("n") }
+    unmapped_bold = File.join(Dir.tmpdir, "gamba-unmapped-bold.ttf")
+    File.binwrite(unmapped_bold, bytes)
+    late_words = {
+      Prawn::Text::Formatted::Arranger::BadFontFamily => [FONT, "<b>Bob</b>"],
+      Prawn::Errors::UnknownFont => ["Alice", "<b>Bob</b>"],
+      Errno::ENOENT => ["Bob", "<b>Bob</b>"],
+      Gamba::TrueType::Error => ["Carol", "<b>Bob</b>"],
+      Prawn::Fonts::TTF::NoUnicodeCMap => ["Erin", "<b>Bob</b>"],
+      Prawn::Errors::IncompatibleStringEncoding => ["Dave", "<b>Bob Ω</b>"],
+      Prawn::Errors::PdfAViolation => ["Dave", "<b>Bob</b>", {pdf_a: true}],
+      # A PDF/UA document refuses the Prawn API's untagged text: only its check on fonts is turned on.
+      Prawn::Errors::PdfUaViolation => ["Dave", "<b>Bob</b>", {}, ->(pdf) { pdf.define_singleton_method(:pdf_ua?) { true } }]
+    }
+    late_words.each do |error, (font, late_word, document_options, setup)|
       boxed = ->(**options) do
-        pdf = Prawn::Document.new
-        pdf.font_families.update("Alice" => {normal: FONT}, "Bob" => {normal: FONT, bold: File.join(Dir.tmpdir, "missing-bold.ttf")})
-        pdf.font(font)
-        pdf.text_box "#{ALICE} And then <b>Bob</b> came.", at: [0, 700], width: WIDTH, height: 30, align: :justify, inline_format: true, **options
+        pdf = Prawn::Document.new(**document_options.to_h)
+        pdf.font_families.update("Alice" => {normal: FONT}, "Bob" => {normal: FONT, bold: File.join(Dir.tmpdir, "missing-bold.ttf")},
+          "Carol" => {normal: FONT, bold: broken_bold}, "Dave" => {normal: FONT, bold: "Helvetica-Bold"}, "Erin" => {normal: FONT, bold: unmapped_bold})
+        setup&.call(pdf)
+        pdf.font(font, size: 11)
+        state = [pdf.font, pdf.font_size, pdf.character_spacing]
+        assert_raises(error) { pdf.text late_word, inline_format: true }
+        pdf.text_box "#{ALICE} And then <font size='14' character_spacing='1'>#{late_word}</font> came.", at: [0, 700], width: WIDTH, height: 30,
+          align: :justify, inline_format: true, **options
+
+        assert_equal state, [pdf.font, pdf.font_size, pdf.character_spacing], error
         pdf.render
       end
 
-      assert_equal lines_of(boxed.call).flatten.size, lines_of(boxed.call(justify: :paragraph)).flatten.size, font
+      assert_equal lines_of(boxed.call), lines_of(boxed.call(justify: :paragraph)), error
     end
+  end
+
+  def test_measuring_a_paragraph_lets_through_any_error_but_a_fonts
+    pdf = Prawn::Document.new
+    width_of = pdf.method(:width_of)
+    pdf.define_singleton_method(:width_of) do |string, options = {}|
+      raise ArgumentError, "Bob" if string.include?("Bob")
+
+      width_of.call(string, options)
+    end
+    boxed = ->(**options) { pdf.text_box "#{ALICE} Bob", at: [0, 700], width: WIDTH, height: 30, align: :justify, **options }
+
+    boxed.call
+    assert_raises(ArgumentError) { boxed.call(justify: :paragraph) }
   end
 
   def test_text_box_and_height_of_take_it

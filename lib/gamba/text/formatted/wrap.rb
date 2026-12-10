@@ -7,31 +7,51 @@ module Gamba
         # Lays formatted text out line by line inside a box's width and height.
         module Wrap
           def initialize(_array, options)
-            @line_wrap = LineWrap.new
+            @line_wrap = @paragraph_justified ? PlannedLineWrap.new : LineWrap.new
             @arranger = Arranger.new(@document, kerning: options[:kerning])
             @disable_wrap_by_char = options[:disable_wrap_by_char]
           end
 
           def wrap(array)
+            return wrap_planned(array) if @paragraph_justified
+
             initialize_wrap(array)
             loop do
-              planned_length, planned_width = planned_line
-              @line_wrap.wrap_line(document: @document, kerning: @kerning, width: planned_width || available_width, arranger: @arranger,
-                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, planned_length:, counted: @paragraph_justified)
+              @line_wrap.wrap_line(document: @document, kerning: @kerning, width: available_width, arranger: @arranger,
+                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?)
               break unless enough_height_for_this_line?
 
               move_baseline_down
               print_line
-              follow_paragraph_plan if @paragraph_justified
               break if @single_line || @arranger.finished?
             end
-            keep_paragraph_plan if @paragraph_justified
             @text = @printed_lines.join("\n")
             @everything_printed = @arranger.finished?
             @arranger.unconsumed
           end
 
           private
+
+          # wrap, each line of a paragraph justified as a whole ending where its plan says.
+          def wrap_planned(array)
+            initialize_wrap(array)
+            @planned_lines = @paragraph_consumed = @paragraph_length = nil
+            loop do
+              planned_length, planned_width = planned_line
+              @line_wrap.wrap_line(document: @document, kerning: @kerning, width: planned_width || available_width, arranger: @arranger,
+                disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, planned_length:)
+              break unless enough_height_for_this_line?
+
+              move_baseline_down
+              print_line
+              follow_paragraph_plan
+              break if @single_line || @arranger.finished?
+            end
+            keep_paragraph_plan
+            @text = @printed_lines.join("\n")
+            @everything_printed = @arranger.finished?
+            @arranger.unconsumed
+          end
 
           def print_line
             @nothing_printed = false
@@ -71,8 +91,6 @@ module Gamba
           # wider than the box when its spaces shrink; nil for as many as fit. A paragraph is planned where its first
           # line starts, or where a line ended other than as planned.
           def planned_line
-            return unless @paragraph_justified
-
             unless @planned_lines
               paragraph = unconsumed_paragraph
               kept_plans = @document.send(:kept_paragraph_plans)
@@ -118,7 +136,7 @@ module Gamba
           end
 
           def visible_length(fragments)
-            fragments.sum { LineWrap.visible_length(_1[:text]) }
+            fragments.sum { PlannedLineWrap.visible_length(_1[:text]) }
           end
 
           # The formats a fragment's width depends on. Colors, links and callbacks do not: a dry run drops colors.
@@ -180,7 +198,6 @@ module Gamba
             @laid_out_lines&.clear
             @nothing_printed = true
             @everything_printed = false
-            @planned_lines = @paragraph_consumed = @paragraph_length = nil
           end
 
           def format_and_draw_fragment(fragment, accumulated_width, line_width, word_spacing)

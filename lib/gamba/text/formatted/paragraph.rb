@@ -33,23 +33,26 @@ module Gamba
           # line, without the kerning across the break, so a line can come out a little wider than planned. nil when one
           # of its words is wider than a line: it is wrapped line by line, which breaks that word. Measuring stops at
           # such a word, which the wrapper would measure again with each of its syllables. The arranger is the box's own,
-          # cloned with the fonts it falls back to. nil too when measuring fails, as a style its font lacks or a face file
-          # it cannot read make it: the wrapper raises that only if it reaches the word, which a box too short for the
-          # paragraph may never do.
+          # cloned with the fonts it falls back to. nil too when a word's font cannot measure it: the wrapper raises that
+          # only if it reaches the word, which a box too short for the paragraph may never do.
           def self.lines(document:, arranger:, fragments:, width:, kerning:, hyphenated:)
             arranger = arranger.clone
             arranger.format_array = fragments
             segments = []
-            font_size = document.font_size
-            begin
-              LineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:, segments:,
-                word_width_limit: width)
-            rescue
-              # The size of the fragment measuring stopped in, which font_size restores only when its block returns.
-              document.font_size = font_size
-              return
+            # font_size restores the size of a fragment only when its block returns, not when measuring it raises.
+            measured = document.save_font do
+              PlannedLineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:,
+                segments:, word_width_limit: width)
+              true
+            rescue Errors::CannotFit
+              # The paragraph's first word is wider than a line: measuring stops there, before any other.
+              false
+            rescue Arranger::BadFontFamily, Errors::UnknownFont, Errors::IncompatibleStringEncoding, Errors::PdfAViolation,
+              Errors::PdfUaViolation, Fonts::TTF::Error, TrueType::Error, SystemCallError
+              # What loading or measuring a face raises: a style or a glyph its font lacks, a face file missing or broken.
+              false
             end
-            new(segments).lines(width) if arranger.finished?
+            new(segments).lines(width) if measured && arranger.finished?
           end
 
           def initialize(segments)
@@ -67,7 +70,7 @@ module Gamba
             segments.each do |text, offset, fit_width, width, spaced, leading_spacing|
               @spaced_text_end_width = width if spaced
               breaks = LineWrap::BREAKS_BY_ENCODING[text.encoding]
-              if text.match?(breaks.white_space_pattern)
+              if PlannedLineWrap.white_space?(text)
                 if (count = text.count(" ")).positive?
                   space_width += width - previous_width
                   spaces += count
