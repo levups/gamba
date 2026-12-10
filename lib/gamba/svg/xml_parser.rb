@@ -24,24 +24,24 @@ module Gamba
     # A document this parser does not take goes to REXML, which decides with its own tree or error. So does a bare
     # RuntimeError: REXML's nodes raise one on an illegal character or reference, which its tree parser turns into a
     # ParseException. Any other error, such as a timeout raised from another thread, propagates.
-    def self.parse(data)
-      new(data).parse
+    def self.parse(xml)
+      new(xml).parse
     rescue Unsupported
-      REXML::Document.new(data)
+      REXML::Document.new(xml)
     rescue RuntimeError => exception
       raise unless exception.instance_of?(RuntimeError)
 
-      REXML::Document.new(data)
+      REXML::Document.new(xml)
     end
 
-    def initialize(data)
-      raise Unsupported unless data.is_a?(String) && UTF_8_ENCODINGS.include?(data.encoding)
+    def initialize(xml)
+      raise Unsupported unless xml.is_a?(String) && UTF_8_ENCODINGS.include?(xml.encoding)
 
-      data = data.dup.force_encoding(Encoding::UTF_8) unless data.encoding == Encoding::UTF_8
+      xml = xml.dup.force_encoding(Encoding::UTF_8) unless xml.encoding == Encoding::UTF_8
       # A byte order mark, or bytes that are no UTF-8: REXML detects the encoding, or refuses them.
-      raise Unsupported if !data.valid_encoding? || data.start_with?("﻿")
+      raise Unsupported if !xml.valid_encoding? || xml.start_with?("﻿")
 
-      @scanner = StringScanner.new(data)
+      @scanner = StringScanner.new(xml)
       @document = REXML::Document.new
       @context = @document
       # The prefixes in scope, and for each open element the ones it rebound, with their previous URI.

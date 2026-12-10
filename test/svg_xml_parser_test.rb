@@ -98,8 +98,8 @@ class SvgXmlParserTest < Minitest::Test
   }.freeze
 
   def test_each_form_parses_as_rexml_parses_it
-    FORMS.each do |name, data|
-      assert_equal RexmlTrees.outcome { REXML::Document.new(data) }, RexmlTrees.outcome { Parser.parse(data) }, name
+    FORMS.each do |name, xml|
+      assert_equal RexmlTrees.outcome { REXML::Document.new(xml) }, RexmlTrees.outcome { Parser.parse(xml) }, name
     end
   end
 
@@ -116,16 +116,16 @@ class SvgXmlParserTest < Minitest::Test
   end
 
   def test_an_io_parses_as_rexml_parses_it
-    data = "#{SVG}<rect/></svg>"
-    assert_equal RexmlTrees.outcome { REXML::Document.new(StringIO.new(data)) }, RexmlTrees.outcome { Parser.parse(StringIO.new(data)) }
+    xml = "#{SVG}<rect/></svg>"
+    assert_equal RexmlTrees.outcome { REXML::Document.new(StringIO.new(xml)) }, RexmlTrees.outcome { Parser.parse(StringIO.new(xml)) }
   end
 
   def test_the_samples_parse_as_rexml_parses_them
     skip CORPUS_MISSING_MESSAGE if SAMPLES.empty?
 
     SAMPLES.each do |path|
-      data = File.binread(path)
-      assert_equal RexmlTrees.outcome { REXML::Document.new(data) }, RexmlTrees.outcome { Parser.parse(data) }, path
+      xml = File.binread(path)
+      assert_equal RexmlTrees.outcome { REXML::Document.new(xml) }, RexmlTrees.outcome { Parser.parse(xml) }, path
     end
   end
 
@@ -135,9 +135,9 @@ class SvgXmlParserTest < Minitest::Test
     random = Random.new(SEED)
     samples = SAMPLES.map { File.binread(_1) }
     differences = CASES.times.filter_map do |index|
-      data = mutate(samples.sample(random:), random)
-      expected = RexmlTrees.outcome { REXML::Document.new(data) }
-      "case #{index}: #{data.inspect[0, 200]}" unless expected == RexmlTrees.outcome { Parser.parse(data) }
+      xml = mutate(samples.sample(random:), random)
+      expected = RexmlTrees.outcome { REXML::Document.new(xml) }
+      "case #{index}: #{xml.inspect[0, 200]}" unless expected == RexmlTrees.outcome { Parser.parse(xml) }
     end
     assert_empty differences, "seed #{SEED}"
   end
@@ -146,15 +146,15 @@ class SvgXmlParserTest < Minitest::Test
   def test_random_namespace_declarations_parse_as_rexml_parses_them
     random = Random.new(SEED)
     differences = CASES.times.filter_map do |index|
-      data = namespaced_document(random)
-      "case #{index}: #{data}" unless RexmlTrees.outcome { REXML::Document.new(data) } == RexmlTrees.outcome { Parser.parse(data) }
+      xml = namespaced_document(random)
+      "case #{index}: #{xml}" unless RexmlTrees.outcome { REXML::Document.new(xml) } == RexmlTrees.outcome { Parser.parse(xml) }
     end
     assert_empty differences, "seed #{SEED}"
   end
 
   def test_prefixes_declared_at_each_level_parse_in_linear_time
-    data = "<svg>#{Array.new(20_000) { %(<g xmlns:p#{_1}="https://example.com/">) }.join}#{"</g>" * 20_000}</svg>"
-    Timeout.timeout(10) { Parser.parse(data) }
+    xml = "<svg>#{Array.new(20_000) { %(<g xmlns:p#{_1}="https://example.com/">) }.join}#{"</g>" * 20_000}</svg>"
+    Timeout.timeout(10) { Parser.parse(xml) }
   end
 
   def test_nodes_before_the_root_parse_in_linear_time
@@ -184,17 +184,17 @@ class SvgXmlParserTest < Minitest::Test
     element.call(0)
   end
 
-  def mutate(data, random)
-    data = data.byteslice(0, random.rand(200..3000)) if random.rand < 0.3
+  def mutate(xml, random)
+    xml = xml.byteslice(0, random.rand(200..3000)) if random.rand < 0.3
     random.rand(1..4).times do
-      position = random.rand(data.bytesize + 1)
+      position = random.rand(xml.bytesize + 1)
       piece = PIECES.sample(random:).b
-      data = case random.rand(3)
-      when 0 then data.byteslice(0, position) + piece + data.byteslice(position..)
-      when 1 then data.byteslice(0, position) + data.byteslice((position + random.rand(1..5))..).to_s
-      else data.byteslice(0, position) + piece + data.byteslice((position + 1)..).to_s
+      xml = case random.rand(3)
+      when 0 then xml.byteslice(0, position) + piece + xml.byteslice(position..)
+      when 1 then xml.byteslice(0, position) + xml.byteslice((position + random.rand(1..5))..).to_s
+      else xml.byteslice(0, position) + piece + xml.byteslice((position + 1)..).to_s
       end
     end
-    (random.rand < 0.5) ? data.force_encoding(Encoding::UTF_8) : data
+    (random.rand < 0.5) ? xml.force_encoding(Encoding::UTF_8) : xml
   end
 end

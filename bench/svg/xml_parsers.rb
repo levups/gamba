@@ -33,7 +33,7 @@ abort "Run `bundle exec rake corpus:fetch` first: #{SAMPLE_DIRECTORY} is missing
 # The drawing bench/svg/drawing.rb renders, read by running it against a recorder.
 drawings = []
 recorder = Object.new
-recorder.define_singleton_method(:svg) { |data, **| drawings << data }
+recorder.define_singleton_method(:svg) { |xml, **| drawings << xml }
 recorder.define_singleton_method(:start_new_page) {}
 recorder.define_singleton_method(:bounds) { Struct.new(:width).new(500) }
 recorder.instance_eval(File.read(File.join(__dir__, "drawing.rb")), File.join(__dir__, "drawing.rb"))
@@ -76,14 +76,14 @@ if defined?(Nokogiri)
 end
 
 PARSERS = {
-  "REXML" => ->(data) { REXML::Document.new(data) },
-  "Prawn::SVG::XMLParser" => ->(data) { Gamba::Prawn::SVG::XMLParser.parse(data) }
+  "REXML" => ->(xml) { REXML::Document.new(xml) },
+  "Prawn::SVG::XMLParser" => ->(xml) { Gamba::Prawn::SVG::XMLParser.parse(xml) }
 }
 if defined?(Nokogiri)
-  PARSERS["Nokogiri (C)"] = ->(data) { Nokogiri::XML(data) }
-  PARSERS["Nokogiri SAX to REXML (C)"] = ->(data) { NokogiriToREXML.new.tap { Nokogiri::XML::SAX::Parser.new(_1).parse(data) }.document }
+  PARSERS["Nokogiri (C)"] = ->(xml) { Nokogiri::XML(xml) }
+  PARSERS["Nokogiri SAX to REXML (C)"] = ->(xml) { NokogiriToREXML.new.tap { Nokogiri::XML::SAX::Parser.new(_1).parse(xml) }.document }
 end
-PARSERS["Ox (C)"] = ->(data) { Ox.load(data, mode: :generic, effort: :strict) } if defined?(Ox)
+PARSERS["Ox (C)"] = ->(xml) { Ox.load(xml, mode: :generic, effort: :strict) } if defined?(Ox)
 
 def cpu_time
   Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
@@ -104,8 +104,8 @@ def measure(inputs, &block)
   [durations.sort[ROUNDS / 2], GC.stat(:total_allocated_objects) - allocations_before]
 end
 
-def render(data)
-  Prawn::Document.new { svg data, enable_file_requests_with_root: SAMPLE_DIRECTORY }.render
+def render(xml)
+  Prawn::Document.new { svg xml, enable_file_requests_with_root: SAMPLE_DIRECTORY }.render
 rescue
   # prawn-svg's samples include broken documents on purpose, and texts PDF's built-in fonts cannot encode.
 end
@@ -152,11 +152,11 @@ def read_everything(tree)
 end
 
 puts "", "Hostile input: what each parser does, and how long it takes"
-HOSTILE.each do |label, data|
+HOSTILE.each do |label, xml|
   outcomes = PARSERS.map do |name, parser|
     started_at = cpu_time
     outcome = begin
-      Timeout.timeout(20) { read_everything(parser.call(data)) }
+      Timeout.timeout(20) { read_everything(parser.call(xml)) }
       "parsed"
     rescue Timeout::Error
       "over 20 s"
