@@ -158,6 +158,7 @@
   prawn_switch: ORACLE_CHARACTER_SPACING_BETWEEN_WORDS
   examples:
     - character_spacing_wrapped_lines
+    - character_spacing_wrapped_block_onto_existing_page
     - text-kerning_and_character_spacing-1
     - text_state_across_page_break
     - text_state_page_numbers
