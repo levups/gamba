@@ -219,6 +219,10 @@ class NativeBoxesTest < Minitest::Test
     header_set = table_error([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 400}, b: {width: 500}}) { |table| table.row(0).column(0).width = 30 }
     probed = table_error([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 300}, b: {width: 535}})
     in_cell = table_error([{name: {content: "alice", width: 600}, city: "Paris"}])
+    unset = table_error([{a: "x", b: "y"}], columns: {a: {width: 100}, b: {width: 600}}) do |table|
+      table.row(0).column(0).width = nil
+      table.row(1).column(0).width = 50
+    end
 
     assert_equal "a table needs at least 616.0 pt, its box has 540.0 pt: column 1 takes 300.0 pt, column 2 takes 300.0 pt, column 3 takes 16.0 pt", held.message
     assert_equal "a table needs at least 766.0 pt, its box has 540.0 pt: column 1 takes 375.0 pt, column 2 takes 375.0 pt, column 3 takes 16.0 pt", overridden.message
@@ -227,6 +231,7 @@ class NativeBoxesTest < Minitest::Test
     assert_equal "a table needs at least 553.7 pt, its box has 540.0 pt: :b takes 535.0 pt (its width), :a takes 18.7 pt; it narrows with a smaller width for :b", probed.message
     assert_equal "a table needs at least 620.0 pt, its box has 540.0 pt: :name takes 600.0 pt, :city takes 20.0 pt (its cells' least width); " \
       "it narrows with a smaller size or less padding in the cells of :city", in_cell.message
+    assert_equal "a table needs at least 650.0 pt, its box has 540.0 pt: :b takes 600.0 pt (its width), :a takes 50.0 pt; it narrows with a smaller width for :b", unset.message
   end
 
   def test_a_table_keeps_prawns_message_when_its_block_raises_or_gives_it_a_width

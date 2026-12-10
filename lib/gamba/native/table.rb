@@ -221,7 +221,8 @@ module Gamba
         set = @block_cells_by_column.fetch(index, [])
         measured_at = ->(points) { points.is_a?(Numeric) && (points - measured).abs < Prawn::FLOAT_PRECISION }
         if set.any?
-          :block if set.size == cells.size && measured_at.call(set.map { |cell| cell.instance_variable_get(:@width) }.max)
+          widths = set.map { |cell| cell.instance_variable_get(:@width) }
+          :block if set.size == cells.size && widths.all?(Numeric) && measured_at.call(widths.max)
         elsif options[:width] == :fit
           # The probe measures a :fit column without its min_width: not the width the table it sizes gives it.
           if @probing then nil
