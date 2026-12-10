@@ -346,10 +346,10 @@ if ENV["ORACLE_SKIP_UNKNOWN_TEXT_RENDERING_MODE"]
   end)
 end
 
-# ORACLE_CHARACTER_SPACING_BETWEEN_WORDS: like Gamba, a line being wrapped counts the character spacing after the
-# last glyph of each word it measures before the next one of the same fragment, and none after a soft hyphen dropped
-# within the line or a zero-width space, which is never drawn. Prawn's own width runs alongside, to tell where a line
-# breaks elsewhere.
+# ORACLE_CHARACTER_SPACING_BETWEEN_WORDS: like Gamba, a line being wrapped counts a positive character spacing after
+# the last glyph of each word it measures before the next one of the same fragment, and none after a soft hyphen
+# dropped within the line or a zero-width space, which is never drawn. Prawn's own width runs alongside, to tell where
+# a line breaks elsewhere.
 if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
   Prawn::Text::Formatted::LineWrap.prepend(Module.new do
     private
@@ -363,7 +363,7 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
     def add_fragment_to_line(fragment)
       return super if fragment == "" || fragment == "\n"
 
-      character_spacing = @document.character_spacing
+      character_spacing = [@document.character_spacing, 0].max
       @spacing_after_line = 0
       @fit_width = @width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS unless character_spacing.zero?
       tokenize(fragment).each do |segment|
@@ -416,7 +416,7 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
 
       @accumulated_width += character_width
       @fragment_output << char
-      @spacing_after_line = @document.character_spacing
+      @spacing_after_line = [@document.character_spacing, 0].max
       true
     end
   end)

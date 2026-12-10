@@ -103,6 +103,17 @@ class CharacterSpacingTest < Minitest::Test
     end
   end
 
+  # Prawn breaks these a little early, inside the box, which no specification forbids.
+  def test_negative_spacing_breaks_lines_where_prawn_does
+    pdf = Prawn::Document.new
+    [[-1, :left, 5], [-2, :justify, 4]].each do |spacing, align, line_count|
+      box = Prawn::Text::Box.new(TEXT, document: pdf, at: [LEFT, 700], width: WIDTH, align:, character_spacing: spacing, size: 10)
+      box.render(dry_run: true)
+
+      assert_equal line_count, box.text.lines.size, "character_spacing #{spacing}"
+    end
+  end
+
   def test_a_soft_hyphen_opening_a_line_leaves_it_empty
     box = Prawn::Text::Formatted::Box.new([{text: "­"}, {text: " Alice was here"}], document: Prawn::Document.new, at: [0, 700],
       width: WIDTH, character_spacing: 2)

@@ -109,7 +109,7 @@ module Gamba
             end
 
             breaks = BREAKS_BY_ENCODING[fragment.encoding]
-            character_spacing = @document.character_spacing
+            character_spacing = counted_character_spacing
             # Character spacing follows every glyph, the last one of a word too, but a word measured alone counts it
             # only between its own glyphs: the spacing after the last glyph goes before the next word. Not before the
             # next fragment, drawn where the widths of those before it end, without that spacing.
@@ -262,7 +262,7 @@ module Gamba
           def wrap_by_char(segment)
             return wrap_hyphenated_by_char(segment) if @hyphenated
 
-            character_spacing = @document.character_spacing
+            character_spacing = counted_character_spacing
             segment.each_char do |character|
               character_width = @document.width_of(character) + @spacing_after_line
               break unless @accumulated_width + character_width <= @fit_width
@@ -279,7 +279,7 @@ module Gamba
           def wrap_hyphenated_by_char(segment)
             soft_hyphen = BREAKS_BY_ENCODING[segment.encoding].soft_hyphen
             letters = (soft_hyphen && segment.end_with?(soft_hyphen)) ? segment.chomp(soft_hyphen) : segment
-            character_spacing = @document.character_spacing
+            character_spacing = counted_character_spacing
             added_widths = []
             letters.each_grapheme_cluster do |grapheme|
               grapheme_width = grapheme.each_char.sum { @document.width_of(_1) + character_spacing } - character_spacing + @spacing_after_line
@@ -301,6 +301,12 @@ module Gamba
           def drop_leading_soft_hyphens(fragment)
             soft_hyphen = BREAKS_BY_ENCODING[fragment.encoding].soft_hyphen
             fragment.slice!(0) while soft_hyphen && fragment.start_with?(soft_hyphen)
+          end
+
+          # Negative spacing left uncounted only makes a line break a little early, inside its box, as in Prawn: only
+          # positive spacing, which overflows, is counted after each word.
+          def counted_character_spacing
+            [@document.character_spacing, 0].max
           end
         end
       end
