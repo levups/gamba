@@ -150,7 +150,7 @@ module Gamba
         length = tag.unpack1("N", offset: 8)
         return nil if 12 + length > tag.bytesize
 
-        ascii = tag.byteslice(12, length).delete_suffix("\x00")
+        ascii = tag.byteslice(12, length)[/\A[^\0]*/]
         ascii.encode(Encoding::UTF_8) if ascii.ascii_only?
       when "mluc"
         return nil if tag.bytesize < 28

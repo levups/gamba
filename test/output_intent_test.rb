@@ -67,6 +67,12 @@ class OutputIntentTest < Minitest::Test
     assert_equal "%PDF-1.6", Prawn::Document.new(output_intent: StringIO.new(CmykProfile.bytes(version: 0x04100000))).render[0, 8]
   end
 
+  def test_an_icc_2_description_ends_at_its_first_nul
+    objects = PdfObjects.new(Prawn::Document.new(output_intent: StringIO.new(CmykProfile.bytes(description: "Press\x00junk"))).render)
+
+    assert_equal "u:Press", objects.value(objects.catalog.fetch("/OutputIntents").first)["/OutputConditionIdentifier"]
+  end
+
   def test_a_description_pointing_past_its_tag_or_the_file_is_left_unread
     profile = CmykProfile.bytes(version: 0x04200000)
     entry = 132 + (12 * profile.unpack1("N", offset: 128).times.find { profile.byteslice(132 + (12 * _1), 4) == "desc" })
