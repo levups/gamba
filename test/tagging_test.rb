@@ -706,6 +706,33 @@ class TaggingTest < Minitest::Test
     assert_nil titled.call(table.to_s)
   end
 
+  # An annotation listed on two pages, or copied with a page taken twice, is renumbered once and keeps its element.
+  def test_an_annotation_listed_on_two_pages_keeps_its_element
+    link = nil
+    kids = lambda do |element, pdf|
+      annotation = pdf.ref!(Type: :Annot, Subtype: :Link, Rect: [0, 0, 10, 10], Contents: PDF::Core::LiteralString.new("example.com"), A: {S: :URI, URI: PDF::Core::LiteralString.new("https://example.com")}, StructParent: 2)
+      link = pdf.ref!(Type: :StructElem, S: :Link, P: element.data[:P], Pg: pdf.state.page.dictionary, K: {Type: :OBJR, Obj: annotation})
+      annotations = pdf.ref!([annotation])
+      pdf.state.page.dictionary.data[:Annots] = annotations
+      pdf.start_new_page
+      pdf.state.page.dictionary.data.update(Annots: annotations, StructParents: 1)
+      [element, link]
+    end
+    pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), kids:, parents: ->(element) { [0, [element], 1, [], 2, link] })
+    linked = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "bob"}))
+    linked.text [{text: "bob's page", link: "https://example.com/bob"}]
+
+    [Gamba.combine([pdf]), Gamba.combine([tagged_pages("carol", 1), {pdf: linked.to_s, pages: [1, 1]}])].each do |combined|
+      objects = PdfObjects.new(combined)
+      annotations = objects.of_type("/Annot")
+      element = objects.value(objects.parent_tree.fetch(annotations.first["/StructParent"]))
+
+      assert_equal 1, annotations.size
+      assert_kind_of Hash, element
+      assert_equal "/Link", element["/S"]
+    end
+  end
+
   # ISO 32000-1 §14.7.2: an element's kids, the root's included, are an array, direct or indirect, or a single kid.
   def test_a_structure_whose_kids_are_one_element_or_an_indirect_array_comes_over_whole
     kids = ->(element, pdf) { pdf.ref!(Type: :StructElem, S: :Document, K: pdf.ref!([element])) }

@@ -159,8 +159,10 @@ module Gamba
       @structure ||= {root: reference({}), kids: [], nums: [], role_map: {}, lang: reader.resolve(reader.catalog[:Lang])}
       @copier.place(tree_reference.number, @structure[:root]) if tree_reference.is_a?(PDF::Core::Reader::Ref)
       parents = number_tree(reader.resolve(tree[:ParentTree]), {}, 0)
+      # An annotation listed on several pages, or copied once for a page taken twice, is renumbered once.
+      renumbered = Set.new.compare_by_identity
       used = copies.flat_map do |page|
-        annotations = Array(value_of(page.data[:Annots])).map { value_of(_1) }.grep(Hash)
+        annotations = Array(value_of(page.data[:Annots])).map { value_of(_1) }.grep(Hash).select { renumbered.add?(_1) }
         [renumber_parent(page.data, :StructParents, parents), *annotations.map { renumber_parent(_1, :StructParent, parents) }]
       end
       # The root's kids: an array, or a single element, which ISO 32000-1 §14.7.2 allows too.
