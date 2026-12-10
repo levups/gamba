@@ -14,8 +14,8 @@ module Gamba
     # Fields within fields, at most: real forms nest a handful, crafted ones loop.
     MAX_FIELD_DEPTH = 32
     DEFAULT_SIZE = 10
-    # A field's value, default value, rich text value, and its widget's appearances.
-    FORGOTTEN_KEYS = %i[V DV RV AP].freeze
+    # A field's value, default value, rich text value and selected options, its widget's appearances and their state.
+    FORGOTTEN_KEYS = %i[V DV RV I AP AS].freeze
 
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
     class Appearances
@@ -92,7 +92,7 @@ module Gamba
         root.data.delete(:AcroForm)
         widgets = flatten_pages
         drop_object_references(widgets) if @structure
-        return forget_values([*widgets.each_key, *fields.each_value.map { _1[:dictionary] }])
+        return forget_values([*widgets.each_key, *fields.each_value.flat_map { [_1[:dictionary], *_1[:widgets]] }])
       end
 
       form[:NeedAppearances] = false if form.is_a?(Hash) && form.key?(:NeedAppearances)

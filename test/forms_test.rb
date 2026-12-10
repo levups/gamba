@@ -93,20 +93,25 @@ class FormsTest < Minitest::Test
       text_field "secret", at: [0, 550], width: 120, height: 20, password: true
       widget = state.page.dictionary.data[:Annots].first
       widget.data[:DV] = PDF::Core::LiteralString.new("hunter2")
-      link_annotation([0, 0, 100, 100], A: {S: :Hide, T: widget})
+      check_box "consent", at: [0, 500]
+      choice_field "colour", at: [0, 450], width: 120, height: 50, options: %w[Red Green Blue], list: true
+      consent, colour = state.page.dictionary.data[:Annots].last(2)
+      consent.data[:F] = 2
+      colour.data[:I] = [2]
+      link_annotation([0, 0, 100, 100], A: {S: :Hide, T: [widget, consent, colour]})
       outlines = ref!(Type: :Outlines, Count: 1)
       item = ref!(Title: PDF::Core::LiteralString.new("Hide"), Parent: outlines, A: {S: :Hide, T: widget})
       outlines.data.update(First: item, Last: item)
       @root.data[:Outlines] = outlines
     end.render
 
-    [[order_form, true], [tagged, true], [hiding, false]].each do |form, widget_gone|
-      flat = Gamba.fill(form, {"secret" => "swordfish"}, flatten: true)
+    [[order_form, {}], [tagged, {}], [hiding, {"consent" => true}]].each do |form, values|
+      flat = Gamba.fill(form, {"secret" => "swordfish", **values}, flatten: true)
       written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
 
       assert_includes written, "*********"
-      ["swordfish", "hunter2"].each { refute_includes written, _1 }
-      refute_includes written, "/Widget" if widget_gone
+      ["swordfish", "hunter2", "/AS", "/I ["].each { refute_includes written, _1 }
+      refute_includes written, "/Widget" if values.empty?
     end
   end
 

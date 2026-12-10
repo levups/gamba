@@ -178,6 +178,7 @@ module Gamba
       parents = number_tree(reader.resolve(tree[:ParentTree]), {}, 0)
       # An annotation listed on several pages, or copied once for a page taken twice, is renumbered once.
       renumbered = Set.new.compare_by_identity
+      first_entry = @structure[:nums].size
       used = copies.flat_map do |page|
         annotations = Array(value_of(page.data[:Annots])).map { value_of(_1) }.grep(Hash).select { renumbered.add?(_1) }
         [renumber_parent(page.data, :StructParents, parents), *annotations.map { renumber_parent(_1, :StructParent, parents) }]
@@ -195,9 +196,21 @@ module Gamba
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
+      elements = structure_elements(kept, {}.compare_by_identity, 0)
+      forget_pruned_parents(first_entry, elements)
       types = {}
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
-        !tree.key?(:ClassMap) && structure_elements(kept, {}.compare_by_identity, 0).each_key.none? { _1.key?(:ID) || standard_type(_1[:S], types) == :H }
+        !tree.key?(:ClassMap) && elements.each_key.none? { _1.key?(:ID) || standard_type(_1[:S], types) == :H }
+    end
+
+    # A parent tree entry of the source naming an element pruned names nothing instead, so that the element is not
+    # written; an MCID keeps its place in its page's array.
+    def forget_pruned_parents(first_entry, elements)
+      nums = @structure[:nums]
+      (first_entry + 1).step(nums.size - 1, 2) do |index|
+        parent = nums[index]
+        nums[index] = parent.is_a?(Array) ? parent.map { _1 if elements.key?(value_of(_1)) } : (parent if elements.key?(value_of(parent)))
+      end
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -255,26 +268,35 @@ module Gamba
     end
 
     # Whether an element keeps content on the pages copied: its marked content and objects on pages left out go, then
-    # the elements left empty.
+    # the elements left empty. An element on a page left out keeps what it holds on pages kept.
     def prune_structure(element, depth)
       data = value_of(element)
       return false unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
-      return false if data.key?(:Pg) && data[:Pg].nil?
 
+      left_out = data.key?(:Pg) && data[:Pg].nil?
       # An array of kids, inline or indirect, or a single kid.
       kids = value_of(data[:K])
       kids = [data[:K]] unless kids.is_a?(Array)
       kept = kids.select do |kid|
-        case value_of(kid)
-        when Integer then true
-        when Hash then content_reference?(value_of(kid)) ? !(value_of(kid).key?(:Pg) && value_of(kid)[:Pg].nil?) : prune_structure(kid, depth + 1)
+        case (content = value_of(kid))
+        when Integer then !left_out
+        when Hash then content_reference?(content) ? kept_content?(content, left_out) : prune_structure(kid, depth + 1)
         else false
         end
       end
       # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
       @pruned ||= kept.size < kids.size
+      data.delete(:Pg) if left_out
       data[:K] = kept
       !kept.empty?
+    end
+
+    # Whether a marked-content or object reference sits on a page kept, its own or else its element's; one to an
+    # annotation left out leads nowhere.
+    def kept_content?(reference, element_left_out)
+      return false if reference.key?(:Obj) && reference[:Obj].nil?
+
+      reference.key?(:Pg) ? !reference[:Pg].nil? : !element_left_out
     end
 
     # A marked-content or object reference, as opposed to an element.
@@ -559,6 +581,7 @@ module Gamba
       @reader = reader
       @copier = Copier.new(reader, shared: @shared, identifiers: @identifiers) { reference(_1) }
       all_pages.each { |source_reference, _page| @copier.leave_out(source_reference.number) if source_reference.is_a?(PDF::Core::Reader::Ref) }
+      leave_out_annotations(selected, all_pages)
       placed = {}
       pages = selected.map do |source_reference, page|
         copy = reference(nil)
@@ -590,6 +613,36 @@ module Gamba
       moved = {}.compare_by_identity
       annotations_to_move.each { |annotations, matrix| move_annotations(annotations, matrix, moved) }
       pages.map(&:first)
+    end
+
+    # The annotations of pages left out, and the fields none of whose widgets sits on a page kept, are left out too: an
+    # action, a structure element or a popup of what is kept that names one leads nowhere, instead of writing it.
+    def leave_out_annotations(selected, all_pages)
+      kept = annotation_numbers(selected)
+      annotation_numbers(all_pages).each_key { @copier.leave_out(_1) unless kept.key?(_1) }
+      form = @reader.resolve(@reader.catalog[:AcroForm])
+      visited = {}
+      Array(@reader.resolve(form[:Fields])).each { field_kept?(_1, kept, 0, visited) } if form.is_a?(Hash)
+    end
+
+    def annotation_numbers(pages)
+      pages.each_with_object({}) do |(_reference, page), numbers|
+        Array(@reader.resolve(page[:Annots])).each { numbers[_1.number] = true if _1.is_a?(PDF::Core::Reader::Ref) }
+      end
+    end
+
+    # Whether a field has a widget on a page kept, itself or among its kids; one that has none is left out. Each field is
+    # walked once, however many parents list it.
+    def field_kept?(reference, kept, depth, visited)
+      return false unless reference.is_a?(PDF::Core::Reader::Ref) && depth < MAX_NAME_TREE_DEPTH
+      return visited[reference.number] if visited.key?(reference.number)
+
+      visited[reference.number] = false
+      field = @reader.resolve(reference)
+      kids = field.is_a?(Hash) ? Array(@reader.resolve(field[:Kids])) : []
+      found = kids.map { field_kept?(_1, kept, depth + 1, visited) }.any? || kept.key?(reference.number)
+      @copier.leave_out(reference.number) unless found
+      visited[reference.number] = found
     end
 
     # Links naming a destination of their file point to it explicitly: names would clash between files.
