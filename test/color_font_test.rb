@@ -155,6 +155,32 @@ class ColorFontTest < Minitest::Test
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
   end
 
+  # The variable Inter fixture given a COLR H, one layer of its own glyph, and a head whose extremes are those of
+  # the default H: the instance's bolder H must still lie within the Type 3 font's box and its descriptor's.
+  def test_a_variable_fonts_colour_glyphs_are_bounded_at_its_instance
+    variable = File.binread(File.join(FIXTURES, "Inter-Variable-Subset.ttf"))
+    default = Gamba::TrueType::File.new(variable)
+    h = default.glyph_by_code["H".ord]
+    tables = Array.new(variable.unpack1("@4 n")) { variable.unpack("@#{12 + (_1 * 16)} a4 x4 N2") }.to_h { |tag, offset, length| [tag, variable.byteslice(offset, length)] }
+    tables["head"] = tables["head"].dup.tap { _1[36, 8] = default.default_glyph_data(h).byteslice(2, 8) }
+    tables["COLR"] = [0, 1, 14, 20, 1, h, 0, 1, h, 0].pack("n2 N2 n n3 n2")
+    tables["CPAL"] = [0, 1, 1, 1, 14, 0, 68, 46, 221, 255].pack("n4 N n C4")
+    path = write_font(Gamba::TrueType::Subset.assemble(tables))
+    pdf = uncompressed(Prawn::Document.new { font(path, variations: {wght: 900}, palette: 0) { text "H" } }.render)
+
+    instance = Gamba::TrueType::File.new(variable, variations: {wght: 900})
+    scale = 1000.0 / instance.header.units_per_em
+    x_min, y_min, x_max, y_max = instance.glyph_data(h).unpack("@2 s>4")
+    boxes = pdf.scan(%r{/FontBBox\s*\[([^\]]*)\]}).map { _1.first.split.map(&:to_f) }
+    assert_equal 2, boxes.size
+    boxes.each do |box|
+      assert_operator box[0], :<=, x_min * scale
+      assert_operator box[1], :<=, y_min * scale
+      assert_operator box[2], :>=, x_max * scale
+      assert_operator box[3], :>=, y_max * scale
+    end
+  end
+
   private
 
   # A copy of the fixture whose heart layer's glyph lists `count` times a composite that lists `count` times an empty

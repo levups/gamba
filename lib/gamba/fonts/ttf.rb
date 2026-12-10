@@ -413,10 +413,8 @@ module Gamba
           font_name = :"#{subset_tag_for(program.original_glyphs)}+#{basename.delete("\0")[0, 33]}"
           font_bytes = program.bytes("cmap" => mac_roman_cmap)
           font_file = @document.ref!({Length1: font_bytes.bytesize}, font_bytes)
-          # An instance's glyphs move past the default's extremes, which head keeps: its box is that of those embedded.
-          font_bbox = @ttf.variation_coordinates ? program.extremes.map { _1 * scale_factor }.then { |x_min, y_min, x_max, y_max| [x_min.floor, y_min.floor, x_max.ceil, y_max.ceil] } : bbox
           descriptor = @document.ref!(
-            Type: :FontDescriptor, FontName: font_name, FontBBox: font_bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
+            Type: :FontDescriptor, FontName: font_name, FontBBox: embedded_bbox { program.extremes }, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,
             Ascent: @ascender, Descent: @descender, CapHeight: cap_height, XHeight: x_height, FontFile2: font_file
           )
           first_code, last_code = subset.glyph_by_code.keys.minmax
@@ -456,16 +454,38 @@ module Gamba
           resources = {}
           resources[:ExtGState] = alphas.uniq.to_h { |alpha| [:"A#{alpha}", {Type: :ExtGState, ca: alpha / 255.0}] } if alphas.any?
           first_code, last_code = glyph_by_code.keys.minmax
+          font_bbox = embedded_bbox { color_extremes(glyph_by_code.values.map(&:first)) }
           # Tagged PDF requires a Type 3 font's descriptor (ISO 32000-1 table 112); readers take its line height from it.
           descriptor = @document.ref!(
             Type: :FontDescriptor, FontName: :"#{subset_tag_for(glyph_by_code.values.map(&:first))}+#{basename.delete("\0")[0, 33]}",
-            FontBBox: bbox, Flags: SYMBOLIC_FLAG, StemV: stem_v, ItalicAngle: 0, Ascent: @ascender, Descent: @descender, CapHeight: cap_height
+            FontBBox: font_bbox, Flags: SYMBOLIC_FLAG, StemV: stem_v, ItalicAngle: 0, Ascent: @ascender, Descent: @descender, CapHeight: cap_height
           )
           reference.data.update(
-            FontBBox: bbox, FontMatrix: [0.001, 0, 0, 0.001, 0, 0], FontDescriptor: descriptor, CharProcs: procedure_by_name, Resources: resources,
+            FontBBox: font_bbox, FontMatrix: [0.001, 0, 0, 0.001, 0, 0], FontDescriptor: descriptor, CharProcs: procedure_by_name, Resources: resources,
             Encoding: {Type: :Encoding, Differences: [first_code, *names]}, FirstChar: first_code, LastChar: last_code, Widths: widths,
             ToUnicode: @document.ref!({}, to_unicode_cmap(glyph_by_code.transform_values(&:last), code_bytes: 1))
           )
+        end
+
+        # An instance's glyphs move past the default's extremes, which head keeps: its box is that of the glyphs
+        # embedded, whose extremes the block gives in font units.
+        def embedded_bbox
+          return bbox unless @ttf.variation_coordinates
+
+          x_min, y_min, x_max, y_max = yield.map { _1 * scale_factor }
+          [x_min.floor, y_min.floor, x_max.ceil, y_max.ceil]
+        end
+
+        # The extremes of the colour glyphs' layers, empty glyphs left out.
+        def color_extremes(glyphs)
+          bounds = glyphs.flat_map { @color_glyphs.layer_glyphs(_1) }.uniq.filter_map do |layer|
+            data = @ttf.glyph_data(layer)
+            data.unpack("@2 s>4") if data.bytesize >= 10
+          end
+          return [0, 0, 0, 0] if bounds.empty?
+
+          x_mins, y_mins, x_maxes, y_maxes = bounds.transpose
+          [x_mins.min, y_mins.min, x_maxes.max, y_maxes.max]
         end
 
         # Six capital letters derived from the glyphs kept, as ISO 32000-1 §9.6.4 asks of a subset's name.

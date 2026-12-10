@@ -46,6 +46,11 @@ module Gamba
         @layer_range_by_glyph.key?(glyph)
       end
 
+      def layer_glyphs(glyph)
+        first_layer, count = @layer_range_by_glyph.fetch(glyph)
+        @layers[first_layer, count].map(&:glyph)
+      end
+
       # The layers of a colour glyph, bottom first, as PDF painting operators in font units. Layers in the text's
       # colour set none, and so fill with the colour the text is drawn in; [[path operators, alpha], …] lets the
       # caller add a graphics state for translucent colours.
