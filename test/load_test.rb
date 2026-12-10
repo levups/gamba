@@ -42,6 +42,20 @@ class LoadTest < Minitest::Test
     RUBY
   end
 
+  # The first native call of a process may be a gamba block in Prawn code, debug on or off.
+  def test_a_gamba_block_is_the_first_native_call_under_either_require
+    ["gamba", "gamba/prawn"].each do |feature|
+      assert_equal "ok", ruby(<<~RUBY)
+        require #{feature.inspect}
+        Gamba::Prawn::Document.new
+        Gamba::Layout::Stack # still autoloaded once a Prawn document is made
+        Gamba::Prawn::Document.new { gamba { _1.text "Alice" } }.render
+        Gamba::Prawn::Document.new { gamba(debug: true) { _1.text "Bob" } }.render
+        print "ok"
+      RUBY
+    end
+  end
+
   def test_gamba_prawn_gives_prawn_names_to_the_same_modules
     assert_equal "Prawn::Document Prawn::Errors::UnknownFont true true 2.5.0", ruby(<<~RUBY)
       require "gamba/prawn"
