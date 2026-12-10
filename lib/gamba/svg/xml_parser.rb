@@ -12,9 +12,6 @@ module Gamba
     QNAME = /(?:([A-Za-z_][-A-Za-z0-9._]*):)?([A-Za-z_][-A-Za-z0-9._]*)/
     SPACES = /[ \t\r\n]+/
     EQUAL = /[ \t\r\n]*=[ \t\r\n]*/
-    DOUBLE_QUOTED = /[^"]*/
-    SINGLE_QUOTED = /[^']*/
-    TEXT = /[^<]+/
     BLANK = /\A[ \t\r\n]*\z/
     INSTRUCTION_BODY = /\A(?:[ \t\r\n]+(.*))?\z/m
     DOCTYPE = /!DOCTYPE[ \t\r\n]+((?:[A-Za-z_][-A-Za-z0-9._]*:)?[A-Za-z_][-A-Za-z0-9._]*)(?:[ \t\r\n]+(?:PUBLIC[ \t\r\n]+"([-\x20\r\na-zA-Z0-9()+,.\/:=?;!*@$_%#']*)"|(SYSTEM))[ \t\r\n]+"([^"]*)")?[ \t\r\n]*>/
@@ -74,7 +71,10 @@ module Gamba
             start_tag
           end
         else
-          text(scanner.scan(TEXT))
+          string = scanner.string
+          finish = string.byteindex("<", scanner.pos) || string.bytesize
+          text(string.byteslice(scanner.pos, finish - scanner.pos))
+          scanner.pos = finish
         end
       end
       raise Unsupported unless @root && outside_root?
@@ -112,11 +112,9 @@ module Gamba
         raise Unsupported unless scanner.skip(EQUAL)
 
         if scanner.skip('"')
-          value = scanner.scan(DOUBLE_QUOTED)
-          raise Unsupported unless scanner.skip('"')
+          value = text_until('"')
         elsif scanner.skip("'")
-          value = scanner.scan(SINGLE_QUOTED)
-          raise Unsupported unless scanner.skip("'")
+          value = text_until("'")
         else
           raise Unsupported
         end
