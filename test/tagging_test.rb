@@ -682,6 +682,9 @@ class TaggingTest < Minitest::Test
     with_id = ->(element, _pdf) { [element.tap { _1.data[:ID] = PDF::Core::LiteralString.new("n1") }] }
     assert_nil titled.call(source.call(:Note, kids: with_id))
     assert_nil titled.call(source.call(:H), source.call(:H1))
+    # A language given on elements only: the merged catalog, its title and the later sources' outlines would have none.
+    assert_nil titled.call(source.call(lang: nil))
+    assert_nil titled.call(source.call, source.call(lang: nil))
     # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
     assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))
     # Empty cells go, which would move "$2.00" under the name column.
@@ -743,8 +746,9 @@ class TaggingTest < Minitest::Test
   end
 
   # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given, with the XMP
-  # packet given as its metadata; kids gives the root's kids from that element, parents the parent tree's numbers.
-  def custom_role_pdf(role, text, info: {}, xmp: nil, metadata: {}, tree: {}, kids: ->(element, _pdf) { [element] }, parents: ->(element) { [0, [element]] })
+  # packet given as its metadata; kids gives the root's kids from that element, parents the parent tree's numbers,
+  # lang the catalog's language.
+  def custom_role_pdf(role, text, info: {}, xmp: nil, metadata: {}, tree: {}, kids: ->(element, _pdf) { [element] }, parents: ->(element) { [0, [element]] }, lang: "en")
     Prawn::Document.new(info:) do |pdf|
       pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML, **metadata}, xmp.b) if xmp
       pdf.add_content "/Note <</MCID 0>> BDC"
@@ -755,7 +759,7 @@ class TaggingTest < Minitest::Test
       element = pdf.ref!(Type: :StructElem, S: :Note, P: root, Pg: page, K: 0)
       root.data.update(K: kids.call(element, pdf), ParentTree: pdf.ref!(Nums: parents.call(element)), ParentTreeNextKey: 1, **tree)
       page.data[:StructParents] = 0
-      pdf.instance_variable_get(:@root).data.update(StructTreeRoot: root, MarkInfo: {Marked: true}) # the catalog
+      pdf.instance_variable_get(:@root).data.update({StructTreeRoot: root, MarkInfo: {Marked: true}, Lang: lang}.compact) # the catalog
     end.render
   end
 

@@ -177,7 +177,7 @@ module Gamba
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
-        !tree.key?(:ClassMap) && structure_elements(kept, [], 0).none? { _1.key?(:ID) || standard_type(_1[:S]) == :H }
+        !tree.key?(:ClassMap) && structure_elements(kept, {}.compare_by_identity, 0).each_key.none? { _1.key?(:ID) || standard_type(_1[:S]) == :H }
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -273,15 +273,16 @@ module Gamba
       root.data[:Lang] = structure[:lang] if structure[:lang]
     end
 
-    # The dictionaries of elements and of those beneath them, once pruned.
+    # The dictionaries of elements and of those beneath them, once pruned, as keys; each walked once, however many
+    # parents list it.
     def structure_elements(elements, found, depth)
       return found unless depth < MAX_NAME_TREE_DEPTH
 
       elements.each do |element|
         data = value_of(element)
-        next unless data.is_a?(Hash) && !content_reference?(data)
+        next unless data.is_a?(Hash) && !content_reference?(data) && !found.key?(data)
 
-        found << data
+        found[data] = true
         structure_elements(data[:K], found, depth + 1) if data[:K].is_a?(Array)
       end
       found
@@ -300,12 +301,15 @@ module Gamba
       names.last
     end
 
-    # PDF/UA-1 when every source giving pages is tagged, its structure carried over whole, and says so: the merged
-    # file then says so too, titled as its first source. Once one does not, the metadata of those after it goes unread.
+    # PDF/UA-1 when every source giving pages is tagged, its structure carried over whole, its language in its catalog,
+    # and says so: the merged file then says so too, titled as its first source. A language given on elements only
+    # would leave the merged catalog, its title or later outlines without one. Once a source does not claim, the
+    # metadata of those after it goes unread.
     def note_pdf_ua(reader, whole_structure)
       return if @pdf_ua_title == false
 
-      title = pdf_ua_title(reader) if whole_structure
+      lang = reader.resolve(reader.catalog[:Lang])
+      title = pdf_ua_title(reader) if whole_structure && lang.is_a?(String) && !lang.strip.empty?
       @pdf_ua_title = title ? (@pdf_ua_title || title) : false
     end
 
