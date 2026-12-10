@@ -65,17 +65,17 @@ class FuzzTest < Minitest::Test
     end
     return if crashed.empty?
 
-    Oracle.render("prawn", crashed, File.join(DIRECTORY, "prawn-past-crash"), {**Oracle::PAST_GRAPHIC_STATE_CRASH, **PRAWN_SWITCHES})
+    Oracle.render_switched_prawn(crashed, File.join(DIRECTORY, "prawn-past-crash"), PRAWN_SWITCHES)
   end
 
   # Documents Gamba draws differently from Prawn, without a crash it fixes, rendered again by Prawn with the switches
-  # of test/divergences.yml; nil when there are none.
+  # of test/divergences.yml, past that crash too; nil when there are none.
   def switched_prawn(reference, differences_by_name)
     differing = differences_by_name.filter_map do |name, differences|
       File.join(DIRECTORY, "documents", "#{name}.rb") unless differences.empty? || FIXED_PRAWN_CRASHES.include?(Oracle.error_class(reference, name))
     end
     return if differing.empty? || PRAWN_SWITCHES.empty?
 
-    Oracle.render("prawn", differing, File.join(DIRECTORY, "prawn-switched"), {**Oracle::PAST_GRAPHIC_STATE_CRASH, **PRAWN_SWITCHES})
+    Oracle.render_switched_prawn(differing, File.join(DIRECTORY, "prawn-switched"), PRAWN_SWITCHES)
   end
 end

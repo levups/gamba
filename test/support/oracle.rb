@@ -11,9 +11,6 @@ require_relative "../../lib/gamba/pdf_check"
 module Oracle
   ROOT = File.expand_path("../..", __dir__)
   MANUAL_DIRECTORY = File.join(ROOT, "corpus/cache/prawn/manual")
-  # Prawn with prawn_switches of test/divergences.yml also goes past the crash Gamba fixes on blocks still open at a
-  # page break: a switch can move such a block onto another page, where Prawn would raise and Gamba draws on.
-  PAST_GRAPHIC_STATE_CRASH = {"ORACLE_PAST_GRAPHIC_STATE_CRASH" => "1"}.freeze
   RENDER_SCRIPT = File.join(__dir__, "oracle_render.rb")
   # Every encrypted example of Prawn's security chapter uses this user password; the tools ignore it elsewhere.
   MANUAL_USER_PASSWORD = "foo"
@@ -53,6 +50,12 @@ module Oracle
   # prawn-table's manual, without its table of contents.
   def self.table_manual_examples
     Dir[File.join(ROOT, "corpus/cache/prawn-table/manual/table/*.rb")].sort.select { File.read(_1).include?("Example.generate(filename)") }
+  end
+
+  # Prawn with prawn_switches of test/divergences.yml, going past the crash Gamba fixes on blocks still open at a page
+  # break too: a switch can move such a block onto another page, where Prawn would raise and Gamba draws on.
+  def self.render_switched_prawn(paths, directory, switches)
+    render("prawn", paths, directory, {"ORACLE_PAST_GRAPHIC_STATE_CRASH" => "1", **switches})
   end
 
   def self.render(engine, paths, directory, environment = {})
