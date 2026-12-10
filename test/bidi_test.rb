@@ -450,7 +450,7 @@ class BidiTest < Minitest::Test
       pdf.font_families.update("Kai" => {normal: KAI})
       pdf.font FONT
       pdf.fallback_fonts ["Kai"]
-      pdf.text "abc ‏def", direction: :auto
+      pdf.text "abc \u200Fdef", direction: :auto
     end
 
     assert_equal ["abc def"], lines.map { _1[1] }
@@ -460,7 +460,7 @@ class BidiTest < Minitest::Test
     skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI)
 
     [false, true].each do |native|
-      heights = ["Hello‎ world", "Hello world"].map do |text|
+      heights = ["Hello\u200E world", "Hello world"].map do |text|
         pdf = Prawn::Document.new
         pdf.font_families.update("Kai" => {normal: KAI})
         pdf.fallback_fonts ["Kai"]
@@ -482,7 +482,7 @@ class BidiTest < Minitest::Test
       document.register_font "Inter", normal: INTER
       document.fallback_fonts "DejaVu"
       document.prawn.text_direction :auto
-      widths = ["Hello ⁧שלום⁩ world", "Hello שלום world"].map do |text|
+      widths = ["Hello \u2067שלום\u2069 world", "Hello שלום world"].map do |text|
         width = nil
         document.prawn.font("Inter") { width = Gamba::Layout::AutomaticFallback.width_of(document.prawn, text, {}) }
         width
@@ -492,13 +492,65 @@ class BidiTest < Minitest::Test
     end
   end
 
-  def test_width_of_measures_text_without_formatting_characters
+  def test_a_table_cell_measures_its_text_as_its_box_draws_it
     pdf = Prawn::Document.new
     pdf.font INTER
     pdf.text_direction :auto
 
     [{}, {inline_format: true}].each do |options|
-      assert_in_delta pdf.width_of("Hello world", **options), pdf.width_of("Hello ⁧world⁩‎", **options), 0.01, options.inspect
+      texts = ["Hello world", "Hello \u2067world\u2069\u200E"]
+      # Inline formatting reads UTF-8 only.
+      texts << texts.last.encode(Encoding::UTF_16LE) unless options[:inline_format]
+      widths = texts.map do |text|
+        pdf.make_table([[text]], cell_style: options).cells.first.natural_content_width
+      end
+
+      widths.drop(1).each { assert_in_delta widths.first, _1, 0.01, options.inspect }
+    end
+    assert_operator pdf.width_of("ab\u200Fcd"), :>, pdf.width_of("abcd"), "width_of measures the string it is given, as draw_text draws it"
+  end
+
+  def test_formatting_characters_in_utf16_text_go_to_a_unicode_font
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(KAI)
+
+    lines = recorded_lines do
+      pdf = Prawn::Document.new
+      pdf.font_families.update("Kai" => {normal: KAI})
+      pdf.fallback_fonts ["Kai"]
+      pdf.text "abc \u200Fdef".encode(Encoding::UTF_16LE), direction: :auto
+    end
+
+    assert_equal ["abc def"], lines.map { _1[1].encode(Encoding::UTF_8) }
+  end
+
+  def test_formatting_characters_no_unicode_font_holds_raise_in_a_native_text
+    ["\u202Eabc def\u202C", "\u200FHello world"].each do |text|
+      error = assert_raises(Prawn::Errors::IncompatibleStringEncoding, text.inspect) do
+        Gamba.document do |document|
+          document.prawn.text_direction :auto
+          document.text text
+        end.to_s
+      end
+
+      assert_match "fallback_fonts", error.message
+    end
+    left_out = Gamba.document do |document|
+      document.missing_glyphs { "" }
+      document.prawn.text_direction :auto
+      document.text "\u200FHello world"
+    end
+
+    assert_kind_of String, left_out.to_s
+  end
+
+  def test_formatting_characters_no_unicode_font_holds_leave_a_left_to_right_native_text
+    ["Call \u200E+33 1 23 45 67 89", "Hello \u2066world\u2069"].each do |text|
+      document = Gamba.document do |native|
+        native.prawn.text_direction :auto
+        native.text text
+      end
+
+      assert_kind_of String, document.to_s, text.inspect
     end
   end
 

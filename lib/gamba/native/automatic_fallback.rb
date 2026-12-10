@@ -158,7 +158,8 @@ module Gamba
         text.each_grapheme_cluster do |cluster|
           font, drawn =
             if NEVER_DRAWN.match?(cluster)
-              [invisible_font(cluster, pairs.last&.first, own_font, face), cluster]
+              (@direction == :auto && formatting_font(cluster, pairs.last&.first, own_font, face, text)) ||
+                [invisible_font(cluster, pairs.last&.first, own_font, face), cluster]
             else
               font_and_drawn_by_cluster[cluster] ||= visible_font(cluster, own_font, face)
             end
@@ -232,19 +233,30 @@ module Gamba
           end
           return hyphen_font if hyphen_font
         end
-        # With direction: :auto, the box reads the directional formatting characters, then draws without them: any
-        # Unicode font holds them, the one before them first. A built-in font cannot encode them.
-        if @direction == :auto && Bidi.without_formatting_characters(cluster).empty?
-          return [previous || OWN, OWN, *fallback_faces(face)].find do |font|
-            ((font == OWN) ? own_font : @document.font(font[0], style: font[1])).unicode?
-          end || DROPPED
-        end
-
         candidates = (previous.nil? || previous == OWN) ? [OWN] : [previous, OWN]
         candidates.find do |font|
           candidate_font = (font == OWN) ? own_font : @document.font(font[0], style: font[1])
           candidate_font.glyphs_present?(cluster) || (candidate_font.unicode? && ONLY_LAID_OUT.match?(cluster))
         end || DROPPED
+      end
+
+      # With direction: :auto, the box reads the directional formatting characters, then draws without them: any
+      # Unicode font holds them, the one before them first. A built-in font cannot encode them: they are left out of
+      # a text they cannot reorder, and are missing glyphs in one they can. Nil for any other character.
+      def formatting_font(cluster, previous, own_font, face, text)
+        return unless Bidi.without_formatting_characters(cluster).empty?
+
+        font = [previous || OWN, OWN, *fallback_faces(face)].find do |candidate|
+          ((candidate == OWN) ? own_font : @document.font(candidate[0], style: candidate[1])).unicode?
+        end
+        return [font, cluster] if font
+        return [DROPPED, cluster] unless Bidi.reorders?(text)
+
+        replacement_block = @document.missing_glyph_replacement
+        return replaced_font(cluster, replacement_block.call(cluster), own_font, face) if replacement_block
+
+        raise Prawn::Errors::IncompatibleStringEncoding, "#{described(cluster)} sets the order of text_direction :auto and needs a " \
+          "TrueType or OpenType font, and none of the fonts tried is one: #{tried_fonts(own_font)}. Name one in fallback_fonts, or set Gamba.last_resort_font to one."
       end
 
       # Each fallback family in the text's face, or in its regular when it has not that face.

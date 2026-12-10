@@ -283,11 +283,11 @@ module Gamba
             fallback_fonts = [*@fallback_fonts, fragment_font]
 
             font_glyph_pairs = []
-            bidi = @direction == :auto && hash[:text].encoding == ::Encoding::UTF_8
+            marks = @direction == :auto && Bidi.utf8(hash[:text])&.match?(Bidi::FORMATTING_CHARACTERS)
             @document.save_font do
               own_font = @document.font
               hash[:text].each_char do |character|
-                if bidi && Bidi::FORMATTING_CHARACTERS.match?(character)
+                if marks && Bidi::FORMATTING_CHARACTERS.match?(Bidi.utf8(character).to_s)
                   previous = font_glyph_pairs.empty? ? [] : [font_glyph_pairs.last.first]
                   candidates = [*previous, fragment_font, *@fallback_fonts].uniq
                   index = candidates.index { |font| unicode_font?(font, own_font, fragment_font_options) }

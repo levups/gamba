@@ -130,7 +130,8 @@ module Gamba
               if @hyphenated
                 fits = syllable_fits?(segment, breaks, character_spacing, without_zero_width_spaces)
               else
-                measured = drawn(segment, without_zero_width_spaces && zero_width_space)
+                measured = (without_zero_width_spaces && segment.include?(zero_width_space)) ? segment.delete(zero_width_space) : segment
+                measured = Bidi.without_formatting_characters(measured) if @bidi
                 if segment == zero_width_space || measured.empty?
                   fits = @accumulated_width <= @fit_width
                 else
@@ -139,7 +140,7 @@ module Gamba
                     @accumulated_width += segment_width
                     if breaks.soft_hyphen && segment.end_with?(breaks.soft_hyphen)
                       # A soft hyphen is dropped within a line, and the spacing after it; alone, it adds nothing.
-                      lone_soft_hyphen = measured == breaks.soft_hyphen
+                      lone_soft_hyphen = (@bidi ? measured : segment) == breaks.soft_hyphen
                       @accumulated_width -= @document.width_of(breaks.soft_hyphen, @width_options) + (lone_soft_hyphen ? @spacing_after_line : character_spacing)
                       @spacing_after_line = character_spacing unless lone_soft_hyphen
                     else
@@ -166,7 +167,8 @@ module Gamba
           def syllable_fits?(segment, breaks, character_spacing, without_zero_width_spaces)
             zero_width_space = breaks.zero_width_space
             word = @word_prefix + segment
-            measured = drawn(word, without_zero_width_spaces && zero_width_space)
+            measured = (without_zero_width_spaces && word.include?(zero_width_space)) ? word.delete(zero_width_space) : word
+            measured = Bidi.without_formatting_characters(measured) if @bidi
             return @accumulated_width <= @fit_width if segment == zero_width_space || measured.empty?
 
             word_width = @document.width_of(measured, @width_options)
@@ -175,7 +177,8 @@ module Gamba
             soft_hyphen = breaks.soft_hyphen
             if soft_hyphen && segment.end_with?(soft_hyphen)
               @word_prefix = word.delete_suffix(soft_hyphen)
-              @accumulated_width = @word_start_width + @document.width_of(drawn(@word_prefix), @width_options)
+              prefix = @bidi ? Bidi.without_formatting_characters(@word_prefix) : @word_prefix
+              @accumulated_width = @word_start_width + @document.width_of(prefix, @width_options)
             else
               @accumulated_width = @word_start_width + word_width
               @word_start_width = @accumulated_width + character_spacing
@@ -254,13 +257,6 @@ module Gamba
             @line_contains_more_than_one_word = true if @fragment_output&.match?(BREAKS_BY_ENCODING[@fragment_output.encoding].word_division_pattern)
           end
 
-          # What a string draws, measured with no character spacing after what it leaves out: the zero-width spaces
-          # given, and with direction: :auto, its directional formatting characters.
-          def drawn(string, zero_width_space = nil)
-            string = string.delete(zero_width_space) if zero_width_space && string.include?(zero_width_space)
-            @bidi ? Bidi.without_formatting_characters(string) : string
-          end
-
           def end_of_the_line_reached(segment)
             update_line_status_based_on_last_output
             wrap_by_char(segment) unless @disable_wrap_by_char || @line_contains_more_than_one_word
@@ -272,7 +268,8 @@ module Gamba
 
             character_spacing = counted_character_spacing
             segment.each_char do |character|
-              if drawn(character).empty?
+              # With direction: :auto, a directional formatting character is never drawn: it takes no room.
+              if @bidi && Bidi.without_formatting_characters(character).empty?
                 @fragment_output << character
                 next
               end
@@ -297,7 +294,7 @@ module Gamba
             # Directional formatting characters go with the grapheme before them, before the first one with the next.
             unmeasured_length = 0
             letters.each_grapheme_cluster do |grapheme|
-              drawn_grapheme = drawn(grapheme)
+              drawn_grapheme = @bidi ? Bidi.without_formatting_characters(grapheme) : grapheme
               if drawn_grapheme.empty?
                 @fragment_output << grapheme
                 if added_widths.empty?

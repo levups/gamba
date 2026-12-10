@@ -42,14 +42,10 @@ module Gamba
       end
 
       def width_of(string, options = {})
-        unless options.key?(:inline_format)
-          # With text_direction :auto, the directional formatting characters steer the order and are never drawn.
-          string = Bidi.without_formatting_characters(string) if @text_direction == :auto
-          return width_of_string(string, options)
-        end
+        return width_of_string(string, options) unless options.key?(:inline_format)
 
         inline_format = options[:inline_format]
-        arranger = Text::Formatted::Arranger.new(self, options.merge(direction: options[:direction] || text_direction))
+        arranger = Text::Formatted::Arranger.new(self, options)
         arranger.consumed = text_formatter.format(string, *(inline_format.is_a?(Array) ? inline_format : []))
         arranger.finalize_line
         arranger.line_width

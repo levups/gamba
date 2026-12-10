@@ -130,6 +130,11 @@ module Gamba
           end
 
           def styled_width_of(text)
+            # Measured as the cell's box draws it: with direction: :auto, without its directional formatting characters.
+            if (@text_options[:direction] || @pdf.text_direction) == :auto
+              utf8 = Gamba::Bidi.utf8(text)
+              text = Gamba::Bidi.without_formatting_characters(utf8) if utf8&.match?(Gamba::Bidi::FORMATTING_CHARACTERS)
+            end
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
             with_font { @pdf.width_of(text, drawn_text_options) }
