@@ -43,7 +43,7 @@ module Gamba
       # A list box shows every option the file gives: a character of another option that Helvetica cannot draw
       # shows as "?", and only the value set, the caller's own, raises.
       def list(options, value, width, height, size)
-        list_appearance(options.map { (_1 == value) ? _1 : drawable(_1) }, value, width, height, size)
+        list_appearance(options, value, width, height, size, drawn: options.map { (_1 == value) ? _1 : drawable(_1) })
       end
 
       def drawable(text)
@@ -76,6 +76,13 @@ module Gamba
     def note_pdf_ua(_reader, _tagged)
     end
 
+    # A name or option whose UTF-16 or UTF-8 does not decode is read byte by byte, so that two such stay apart.
+    def decode_leniently(text)
+      decode(text)
+    rescue EncodingError
+      pdf_doc_encoded(text.b)
+    end
+
     def finish_catalog(root)
       @page_copies = @kids
       form = value_of(root.data[:AcroForm])
@@ -104,7 +111,7 @@ module Gamba
         next unless dictionary.is_a?(Hash)
 
         partial = dictionary[:T]
-        name = partial ? [prefix, partial.to_s.then { decode(_1) }].reject(&:empty?).join(".") : prefix
+        name = partial ? [prefix, decode_leniently(partial.to_s)].reject(&:empty?).join(".") : prefix
         own = inherited.merge(dictionary.slice(:FT, :Ff, :DA, :Opt, :MaxLen))
         children = Array(value_of(dictionary[:Kids])).select { value_of(_1).is_a?(Hash) && value_of(_1)[:T] }
         if children.empty?
@@ -153,7 +160,7 @@ module Gamba
     end
 
     def fill_choice(field, value)
-      options = Array(value_of(field[:Opt])).map { decode(Array(value_of(_1)).last.to_s) }
+      options = Array(value_of(field[:Opt])).map { decode_leniently(Array(value_of(_1)).last.to_s) }
       raise ArgumentError, "#{value.inspect} is none of the options, #{options.inspect}" unless options.include?(value.to_s)
 
       field[:dictionary][:V] = @appearances.string(value.to_s)

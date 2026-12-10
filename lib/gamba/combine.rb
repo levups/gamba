@@ -315,6 +315,8 @@ module Gamba
     def pdf_ua_title(reader)
       descriptions = pdf_ua_descriptions(reader)
       usable_title(info_title(reader)) || usable_title(xmp_title(descriptions)) if descriptions
+    rescue PDF::Core::Reader::LimitExceeded
+      raise
     rescue Prawn::Errors::MalformedPDF, REXML::ParseException, RuntimeError
       nil
     end
@@ -324,6 +326,8 @@ module Gamba
       info = reader.resolve(reader.trailer[:Info])
       title = info.is_a?(Hash) && reader.resolve(info[:Title])
       decode(title) if title.is_a?(String)
+    rescue PDF::Core::Reader::LimitExceeded
+      raise
     rescue Prawn::Errors::MalformedPDF, EncodingError
       nil
     end
@@ -350,6 +354,10 @@ module Gamba
 
       rdf = [document.root, *document.root.elements].find { rdf?(_1, "RDF") }
       descriptions = rdf ? rdf.elements.select { rdf?(_1, "Description") } : []
+      # XMP Part 1 §7.4: every description of a packet names the same resource, the document; one naming another
+      # describes something else.
+      return if descriptions.uniq { _1.attribute("about", RDF_NAMESPACE)&.value.to_s }.size > 1
+
       descriptions if descriptions.any? do |description|
         description.attributes.each_attribute.any? { pdf_ua_part?(_1, _1.value) } ||
           description.elements.any? { pdf_ua_part?(_1, _1.text) }
@@ -396,11 +404,19 @@ module Gamba
     end
 
     # A PDF text string as UTF-8: UTF-16 or, since PDF 2.0, UTF-8 with its byte order mark, PDFDocEncoding otherwise.
+    # Raises EncodingError when its UTF-16 or UTF-8 does not decode.
     def decode(text)
       bytes = text.b
       return bytes.byteslice(2..).force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if bytes.start_with?("\xFE\xFF".b)
-      return bytes.byteslice(3..).force_encoding(Encoding::UTF_8).scrub if bytes.start_with?("\xEF\xBB\xBF".b)
+      return pdf_doc_encoded(bytes) unless bytes.start_with?("\xEF\xBB\xBF".b)
 
+      utf8 = bytes.byteslice(3..).force_encoding(Encoding::UTF_8)
+      raise Encoding::InvalidByteSequenceError, "A text string with a UTF-8 byte order mark is not UTF-8" unless utf8.valid_encoding?
+
+      utf8
+    end
+
+    def pdf_doc_encoded(bytes)
       bytes.each_byte.map { PDF_DOC_ENCODING[_1] }.join
     end
 

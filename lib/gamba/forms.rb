@@ -172,7 +172,8 @@ module Gamba
       form_xobject(width, height, content, fonts: form_fonts(TEXT_FONT))
     end
 
-    def list_appearance(options, value, width, height, size)
+    # drawn: the text each option shows, when it differs from the option itself.
+    def list_appearance(options, value, width, height, size, drawn: options)
       content = "#{BORDER}\n0.5 0.5 #{PDF::Core.real(width - 1)} #{PDF::Core.real(height - 1)} re S\n/Tx BMC\nq\n1 1 #{PDF::Core.real(width - 2)} #{PDF::Core.real(height - 2)} re W n\n"
       leading = size * 1.15
       options.each_with_index do |option, index|
@@ -182,7 +183,7 @@ module Gamba
         if option == value
           content << "0.6 0.75 0.9 rg\n1 #{PDF::Core.real(top - leading)} #{PDF::Core.real(width - 2)} #{PDF::Core.real(leading)} re f\n"
         end
-        content << "BT\n/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n#{form_string(form_text(option))} Tj\nET\n"
+        content << "BT\n/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n#{form_string(form_text(drawn[index]))} Tj\nET\n"
       end
       content << "Q\nEMC\n"
       form_xobject(width, height, content, fonts: form_fonts(TEXT_FONT))

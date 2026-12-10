@@ -563,6 +563,14 @@ class TaggingTest < Minitest::Test
     assert_valid "ua1", combined
   end
 
+  # A page moved to a new size keeps the claim: the clip around it paints nothing, so needs no tag.
+  def test_pdf_ua_documents_combined_to_a_page_size_pass_pdf_ua_1
+    combined = Gamba.combine([tagged_pages("alice", 2), tagged_pages("bob", 1)], page_size: "A4", orientation: :landscape)
+
+    assert_equal "u:alice", PdfObjects.new(combined).info["/Title"]
+    assert_valid "ua1", combined
+  end
+
   # Pages picked prune and reorder the structure, which can break what PDF/UA asks of tables, lists and headings.
   def test_pages_picked_or_split_stay_tagged_but_claim_nothing
     pdf = tagged_pages("alice", 2)
@@ -594,9 +602,12 @@ class TaggingTest < Minitest::Test
     dc_title = '<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li xml:lang="de">Bericht</rdf:li><rdf:li xml:lang="x-default">alice &amp; bob</rdf:li></rdf:Alt></dc:title>'
     claims = {
       "an element" => %(<rdf:Description rdf:about="" xmlns:ua="http://www.aiim.org/pdfua/ns/id/"><ua:part> 1 </ua:part>#{dc_title}</rdf:Description>),
-      "an attribute" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1">#{dc_title}</rdf:Description>)
+      "an attribute" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1">#{dc_title}</rdf:Description>),
+      "the document named" => %(<rdf:Description rdf:about="uuid:alice" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/><rdf:Description rdf:about="uuid:alice">#{dc_title}</rdf:Description>)
     }
     none = {
+      # XMP Part 1 §7.4: the descriptions of a packet all name the same resource, the document.
+      "another resource" => %(<rdf:Description rdf:about="https://example.com/bob.pdf" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/><rdf:Description rdf:about="">#{dc_title}</rdf:Description>),
       "a comment" => %(<!-- <pdfuaid:part>1</pdfuaid:part> --><rdf:Description rdf:about="">#{dc_title}</rdf:Description>),
       "another namespace" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://example.com/ns/"><pdfuaid:part>1</pdfuaid:part>#{dc_title}</rdf:Description>),
       "another part" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><pdfuaid:part>2</pdfuaid:part>#{dc_title}</rdf:Description>),
@@ -627,6 +638,7 @@ class TaggingTest < Minitest::Test
     assert_equal "u:Caf\u00E9", titled.call("\xEF\xBB\xBFCaf\xC3\xA9")
     assert_equal "u:alice", titled.call("\xFE\xFF\x00\x41\x00")
     assert_equal "u:alice", titled.call("\xFE\xFF\xD8\x00")
+    assert_equal "u:alice", titled.call("\xEF\xBB\xBFCaf\xE9")
   end
 
   def test_metadata_that_cannot_be_read_safely_claims_nothing_and_combines
@@ -648,6 +660,14 @@ class TaggingTest < Minitest::Test
     sources.each do |form, pdf|
       Timeout.timeout(10) { assert_nil PdfObjects.new(Gamba.combine([pdf])).info["/Title"], form }
     end
+  end
+
+  # Past what the file may decode, the reader refuses the file, whichever stream it was reading.
+  def test_metadata_inflating_past_what_the_file_may_decode_refuses_the_file
+    bomb = Zlib::Deflate.deflate(xmp_packet(PDF_UA_DESCRIPTION) + " " * 2_000_000)
+    pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: bomb, metadata: {Filter: :FlateDecode})
+
+    assert_raises(Gamba::PDF::Core::Reader::LimitExceeded) { Gamba.combine([pdf]) }
   end
 
   def test_a_structure_not_carried_over_whole_claims_nothing
