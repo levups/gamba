@@ -161,6 +161,17 @@ class BidiTest < Minitest::Test
     assert_in_delta extent.call(plain_pieces), extent.call(pieces), 0.01
   end
 
+  def test_directional_formatting_characters_take_no_character_spacing
+    marked = "Alice\u200F was \u2067שלום\u2069 beginning\u200E to get very\u200F tired of sitting\u200F by her sister on the\u200E bank"
+    long_word = "אבגדהוזח\u200Fטיכלמנ\u200E\u00ADסעפצקרשת\u200Fאבגדהו\u2067זח\u2069\u00ADטיכלמנסע"
+    [[marked, 150], [long_word, 40]].product([{}, {hyphenate: "en"}]).each do |(text, width), options|
+      plain = Gamba::Bidi.without_formatting_characters(text)
+      lines = ->(string) { drawn(string, width:, character_spacing: 2, **options).chunk_while { _1[2] == _2[2] }.map { |line| line.map { _1[1] }.join } }
+
+      assert_equal lines.call(plain), lines.call(text), "#{text.inspect}, #{options}"
+    end
+  end
+
   def test_a_mirror_image_the_font_lacks_is_not_drawn
     assert_equal "∕אב", visual("בא∕")
     assert_equal ")", Gamba::Bidi.mirror("(")

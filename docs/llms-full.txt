@@ -229,10 +229,11 @@ Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and si
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
-Print-ready files: spot colours, a brand's ink at any tint, and a bleed with crop marks around the trimmed page:
+Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, and the
+press's ICC profile as output intent:
 
 ```ruby
-Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc") do
   fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
 end
 ```
@@ -399,6 +400,7 @@ ORACLE_CANDIDATE=prawn bundle exec rake test                     # Prawn against
 FUZZ_SEED=42 FUZZ_CASES=500 bundle exec ruby -Itest test/fuzz_test.rb  # random documents, compared with Prawn
 INPUT_FUZZ_SEED=42 INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_test.rb  # corrupted images and fonts
 bundle exec rake bench                                           # writes docs/benchmarks.json
+bundle exec rake bench:combine                                   # Gamba.combine on 500 labels, without JIT and with YJIT
 ```
 
 `ruby -Itest script/fuzz_minimize.rb tmp/fuzz/documents/fuzz_0042.rb` shrinks a failing fuzz document. PDF/A
@@ -452,6 +454,7 @@ A bug counts only when a specification or Prawn’s own documentation proves it;
 | Encrypted documents have no `/ID` in their trailer, so qpdf and strict readers reject them | ISO 32000-1 §7.5.5, trailer dictionary, ID: “Required if an Encrypt entry is present” |
 | Built-in fonts measure Ÿ (byte 159) as ÿ, so right-aligned or wrapped text holding it overflows | ISO 32000-1 Annex D.2: WinAnsiEncoding maps byte 237 octal to Ydieresis, not ydieresis |
 | The faces of one font collection share their width cache, so text in one face is measured with another’s widths | `Prawn::Font#eql?` compares the file name, family and size, which every face of a `.ttc` shares; Prawn documents each face as a font of its own |
+| Wrapped text with a positive `character_spacing` runs past the right edge of its box, or past the left one aligned right | ISO 32000-1 §9.3.2 adds the character spacing to the displacement of every glyph, the last one of a word too, and Prawn documents `:width` as the width of the box; Prawn’s line wrapping measures each word on its own, without the spacing after its last glyph, so a line takes words that do not fit. Gamba counts that spacing before the next word of the same fragment; a negative spacing, which only breaks lines a little early, it leaves as Prawn does |
 | TrueType-flavoured subsetting of CFF fonts changes how their glyphs rasterize | The subset Prawn embeds (through TTFunk) renders differently from the unmodified font program; Gamba keeps outlines and hints untouched, and renders like the font itself |
 | A `transparent` block whose content crosses a page break draws the next page opaque | Prawn documents `transparent` as setting the opacity of the content within the block, and ISO 32000-1 §8.4.1 starts each page with the default graphics state, opaque; Gamba sets the opacity of the blocks still open again on the new page, after its header and background |
 | A `blend_mode` block whose content crosses a page break draws the next page in the normal blend mode | Prawn documents `blend_mode` as setting the blend mode, restored after the block, and ISO 32000-1 §8.4.1 starts each page with the default graphics state, blend mode Normal; Gamba sets the blend mode of the blocks still open again on the new page, like their opacity |
@@ -463,6 +466,7 @@ A bug counts only when a specification or Prawn’s own documentation proves it;
 | Page numbers, repeaters and other content drawn on a page again, once a block that began there ended on another page, are drawn inside that block: faded, rotated or recoloured on that page only | ISO 32000-1 §8.4.2 has a state saved by `q` last until its `Q`, which such a block writes on another page; Gamba closes, on the page `go_to_page` reaches, the states of blocks that have ended, and keeps those of blocks still open |
 | A `transparent` or `blend_mode` block whose content flows onto a page that exists already, reached through `go_to_page`, draws it there opaque, in the normal blend mode | Prawn documents both as applying to the content within the block, and ISO 32000-1 §8.4.1 starts each page with the default graphics state; Gamba reopens the blocks still open on that page, on top of what it drew already, as it does on a new page |
 | Colours, line settings, a gradient or a blend mode set before text that flows onto a page that exists already, reached through `go_to_page`, are lost there: the text goes on in that page's own colours, black by default | Prawn writes them again on a new page, never on one that exists; Gamba writes back there the settings in effect, as on a new page, while `go_to_page` called directly, for page numbers and repeaters, keeps the page's own, as in Prawn |
+| An SVG gradient in `userSpaceOnUse` that leaves out `x1`, `y1`, `x2` or `y2`, or `fx` and `fy` with `cx` and `cy`, writes `null` into its shading: readers draw it as 0, so a linear gradient without `x2` runs along the wrong axis or collapses, and a radial one without `cx` draws a cone from the top left corner | SVG 1.1 §13.2.2 and §13.2.3 give each coordinate a default, a percentage of the viewport in `userSpaceOnUse`, and ISO 32000-1 §8.7.4.5.3 and §8.7.4.5.4 make `/Coords` an array of numbers; Gamba gives them their defaults, as browsers draw them |
 | A table whose rows hold no cell, such as `table([[]])`, raises NoMethodError | prawn-table raises `EmptyTable`, an error it names, for data without rows, and documents `table` as drawing its cells; rows without one have nothing to draw, so Gamba draws nothing and leaves the cursor where it was |
 
 ### SVG web requests
@@ -786,7 +790,7 @@ The [migration page](https://levups.github.io/gamba/migration.html) takes one in
 
 | Prawn | Native |
 | --- | --- |
-| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `info` and `pdf_a` are the same keywords |
+| `Prawn::Document.generate(path, page_size: "A4") do … end` | `Gamba.document(page_size: "A4") { \|document\| … }.write(path)`; `background_pdf`, `watermark`, `bleed`, `crop_marks`, `output_intent`, `info` and `pdf_a` are the same keywords |
 | `text "…", style: :bold` | `document.text "…", weight: :bold`, and `italic: true` |
 | `font`, `font_size` and `fill_color`, set then reset | A `style`, or the attributes of one `text`; `register_font` for `font_families.update` |
 | `move_down`, `pad`, `indent` | The `gap` and `padding` of a stack |
@@ -1046,7 +1050,7 @@ document.sign(certificate:, key:, reason: "Approval", location: "Paris")
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {page: 2, at: [360, 140], width: 200, height: 50})
 ```
 
-#### Spot colours, bleed and crop marks
+#### Spot colours, bleed, crop marks and output intents
 
 `spot_color` names an ink a press prints on a plate of its own, such as a brand’s Pantone, with the CMYK (`cmyk:`) or RGB (`rgb:`) colour screens and proofs show for it, and a `tint` from 0 to 1. Give it to `fill_color` and `stroke_color`, or to `color:` and `background:` in Gamba’s own API. Each ink is one Separation colour space; a name keeps the alternate it was first given, and gradients refuse spot colours. Under PDF/A, an ink takes an RGB alternate.
 
@@ -1063,6 +1067,12 @@ For a press, `bleed:` (in points, 9 for 3 mm) grows each page beyond its trimmed
 Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true) do
   canvas { fill_rectangle [-9, 165], 273, 174 } # the whole card, bleed included
 end
+```
+
+`output_intent:` names the printing condition the file is made for, by its ICC profile: a path, an IO or an Active Storage attachment, or a hash that also takes the condition’s registered `identifier` (such as `"FOGRA39"`) with its `registry`, a `condition` and an `info` line. The profile is embedded as the document’s output intent, the one preflight tools and proofs print its CMYK, RGB or gray colours as; the identifier defaults to the profile’s own description. A CMYK, RGB or gray printer or display profile of ICC version 2 or 4 is taken, anything else raises. PDF/A writes its own sRGB intent, so a document takes one or the other.
+
+```ruby
+Gamba.document(output_intent: {profile: "PSOcoated_v3.icc", identifier: "FOGRA51", registry: "http://www.color.org"})
 ```
 
 #### Invoices as data
