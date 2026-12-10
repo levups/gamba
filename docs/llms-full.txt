@@ -128,6 +128,13 @@ Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per 
 font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
+A variable font embeds as the static font of the position asked, by its axes or by the name of an instance:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
+```
+
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
 `document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
 
@@ -871,6 +878,25 @@ font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga k
 font_families.update("Inter Tabular" => {normal: {file: "Inter.ttf", features: %i[tnum]}})
 font("Inter Tabular") { text "1,024.50" }
 ```
+
+#### Variable fonts
+
+A variable TrueType font holds every weight, or width, in one file. `variations:` picks a position on its axes, `instance:` one of the instances it names, and the font is embedded as the static font of that position, named after it (`Inter-SemiBold`, or `Inter_650wght` between instances). A family takes them per face, as a hash with the file (`{file: "InterVariable.ttf", instance: "Bold"}`), in `font_families` and in each face of Gamba’s `register_font`; `font` refuses them with a family’s name, whose bold or italic text would otherwise come out at the default position:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+text "Semibold and a half"
+font "InterVariable.ttf", instance: "SemiBold"
+text "Semibold"
+```
+
+```ruby
+document.register_font "Inter", normal: {file: "InterVariable.ttf", variations: {wght: 400}}, bold: {file: "InterVariable.ttf", instance: "Bold"}
+document.style :default, font: "Inter"
+document.text "Heading in bold", weight: :bold
+```
+
+Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. `features:` applies to an instance as to a static font: `font "InterVariable.ttf", instance: "Bold", features: %i[tnum]`, and in Gamba’s API `register_font`’s own `features:`, to each of its faces. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`), the variations of its GPOS kerning, the glyphs its GSUB swaps past a weight or width (`FeatureVariations`, such as a dollar sign without its bar) and `Font#bbox` stay the default instance’s; the embedded font’s own box is that of the glyphs it draws. Variable fonts with CFF 2 outlines, and those whose `avar` is version 2, raise saying so.
 
 #### Hyphenation
 

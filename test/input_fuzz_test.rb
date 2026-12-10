@@ -23,6 +23,8 @@ class InputFuzzTest < Minitest::Test
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
   SVG_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn-svg/spec")
   FIXTURE_FONTS = File.join(Oracle::ROOT, "test/fixtures/fonts")
+  # Drawn at a position of its own, so that its variation tables are read.
+  VARIABLE_FONT = File.join(FIXTURE_FONTS, "Inter-Variable-Subset.ttf")
   FIXTURE_IMAGES = File.join(Oracle::ROOT, "test/fixtures/images")
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
@@ -67,7 +69,7 @@ class InputFuzzTest < Minitest::Test
       samples += pdf_samples(directory) + icc_samples(directory) + profiled_image_samples(directory)
       CASES.times do |index|
         sample = samples.sample(random: picker)
-        path = File.join(directory, "case_#{index}#{File.extname(sample)}")
+        path = File.join(directory, "case_#{index}#{"-variable" if sample == VARIABLE_FONT}#{File.extname(sample)}")
         bytes = File.binread(sample)
         File.binwrite(path, (sample.end_with?(".icc") && picker.rand(2).zero?) ? corrupter.corrupt_words(bytes) : corrupter.corrupt(bytes))
         failure = unclean_failure(path)
@@ -368,10 +370,11 @@ class InputFuzzTest < Minitest::Test
       elsif path.end_with?(".pdf")
         pdf_page path, width: 100
       else
-        font path
+        variation = path.include?("-variable") ? {variations: {wght: 650}} : {}
+        font path, **variation
         text "Avocado, café €"
         # Its GSUB and GPOS tables too, read only for the features asked for.
-        font path, features: %i[liga kern tnum smcp c2sc]
+        font path, features: %i[liga kern tnum smcp c2sc], **variation
         text "Avocado 1,024 €"
       end
     end.render

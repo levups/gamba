@@ -20,7 +20,7 @@ class GuidePageTest < Minitest::Test
   FILES = {
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
     "Inter-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "chart.png" => "images/dice.png",
-    "photo.jpg" => "images/pigs.jpg"
+    "photo.jpg" => "images/pigs.jpg", "InterVariable.ttf" => File.join(Oracle::ROOT, "test/fixtures/fonts/Inter-Variable-Subset.ttf")
   }.freeze
   # Samples that need more than a Ruby process, keyed by their first line.
   NOT_RUN = {
@@ -116,7 +116,7 @@ class GuidePageTest < Minitest::Test
 
   def in_directory(&)
     Dir.mktmpdir do |directory|
-      FILES.each { |name, path| FileUtils.ln_s(File.join(DATA_DIRECTORY, path), File.join(directory, name)) }
+      FILES.each { |name, path| FileUtils.ln_s(File.expand_path(path, DATA_DIRECTORY), File.join(directory, name)) }
       Dir.chdir(directory) do
         write_fixtures
         yield

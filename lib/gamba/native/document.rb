@@ -20,6 +20,7 @@ module Gamba
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
     DEFAULT_FONT_FEATURES = %i[liga kern].freeze
+    FONT_FACE_OPTIONS = %i[file variations instance].freeze
     # Images keep the colours their ICC profile gives them, as browsers show them; image_profiles: false paints
     # their values as device colour, as Prawn does.
     DEFAULT_PRAWN_OPTIONS = {image_profiles: true}.freeze
@@ -61,9 +62,11 @@ module Gamba
       self
     end
 
+    # Each face is a file, or a hash of a variable font's file and its position: {file:, variations: {wght: 700}}
+    # or {file:, instance: "Bold"}.
     def register_font(family, normal:, bold: nil, italic: nil, bold_italic: nil, features: DEFAULT_FONT_FEATURES)
-      files = {normal:, bold:, italic:, bold_italic:}.compact
-      prawn.font_families[family] = files.transform_values { |file| {file:, features:} }
+      faces = {normal:, bold:, italic:, bold_italic:}.compact
+      prawn.font_families[family] = faces.transform_values { |face| font_face(face, features) }
       self
     end
 
@@ -143,6 +146,15 @@ module Gamba
     end
 
     private
+
+    def font_face(face, features)
+      return {file: face, features:} unless face.is_a?(Hash)
+
+      Layout::Styles.check_options(face, FONT_FACE_OPTIONS)
+      raise ArgumentError, "a face given as a hash names its font with file:, such as {file: \"Inter.ttf\", variations: {wght: 700}}" unless face[:file]
+
+      face.merge(features:)
+    end
 
     def declare_band(name, gap, block)
       raise ArgumentError, "the #{name} takes a block, which receives a stack and the page" unless block
