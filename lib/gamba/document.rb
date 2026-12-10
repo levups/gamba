@@ -298,8 +298,8 @@ module Gamba
       # images that carry the same one.
       def finalize_output_intent
         min_version(@output_intent.pdf_version)
-        profile = icc_profile_stream(@output_intent.profile, @output_intent.components)
-        @root.data[:OutputIntents] = [@output_intent.dictionary(profile)]
+        @output_intent_profile ||= icc_profile_stream(@output_intent.profile, @output_intent.components)
+        @root.data[:OutputIntents] = [@output_intent.dictionary(@output_intent_profile)]
       end
 
       # The colour space of all the plates at once (ISO 32000-1 §8.6.6.4), shown black where there are none.

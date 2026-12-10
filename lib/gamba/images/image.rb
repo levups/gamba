@@ -6,22 +6,6 @@ module Gamba
       class Image
         attr_accessor :scaled_width, :scaled_height
 
-        private
-
-        # The ICC profile the image carries, when the document keeps them and the profile is one a PDF reader can
-        # use with this many colour components; nil otherwise, and the image is painted in device colour.
-        def kept_profile(document, components)
-          return nil unless document.image_profiles?
-
-          bytes = icc_profile_bytes
-          profile = bytes && IccProfile.new(bytes)
-          profile if profile&.components == components
-        rescue IccProfile::Invalid
-          nil
-        end
-
-        public
-
         def calc_image_dimensions(options)
           w = options[:width] || width
           h = options[:height] || height
@@ -50,6 +34,20 @@ module Gamba
           self.scaled_height = h
           [w, h]
         end
+
+        private
+
+        # The ICC profile the image carries, when the document keeps them and the profile is one a PDF reader can
+        # use with this many colour components; nil otherwise, and the image is painted in device colour.
+        def kept_profile(document, components)
+          return nil unless document.image_profiles?
+
+          bytes = icc_profile_bytes
+          profile = bytes && IccProfile.new(bytes)
+          profile if profile&.components == components
+        rescue IccProfile::Invalid
+          nil
+        end
       end
 
       class JPG < Image
@@ -61,7 +59,7 @@ module Gamba
         APP2 = 0xE2
         # An ICC profile is cut into APP2 segments, each opening with this, its number from 1 and their count (ICC.1:2010 Annex B.4).
         ICC_SIGNATURE = "ICC_PROFILE\x00".b
-        ICC_HEADER_SIZE = ICC_SIGNATURE.bytesize + 2
+        ICC_HEADER_BYTES = ICC_SIGNATURE.bytesize + 2
         COLOR_SPACE_BY_CHANNELS = {1 => :DeviceGray, 3 => :DeviceRGB, 4 => :DeviceCMYK}.freeze
         # Adobe's CMYK JPEGs store inverted values.
         INVERTED_CMYK_DECODE = [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0].freeze
@@ -82,7 +80,11 @@ module Gamba
             raise FormatError, "JPEG marker not found!" if marker != MARKER_PREFIX
             raise FormatError, "Truncated JPEG" if length.nil?
 
-            @icc_segments << position if code == APP2 && length >= 2 + ICC_HEADER_SIZE && data.byteslice(position + 4, ICC_SIGNATURE.bytesize) == ICC_SIGNATURE
+            if code == APP2 && length >= 2 + ICC_HEADER_BYTES && data.byteslice(position + 4, ICC_SIGNATURE.bytesize) == ICC_SIGNATURE
+              number, count = data.unpack("CC", offset: position + 4 + ICC_SIGNATURE.bytesize)
+              # No count when the file ends inside the segment (corrupt input): the profile is then incomplete.
+              @icc_segments << [number, count, data.byteslice(position + 4 + ICC_HEADER_BYTES, length - 2 - ICC_HEADER_BYTES)] if count
+            end
 
             if START_OF_FRAME_MARKERS.include?(code)
               raise FormatError, "Truncated JPEG frame header" if position + 10 > data.bytesize
@@ -116,16 +118,11 @@ module Gamba
         def icc_profile_bytes
           return nil if @icc_segments.empty?
 
-          segments = @icc_segments.map do |position|
-            length = @data.unpack1("n", offset: position + 2)
-            number, count = @data.unpack("CC", offset: position + 4 + ICC_SIGNATURE.bytesize)
-            [number, count, @data.byteslice(position + 4 + ICC_HEADER_SIZE, length - 2 - ICC_HEADER_SIZE)]
-          end
-          count = segments.first[1]
-          segments.sort_by!(&:first)
-          return nil unless segments.size == count && segments.each_with_index.all? { |(number, total), index| number == index + 1 && total == count }
+          count = @icc_segments.first[1]
+          segments = @icc_segments.sort_by(&:first)
+          return nil unless segments.map(&:first) == (1..count).to_a && segments.all? { |_number, total, _piece| total == count }
 
-          segments.sum("".b) { _1.last.to_s }
+          segments.map(&:last).join
         end
       end
 
@@ -192,28 +189,17 @@ module Gamba
           @compressed_data = compressed
         end
 
-        # Inflated up to the size the header announces, never more: a few kilobytes of crafted data could otherwise
-        # inflate into gigabytes.
+        # Inflated up to the size the header announces, never more.
         def img_data
           @img_data ||= begin
             samples = (colors || 1) + ((alpha_channel? && color_type != INDEXED) ? 1 : 0)
             expected_bytes = height * (1 + (((width * bits * samples) + 7) / 8))
             raise Errors::UnsupportedImageType, "PNG of #{width}x#{height} pixels is too large" if expected_bytes > MAXIMUM_IMAGE_BYTES
 
-            inflater = Zlib::Inflate.new
-            inflated = +"".b
-            (0...@compressed_data.bytesize).step(INFLATE_CHUNK_BYTES) do |offset|
-              inflated << inflater.inflate(@compressed_data.byteslice(offset, INFLATE_CHUNK_BYTES))
-              raise Errors::UnsupportedImageType, "PNG data inflates beyond its #{width}x#{height} size" if inflated.bytesize > expected_bytes
-            end
-            inflated << inflater.finish
-            inflated
+            inflate_at_most(@compressed_data, expected_bytes) or
+              raise Errors::UnsupportedImageType, "PNG data inflates beyond its #{width}x#{height} size"
           rescue Zlib::Error => exception
             raise Errors::UnsupportedImageType, "Corrupt PNG data: #{exception.message}"
-          ensure
-            # A refused stream is still mid-inflate: closing it as is warns under -w.
-            inflater&.reset
-            inflater&.close
           end
         end
 
@@ -258,13 +244,11 @@ module Gamba
             image = document.ref!(dictionary.merge(DecodeParms: predictors(colors)), img_data)
           end
           profile = kept_profile(document, palette.empty? ? colors : 3)
-          base = profile ? document.icc_based_color_space(profile) : :DeviceRGB
-          image.data[:ColorSpace] = if !palette.empty?
-            [:Indexed, base, (palette.bytesize / 3) - 1, document.ref!({}, palette)]
-          elsif profile then base
-          elsif colors == 1 then :DeviceGray
+          base = if profile then document.icc_based_color_space(profile)
+          elsif colors == 1 && palette.empty? then :DeviceGray
           else :DeviceRGB
           end
+          image.data[:ColorSpace] = palette.empty? ? base : [:Indexed, base, (palette.bytesize / 3) - 1, document.ref!({}, palette)]
           # Data too short for one row still makes an image XObject, which must be a stream: viewers pad it.
           image.empty_stream = true
           image.data[:SMask]&.empty_stream = true
@@ -279,23 +263,28 @@ module Gamba
         private
 
         # An iCCP chunk: the profile's name (1 to 79 bytes), a zero, compression method 0, then the profile deflated
-        # (PNG specification §11.3.3.3). Inflated a piece at a time, so that a crafted chunk stops at
-        # MAXIMUM_PROFILE_BYTES.
+        # (PNG specification §11.3.3.3); one inflating beyond MAXIMUM_PROFILE_BYTES is ignored.
         def icc_profile_bytes
           name_end = @icc_chunk&.index("\x00".b)
           return nil unless name_end && (1..79).cover?(name_end) && @icc_chunk.getbyte(name_end + 1) == 0
 
-          compressed = @icc_chunk.byteslice(name_end + 2..)
+          inflate_at_most(@icc_chunk.byteslice(name_end + 2..), MAXIMUM_PROFILE_BYTES)
+        rescue Zlib::Error
+          nil
+        end
+
+        # Fed a piece at a time, nil once past limit_bytes: a few kilobytes of crafted data could otherwise inflate
+        # into gigabytes.
+        def inflate_at_most(compressed, limit_bytes)
           inflater = Zlib::Inflate.new
           inflated = +"".b
           (0...compressed.bytesize).step(INFLATE_CHUNK_BYTES) do |offset|
             inflated << inflater.inflate(compressed.byteslice(offset, INFLATE_CHUNK_BYTES))
-            return nil if inflated.bytesize > MAXIMUM_PROFILE_BYTES
+            return nil if inflated.bytesize > limit_bytes
           end
           inflated << inflater.finish
-        rescue Zlib::Error
-          nil
         ensure
+          # A refused stream is still mid-inflate: closing it as is warns under -w.
           inflater&.reset
           inflater&.close
         end

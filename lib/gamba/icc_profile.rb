@@ -8,8 +8,8 @@ module Gamba
   class IccProfile
     Invalid = Class.new(ArgumentError)
 
-    HEADER_SIZE = 128
-    TAG_ENTRY_SIZE = 12
+    HEADER_BYTES = OutputIntent::HEADER_BYTES
+    TAG_ENTRY_BYTES = 12
     COMPONENTS_BY_COLOR_SPACE = OutputIntent::COMPONENTS_BY_COLOR_SPACE
     # Input, display, output and colour space conversion profiles: the classes ICCBased takes.
     DEVICE_CLASSES = %w[scnr mntr prtr spac].freeze
@@ -22,11 +22,11 @@ module Gamba
 
     # The profile's bytes, cut to the size its header declares: JPEG segments and PNG chunks may pad it.
     def initialize(bytes)
-      raise Invalid, "has no acsp signature" unless bytes.bytesize >= HEADER_SIZE + 4 && bytes.byteslice(36, 4) == "acsp"
+      raise Invalid, "has no acsp signature" unless bytes.bytesize >= HEADER_BYTES + 4 && bytes.byteslice(36, 4) == "acsp"
 
       size = bytes.unpack1("N")
       raise Invalid, "is cut short: #{bytes.bytesize} bytes of the #{size} its header declares" if size > bytes.bytesize
-      raise Invalid, "declares #{size} bytes, less than its header" if size < HEADER_SIZE + 4
+      raise Invalid, "declares #{size} bytes, less than its header" if size < HEADER_BYTES + 4
 
       @bytes = bytes.byteslice(0, size).b
       @components = COMPONENTS_BY_COLOR_SPACE.fetch(@bytes.byteslice(16, 4)) { raise Invalid, "is for the colour space #{@bytes.byteslice(16, 4).inspect}" }
@@ -50,11 +50,11 @@ module Gamba
     # Every tag lies within the profile: a reader follows their offsets.
     def check_tags
       size = @bytes.bytesize
-      count = @bytes.unpack1("N", offset: HEADER_SIZE)
-      raise Invalid, "lists #{count} tags, more than it holds" if HEADER_SIZE + 4 + (count * TAG_ENTRY_SIZE) > size
+      count = @bytes.unpack1("N", offset: HEADER_BYTES)
+      raise Invalid, "lists #{count} tags, more than it holds" if HEADER_BYTES + 4 + (count * TAG_ENTRY_BYTES) > size
 
       count.times do |index|
-        _signature, offset, length = @bytes.unpack("a4NN", offset: HEADER_SIZE + 4 + (index * TAG_ENTRY_SIZE))
+        offset, length = @bytes.unpack("x4NN", offset: HEADER_BYTES + 4 + (index * TAG_ENTRY_BYTES))
         raise Invalid, "has a tag beyond its end" if offset + length > size
       end
     end
