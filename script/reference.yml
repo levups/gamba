@@ -1,0 +1,441 @@
+# What docs/reference.html says about each public method of test/contract/gamba.yml: script/reference_docs.rb writes
+# the page from it, with the signatures and option lists read from the code and each example run and drawn. Every
+# method of the contract is in exactly one entry.
+#
+# An entry: id (its anchor), methods, text (HTML), and optionally:
+# - block: the parameters of its block, "|stack|", required when a method of the entry takes one;
+# - options: a label for each constant listing accepted keywords;
+# - example: Ruby. Given page: [width, height], a fragment run on a native document of that size, `document` in its
+#   scope; else a program run as it is. The PDF it returns is drawn, pages: 1 unless told, and needs alt: what a
+#   reader sees, one per page when there are several;
+# - guide: an anchor of docs/guide.html.
+- section: Documents
+  id: documents-section
+  entries:
+    - id: gamba-document
+      methods: [Gamba.document]
+      block: "|document|"
+      alt: "Invoice INV-2026-0001 in bold at the top of the page"
+      text: >-
+        A document written with Gamba’s own API. The block receives the document, so your own methods and instance
+        variables stay in reach; options are keywords, and an unknown one raises an <code>ArgumentError</code> that
+        lists the accepted ones.
+      options: {Options: Gamba::Document::OPTIONS}
+      example: |
+        Gamba.document(page_size: [360, 90], margin: 18) do |document|
+          document.text "Invoice INV-2026-0001", size: 16, weight: :bold
+        end
+      guide: native
+    - id: write
+      methods: ["Gamba::Document#write", "Gamba::Document#to_s"]
+      text: >-
+        <code>write</code> renders the document into a path or an IO; <code>to_s</code> returns the bytes of the PDF.
+      guide: output
+    - id: gamba-block
+      methods: ["Prawn::Document#gamba"]
+      block: "|document|"
+      alt: "Existing Prawn code, then A native block in large bold type, then More Prawn code, below it"
+      text: >-
+        In a Prawn document, a block of the native API at the cursor: the block receives a <code>Gamba::Document</code>
+        drawing on this one, and the cursor is left below what it drew.
+      example: |
+        Prawn::Document.new(page_size: [360, 110], margin: 18) do
+          text "Existing Prawn code"
+          gamba { |document| document.text "A native block", size: 16, weight: :bold }
+          text "More Prawn code, below it"
+        end.render
+      guide: from-prawn
+    - id: prawn
+      methods: ["Gamba::Document#prawn"]
+      alt: "Native text, and Prawn text, below it on the next line"
+      text: >-
+        The <code>Prawn::Document</code> underneath, with all of Prawn’s API for what the native API does not cover;
+        what it draws takes its place in the flow, below the boxes before it.
+      example: |
+        document.text "Native text"
+        document.prawn.text "Prawn text, below it"
+      page: [360, 86]
+    - id: draw
+      methods: ["Gamba::Document#draw", "Gamba::Layout::Container#draw"]
+      alt: "Alice Martin, Example SAS in italics"
+      text: >-
+        Hands the document, or the container, to any object answering <code>call</code>: a part of a document as a
+        class of its own.
+      example: |
+        signature = ->(box) { box.text "Alice Martin, Example SAS", italic: true }
+        document.draw signature
+      page: [360, 66]
+    - id: page-break
+      methods: ["Gamba::Document#page_break"]
+      alt: ["Cover", "Chapter 1"]
+      text: >-
+        What follows starts at the top of a new page.
+      example: |
+        document.text "Cover"
+        document.page_break
+        document.text "Chapter 1"
+      page: [180, 86]
+      pages: 2
+    - id: eager-load
+      methods: [Gamba.eager_load!]
+      text: >-
+        Loads what Gamba otherwise loads on first use, TrueType and SVG support included: call it before a server
+        forks its workers, so they share that memory.
+      guide: servers
+- section: Text
+  id: text-section
+  entries:
+    - id: text
+      methods: ["Gamba::Document#text", "Gamba::Layout::Container#text"]
+      alt: "Payment terms in bold, then a grey line where 30 days is in bold"
+      text: >-
+        A paragraph: a String, or spans, each a String or a Hash of its text and the attributes it changes. In a
+        row, <code>width</code> and <code>grow</code> share the row’s width; <code>width: :fit</code> is as wide as
+        the text unwrapped.
+      options: {Attributes: Gamba::Layout::Styles::TEXT_ATTRIBUTES, Span attributes: Gamba::Layout::Styles::SPAN_ATTRIBUTES}
+      example: |
+        document.text "Payment terms", size: 14, weight: :bold
+        document.text ["Due within ", {text: "30 days", weight: :bold}, ", by bank transfer."], color: "444444"
+      page: [360, 86]
+      guide: native
+    - id: style
+      methods: ["Gamba::Document#style"]
+      alt: "Delivery as a bold heading, then Within three working days. in grey"
+      text: >-
+        Text attributes under a name, which <code>style:</code> then gives a text. The <code>:default</code> style
+        applies to every text, and what a call passes wins over its style.
+      options: {Attributes: Gamba::Layout::Styles::TEXT_ATTRIBUTES}
+      example: |
+        document.style :default, size: 10, color: "333333"
+        document.style :heading, size: 16, weight: :bold, keep_with_next: true
+        document.text "Delivery", style: :heading
+        document.text "Within three working days."
+      page: [360, 86]
+    - id: register-font
+      methods: ["Gamba::Document#register_font"]
+      alt: "A line in DejaVu Sans, the fi of files joined as a ligature, then a line in DejaVu Sans Bold"
+      text: >-
+        A font family from its files, for <code>font:</code>. Its ligatures and kerning are on; <code>features:
+        []</code> turns them off.
+      example: |
+        document.register_font "DejaVuSans", normal: "DejaVuSans.ttf", bold: "DejaVuSans-Bold.ttf"
+        document.text "Office ﬁles, 25 € — fin", font: "DejaVuSans", size: 16
+        document.text "Bold, from its own file", font: "DejaVuSans", weight: :bold
+      page: [360, 86]
+      guide: fonts
+    - id: fallback-fonts
+      methods: ["Gamba::Document#fallback_fonts"]
+      alt: "Helvetica, then DejaVu for an arrow and a check mark, both drawn in DejaVu Sans"
+      text: >-
+        The registered families tried, in order, for each character a text’s font lacks.
+      example: |
+        document.register_font "DejaVuSans", normal: "DejaVuSans.ttf"
+        document.fallback_fonts "DejaVuSans"
+        document.text "Helvetica, then DejaVu for → and ✓", size: 14
+      page: [360, 66]
+      guide: fonts
+    - id: missing-glyphs
+      methods: ["Gamba::Document#missing_glyphs"]
+      block: "|character|"
+      alt: "Helvetica has no ?, a question mark in place of the check mark"
+      text: >-
+        Called with each character that no font has, instead of raising: the block returns what to draw in its
+        place, or <code>""</code> to leave it out.
+      example: |
+        document.missing_glyphs { |character| "?" }
+        document.text "Helvetica has no ✓"
+      page: [360, 56]
+      guide: fonts
+    - id: last-resort-font
+      methods: [Gamba.last_resort_font, Gamba.last_resort_font=]
+      text: >-
+        A font file, set once for the whole application, that draws a character when a text’s font and the
+        document’s fallback fonts all lack it.
+      guide: fonts
+    - id: text-width
+      methods: ["Gamba::Document#text_width"]
+      alt: "A sentence giving the width of Total due in points"
+      text: >-
+        How wide a text is drawn, unwrapped, in points, through the document’s styles and fonts.
+      example: |
+        width = document.text_width("Total due", size: 14, weight: :bold)
+        document.text "“Total due” is #{width.round(1)} pt wide"
+      page: [360, 56]
+- section: Layout
+  id: layout
+  entries:
+    - id: stack
+      methods: ["Gamba::Document#stack", "Gamba::Layout::Container#stack"]
+      block: "|stack|"
+      alt: "Alice Martin and her address in a grey box with a rounded border"
+      text: >-
+        Boxes one under the other, <code>gap</code> between them. Pages break between its children, and its
+        background and border are drawn around each page’s part of it.
+      options: {Options: Gamba::Layout::Stack::OPTIONS}
+      example: |
+        document.stack(gap: 4, padding: [8, 12], background: "f3f3f3", border_color: "cccccc", radius: 4) do |address|
+          address.text "Alice Martin", weight: :bold
+          address.text "1 Example Street, 75001 Paris"
+        end
+      page: [360, 96]
+      guide: native
+    - id: row
+      methods: ["Gamba::Document#row", "Gamba::Layout::Container#row"]
+      block: "|row|"
+      alt: "Alice Martin and her address on the left, Due on 1 December 2026 on the right"
+      text: >-
+        Boxes side by side, as high as the tallest. A child given a <code>width</code> takes it, and the others share
+        what is left in proportion to their <code>grow</code>.
+      options: {Options: Gamba::Layout::Row::OPTIONS}
+      example: |
+        document.row(gap: 24) do |row|
+          row.stack do |address|
+            address.text "Alice Martin", weight: :bold
+            address.text "1 Example Street, 75001 Paris"
+          end
+          row.text "Due on 1 December 2026", width: 140, align: :right
+        end
+      page: [360, 86]
+      guide: native
+    - id: grid
+      methods: ["Gamba::Document#grid", "Gamba::Layout::Container#grid"]
+      block: "|grid|"
+      alt: "Four framed boxes, Post, Book, Pen and Lamp, three to a line"
+      text: >-
+        Cells side by side, <code>columns</code> to a line, all as wide; a line is as high as its tallest cell, and
+        pages break between lines. <code>gap</code> is one number or [between lines, between columns].
+      options: {Options: Gamba::Layout::Grid::OPTIONS}
+      example: |
+        document.grid(columns: 3, gap: [8, 8]) do |grid|
+          %w[Post Book Pen Lamp].each do |name|
+            grid.stack(padding: 6, border_color: "cccccc") { |card| card.text name }
+          end
+        end
+      page: [360, 116]
+      guide: native
+    - id: columns
+      methods: ["Gamba::Document#columns", "Gamba::Layout::Container#columns"]
+      block: "|columns|"
+      alt: "Six short paragraphs in three balanced columns"
+      text: >-
+        Its children spread over <code>count</code> columns as wide as one another, in their order and each whole,
+        so that the tallest column is as short as can be.
+      options: {Options: Gamba::Layout::Columns::OPTIONS}
+      example: |
+        document.columns(count: 3, gap: [4, 16]) do |columns|
+          6.times { |index| columns.text "Paragraph #{index + 1} of the notes, a few words long.", size: 9 }
+        end
+      page: [360, 106]
+      guide: native
+    - id: header
+      methods: ["Gamba::Document#header", "Gamba::Document#footer"]
+      block: "|stack, page|"
+      alt: ["Example SAS at the top, paragraphs 1 to 3, Page 1 of 2 at the bottom", "Example SAS at the top, paragraphs 4 to 6, Page 2 of 2 at the bottom"]
+      text: >-
+        Drawn on every page from this one on. The block receives a stack to fill and the page, which answers
+        <code>number</code> and <code>total</code>; <code>gap</code> is the room kept between it and the body.
+      example: |
+        document.header(gap: 8) { |header, _page| header.text "Example SAS", weight: :bold }
+        document.footer(gap: 8) { |footer, page| footer.text "Page #{page.number} of #{page.total}", size: 8, align: :center }
+        6.times { |index| document.text "Paragraph #{index + 1}" }
+      page: [180, 126]
+      pages: 2
+      guide: native
+    - id: canvas
+      methods: ["Gamba::Document#canvas", "Gamba::Layout::Canvas#line", "Gamba::Layout::Canvas#rectangle"]
+      block: "|canvas|"
+      alt: "A thin grey line across the page, a dashed rectangle under it"
+      text: >-
+        Lines and rectangles at fixed places on the current page, out of the flow: points are [x, y] from the
+        page’s bottom left corner. What it draws decorates the page, an artifact in a tagged document.
+      options: {Strokes: Gamba::Layout::Canvas::STROKE_OPTIONS}
+      example: |
+        document.canvas do |canvas|
+          canvas.line [18, 40], [342, 40], line_width: 0.5, color: "999999"
+          canvas.rectangle [18, 30], 120, 20, dash: [3, 2]
+        end
+      page: [360, 76]
+      guide: from-prawn
+- section: Tables, images and codes
+  id: boxes
+  entries:
+    - id: table
+      methods: ["Gamba::Document#table", "Gamba::Layout::Container#table"]
+      block: "|table|"
+      alt: "A table of SKU, Description and Qty with two rows, the second shaded"
+      text: >-
+        A table with named columns, over rows that are hashes or objects answering those names. It runs over pages
+        with its header repeated; the block receives the <code>Prawn::Table</code> for spans and single cells.
+      options:
+        Options: Gamba::Layout::Table::OPTIONS
+        "Each column": Gamba::Layout::Table::COLUMN_OPTIONS
+        "header:": Gamba::Layout::Table::HEADER_OPTIONS
+        "cell:": Gamba::Layout::Table::CELL_OPTIONS
+      example: |
+        lines = [{sku: "A-1", description: "Post", quantity: 2}, {sku: "B-2", description: "Book", quantity: 1}]
+        document.table(lines, columns: {sku: {title: "SKU"}, description: {}, quantity: {title: "Qty", align: :right}},
+          stripes: %w[ffffff f3f3f3], cell: {padding: 4})
+      page: [360, 106]
+      guide: tables
+    - id: image
+      methods: ["Gamba::Document#image", "Gamba::Layout::Container#image"]
+      alt: "The letterhead image, 60 points high"
+      text: >-
+        A JPEG or PNG, from a path, an IO or an Active Storage attachment, at its own size unless told, never wider
+        than its box, keeping its proportions unless told <code>fit: :fill</code>.
+      options: {Options: Gamba::Layout::Image::OPTIONS}
+      example: |
+        document.image "letterhead.jpg", height: 60, alt: "Example Inc. letterhead"
+      page: [360, 96]
+      guide: images
+    - id: svg
+      methods: ["Gamba::Document#svg", "Gamba::Layout::Container#svg"]
+      alt: "A red circle and a blue square"
+      text: >-
+        An SVG, from its markup, a path or an IO, as a box sized like an image from its own width and height or its
+        viewBox.
+      options: {Options: Gamba::Layout::Svg::OPTIONS}
+      example: |
+        document.svg '<svg viewBox="0 0 40 20"><circle cx="10" cy="10" r="9" fill="#c2361b"/><rect x="22" y="2" width="16" height="16" fill="#213058"/></svg>',
+          height: 40, alt: "A red circle and a blue square"
+      page: [360, 86]
+      guide: svg
+    - id: pdf-page
+      methods: ["Gamba::Document#pdf_page", "Gamba::Layout::Container#pdf_page"]
+      alt: "The shipping label in its black frame, at half its size"
+      text: >-
+        A page of another PDF, from its bytes, a path or an IO, placed like an image and kept as vectors.
+      options: {Options: Gamba::Layout::PdfPage::OPTIONS}
+      example: |
+        label = Gamba.document(page_size: [288, 144], margin: 12) do |label|
+          label.stack(height: 120, padding: 12, border_width: 2) { |box| box.text "Shipping label", size: 24 }
+        end.to_s
+        document.pdf_page label, width: 144, alt: "The shipping label"
+      page: [360, 112]
+      guide: pdf-pages
+    - id: qr-code
+      methods: ["Gamba::Document#qr_code", "Gamba::Layout::Container#qr_code", "Gamba::Document#data_matrix", "Gamba::Layout::Container#data_matrix"]
+      alt: "A QR code and a DataMatrix side by side"
+      text: >-
+        A QR code, or a DataMatrix, drawn as vectors: <code>size</code> is the whole symbol’s width, quiet zone
+        included. A QR code takes a <code>level</code> of error correction, <code>:m</code> unless told.
+      options: {Options: Gamba::Layout::MatrixCode::OPTIONS}
+      example: |
+        document.row(gap: 24) do |row|
+          row.qr_code "https://example.com/pay/INV-2026-0001", size: 72, level: :h, width: 72
+          row.data_matrix "alice@example.com", size: 48, width: 48
+        end
+      page: [360, 108]
+      guide: barcodes
+    - id: barcode
+      methods: ["Gamba::Document#barcode", "Gamba::Layout::Container#barcode"]
+      alt: "An EAN-13 barcode with 4006381333931 under its bars"
+      text: >-
+        A linear barcode drawn as vectors, its <code>type</code> always given: <code>:code128</code>,
+        <code>:ean13</code>, <code>:ean8</code>, <code>:code39</code> or <code>:itf14</code>. For EAN-13, EAN-8 and
+        ITF-14, a check digit left out is added, and one given is checked.
+      options: {Options: Gamba::Layout::Barcode::OPTIONS}
+      example: |
+        document.barcode "4006381333931", type: :ean13, height: 40, text: true
+      page: [360, 106]
+      guide: barcodes
+- section: Colour and print
+  id: print
+  entries:
+    - id: spot-color
+      methods: ["Gamba::Document#spot_color", "Prawn::Document#spot_color"]
+      alt: "Printed in one ink, in white on a red band"
+      text: >-
+        An ink a press prints on a plate of its own, with the CMYK or RGB colour screens show for it and a tint, for
+        <code>color:</code> and <code>background:</code>.
+      example: |
+        brand = document.spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0])
+        document.stack(padding: 8, background: brand) { |band| band.text "Printed in one ink", color: "ffffff" }
+      page: [360, 76]
+      guide: spot-colors
+- section: Forms, invoices and signatures
+  id: compliance
+  entries:
+    - id: form-fields
+      methods: ["Prawn::Document#text_field", "Prawn::Document#check_box", "Prawn::Document#radio_buttons", "Prawn::Document#choice_field"]
+      alt: "A text field holding Alice Martin, a ticked check box, two radio buttons with the second chosen, and a field holding France"
+      text: >-
+        Fields a reader fills in, placed like Prawn’s boxes, <code>at:</code> being the top left corner in the current
+        bounding box. Reach them from native code through <code>document.prawn</code>.
+      example: |
+        Prawn::Document.new(page_size: [360, 90], margin: 18) do
+          text_field "name", at: [0, 54], width: 200, height: 20, value: "Alice Martin"
+          check_box "terms", at: [0, 26], checked: true
+          radio_buttons "size", buttons: {"s" => [30, 26], "m" => [50, 26]}, selected: "m"
+          choice_field "country", at: [80, 26], width: 120, height: 20, options: %w[France Belgium], value: "France"
+        end.render
+      guide: forms
+    - id: fill
+      methods: [Gamba.fill]
+      alt: "Alice Martin written where the field was"
+      text: >-
+        A PDF form with its fields set by full name: a text or a choice takes its value, a check box true or false,
+        radio buttons the state to turn on. <code>flatten: true</code> draws the values into the pages and leaves no
+        form.
+      example: |
+        form = Prawn::Document.new(page_size: [360, 60], margin: 18) do
+          text_field "name", at: [0, 24], width: 200, height: 20
+        end.render
+        Gamba.fill(form, "name" => "Alice Martin", flatten: true)
+      guide: forms
+    - id: factur-x
+      methods: ["Gamba::Document#factur_x", "Prawn::Document#factur_x"]
+      text: >-
+        Embeds the CII XML of a Factur-X invoice, from a <code>Gamba::Invoice</code> or as a String, into the
+        document, which must be a PDF/A-3 one, created with <code>pdf_a: true</code>: any other raises a
+        <code>Prawn::Errors::PdfAViolation</code>.
+      guide: invoices
+    - id: invoice
+      methods:
+        - Gamba::Invoice.from_xml
+        - "Gamba::Invoice#line_total"
+        - "Gamba::Invoice#allowance_total"
+        - "Gamba::Invoice#charge_total"
+        - "Gamba::Invoice#tax_basis_total"
+        - "Gamba::Invoice#tax_breakdown"
+        - "Gamba::Invoice#tax_total"
+        - "Gamba::Invoice#grand_total"
+        - "Gamba::Invoice#due"
+        - "Gamba::Invoice#to_xml"
+        - "Gamba::Invoice#violations"
+        - "Gamba::Invoice::Line#net_amount"
+      text: >-
+        What an invoice says, and what follows from it: each line’s net amount, the totals and the VAT breakdown, as
+        exact Rationals, its Factur-X XML, and the EN 16931 business rules its data breaks. <code>from_xml</code>
+        reads the XML of a Factur-X or ZUGFeRD invoice back.
+      guide: invoices
+    - id: sign
+      methods: ["Gamba::Document#sign", "Prawn::Document#sign", Gamba.sign]
+      text: >-
+        Signs the document when it is written, with a certificate and its private key, or a <code>signer:</code> for
+        a key kept elsewhere. <code>Gamba.sign</code> signs a PDF written elsewhere by an incremental update, keeping
+        the signatures already there valid.
+      guide: signatures
+- section: Existing PDFs
+  id: existing
+  entries:
+    - id: combine
+      methods: [Gamba.combine]
+      alt: ["The label as it is, its frame and Label 1", "The same label turned a quarter clockwise"]
+      text: >-
+        The pages of other PDFs, one after the other, with their bookmarks, links, form fields and tags. A source is
+        the bytes of a PDF, an IO, or a Hash of its <code>pdf</code>, the <code>pages</code> to take, a clockwise
+        <code>rotate</code> (90, 180 or 270) and an <code>outline</code> title its bookmarks go under.
+      example: |
+        label = Gamba.document(page_size: [144, 72], margin: 6) do |document|
+          document.stack(height: 60, padding: 6, border_width: 1) { |box| box.text "Label 1" }
+        end.to_s
+        Gamba.combine([label, {pdf: label, rotate: 90}], page_size: [144, 144])
+      pages: 2
+      guide: combining
+    - id: split
+      methods: [Gamba.split, Gamba.page_count]
+      text: >-
+        <code>split</code> cuts a PDF into parts of <code>every</code> pages, the last one shorter when the pages run out;
+        <code>page_count</code> counts the pages of a PDF.
+      guide: combining

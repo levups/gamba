@@ -107,7 +107,51 @@ class LayoutFuzzTest < Minitest::Test
     assert_empty failures, "seed #{SEED}"
   end
 
+  # The same trees with debug: true, one in TAGGED_SHARE: the text is where it is without the overlay, and every
+  # outline is on a page of the document, within its margins and no higher than it is placed.
+  def test_random_box_trees_debugged_keep_their_text_and_outline_within_the_margins
+    generator = LayoutTrees.new(SEED)
+    sources = Array.new(CASES) { generator.document }.each_slice(TAGGED_SHARE).map(&:last)
+    failures = sources.each_with_index.filter_map do |source, index|
+      problem = debug_problem(source)
+      next unless problem
+
+      path = File.join(DIRECTORY, format("debugged_tree_%04d.rb", index))
+      FileUtils.mkdir_p(DIRECTORY)
+      File.write(path, source)
+      "#{path}: #{problem}"
+    end
+
+    assert_empty failures, "seed #{SEED}"
+  end
+
   private
+
+  def debug_problem(source)
+    plain = begin
+      eval(source, binding, "tree.rb").to_s # rubocop:disable Security/Eval
+    rescue Prawn::Errors::CannotFit
+      return
+    end
+    document = eval(source.sub("Gamba.document(", "Gamba.document(debug: true, "), binding, "tree.rb") # rubocop:disable Security/Eval
+    pdf = document.to_s
+    return "the text moves with debug: true" unless trace(pdf).map(&:last) == trace(plain).map(&:last)
+
+    prawn = document.prawn
+    left, bottom, right, top = margin_box(prawn)
+    prawn.debug_overlay.instance_variable_get(:@outlines).each do |page, outlines|
+      number = prawn.pages.index { _1.equal?(page) }
+      return "an outline on a page not in the document" unless number
+
+      outline = outlines.find do |x, y, width, height|
+        height.negative? || width.negative? || x < left - TOLERANCE || x + width > right + TOLERANCE || y > top + TOLERANCE || y - height < bottom - TOLERANCE
+      end
+      return "page #{number + 1}: the outline #{outline.map { _1.round(2) }} leaves the margins #{[left, bottom, right, top]}" if outline
+    end
+    nil
+  rescue Prawn::Errors::CannotFit => exception
+    "debug: true raises what the plain document does not: #{exception.message}"
+  end
 
   # PDF/UA embeds its fonts: DejaVu Sans stands in for Helvetica, in texts and SVGs. Its headings skip no level:
   # all are h1. One stack in three is an artifact, decorations and all.

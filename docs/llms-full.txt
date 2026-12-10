@@ -9,7 +9,8 @@ Ruby, and for its companions prawn-table and prawn-svg, unchanged and down to th
 about four times faster and the file is a quarter lighter (see [Performance](https://github.com/levups/gamba#performance)). An application moves
 from one API to the other one block at a time ([the migration guide](https://levups.github.io/gamba/migration.html)).
 
-Website and guide: https://levups.github.io/gamba/
+Website and guide: https://levups.github.io/gamba/. Every method of Gamba's own API, with its options and the page an
+example of it draws: [the reference](https://levups.github.io/gamba/reference.html).
 
 Coding agents can start from <https://levups.github.io/gamba/llms.txt>, or read this README and the
 website's pages as one Markdown file: <https://levups.github.io/gamba/llms-full.txt>.
@@ -95,6 +96,9 @@ document.row(gap: 24, padding: 12, background: "f5f5f5") do |row|
   row.text "Due on 1 December 2026", width: 150, align: :right
 end
 ```
+
+`Gamba.document(debug: true)` draws the margins, the outline of every box and the baseline of every line over each
+page, to see why a layout came out as it did; it moves nothing.
 
 Code written for Prawn adopts it one block at a time, `gamba { |document| document.text "Total", style: :title }`,
 and `document.prawn` gives a native document all of Prawn's API. A header and a footer are declared once, and know
@@ -401,6 +405,7 @@ FUZZ_SEED=42 FUZZ_CASES=500 bundle exec ruby -Itest test/fuzz_test.rb  # random 
 INPUT_FUZZ_SEED=42 INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_test.rb  # corrupted images and fonts
 bundle exec rake bench                                           # writes docs/benchmarks.json
 bundle exec rake bench:combine                                   # Gamba.combine on 500 labels, without JIT and with YJIT
+bundle exec rake docs:reference                                  # writes docs/reference.html and its images
 ```
 
 `ruby -Itest script/fuzz_minimize.rb tmp/fuzz/documents/fuzz_0042.rb` shrinks a failing fuzz document. PDF/A
@@ -772,6 +777,8 @@ document.stack(role: :list, numbering: :decimal) do |list|
 end
 ```
 
+To see why a layout came out as it did, `Gamba.document(debug: true)` draws over each page, once the document is rendered, the margins dashed in grey, the outline of every box in magenta, a box split across pages outlined on each, headers and footers included, and the baseline of every line of text in blue. The overlay is drawn last, as an artifact in a tagged document, and moves nothing: the text sits where it sits without it, and with `debug: false` the document is the same to the byte. In code written for Prawn, `gamba(debug: true) { … }` turns it on for the native boxes from there on. Baselines are drawn where text is set, before any `rotate` or `scale` around it: under a transform they are off, and text drawn by an SVG, a stamp or a `repeat` without `dynamic: true` has none.
+
 You don’t have to rewrite anything to start. In code written for Prawn, `gamba` opens a native block at the cursor, and leaves the cursor below what it drew:
 
 ```ruby
@@ -782,7 +789,7 @@ Prawn::Document.generate("report.pdf") do
 end
 ```
 
-The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature.
+The other way round, `document.prawn` is the `Prawn::Document` underneath, with all of Prawn’s API for what the native API does not cover yet; what it draws takes its place in the flow, below the boxes before it. This API is guarded like Prawn’s: `test/contract/gamba.yml` lists every public method with its signature, and the [reference](https://levups.github.io/gamba/reference.html) shows each one with its options and what an example of it draws.
 
 #### From Prawn code
 
@@ -1445,7 +1452,404 @@ end.write("totals.pdf")
 
 Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions, form fields and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
 
-The [guide](https://levups.github.io/gamba/guide.html#native) describes every native call, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
+The [guide](https://levups.github.io/gamba/guide.html#native) describes how the native calls fit together, the [reference](https://levups.github.io/gamba/reference.html) shows each one with its options and what it draws, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
+
+## Gamba Reference
+
+<https://levups.github.io/gamba/reference.html>
+
+Every public method of Gamba’s own API, with what it draws. Signatures and options are read from the code, and each example runs when the page is built; the [guide](https://levups.github.io/gamba/guide.html#native) tells how they fit together.
+
+### Documents
+
+#### `Gamba.document(**options) { |document| … }`
+
+A document written with Gamba’s own API. The block receives the document, so your own methods and instance variables stay in reach; options are keywords, and an unknown one raises an `ArgumentError` that lists the accepted ones. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+Options
+
+`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `output_intent`
+
+```ruby
+Gamba.document(page_size: [360, 90], margin: 18) do |document|
+  document.text "Invoice INV-2026-0001", size: 16, weight: :bold
+end
+```
+
+#### `document.write(destination)` `document.to_s`
+
+`write` renders the document into a path or an IO; `to_s` returns the bytes of the PDF. [More in the guide](https://levups.github.io/gamba/guide.html#output).
+
+#### `pdf.gamba { |document| … }`
+
+In a Prawn document, a block of the native API at the cursor: the block receives a `Gamba::Document` drawing on this one, and the cursor is left below what it drew. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
+
+```ruby
+Prawn::Document.new(page_size: [360, 110], margin: 18) do
+  text "Existing Prawn code"
+  gamba { |document| document.text "A native block", size: 16, weight: :bold }
+  text "More Prawn code, below it"
+end.render
+```
+
+#### `document.prawn`
+
+The `Prawn::Document` underneath, with all of Prawn’s API for what the native API does not cover; what it draws takes its place in the flow, below the boxes before it.
+
+```ruby
+document.text "Native text"
+document.prawn.text "Prawn text, below it"
+```
+
+#### `document.draw(component)` `container.draw(component)`
+
+Hands the document, or the container, to any object answering `call`: a part of a document as a class of its own.
+
+```ruby
+signature = ->(box) { box.text "Alice Martin, Example SAS", italic: true }
+document.draw signature
+```
+
+#### `document.page_break`
+
+What follows starts at the top of a new page.
+
+```ruby
+document.text "Cover"
+document.page_break
+document.text "Chapter 1"
+```
+
+#### `Gamba.eager_load!`
+
+Loads what Gamba otherwise loads on first use, TrueType and SVG support included: call it before a server forks its workers, so they share that memory. [More in the guide](https://levups.github.io/gamba/guide.html#servers).
+
+### Text
+
+#### `document.text(content, style: …, **attributes)` `container.text(content, style: …, width: …, grow: …, **attributes)`
+
+A paragraph: a String, or spans, each a String or a Hash of its text and the attributes it changes. In a row, `width` and `grow` share the row’s width; `width: :fit` is as wide as the text unwrapped. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+Attributes
+
+`font` `size` `weight` `italic` `color` `align` `leading` `line_height` `inline_format` `wrap` `widows` `orphans` `keep_with_next` `role` `lang` `overflow` `min_size` `hyphenate` `trim`
+
+Span attributes
+
+`text` `font` `size` `weight` `italic` `color` `link` `underline`
+
+```ruby
+document.text "Payment terms", size: 14, weight: :bold
+document.text ["Due within ", {text: "30 days", weight: :bold}, ", by bank transfer."], color: "444444"
+```
+
+#### `document.style(name, **attributes)`
+
+Text attributes under a name, which `style:` then gives a text. The `:default` style applies to every text, and what a call passes wins over its style.
+
+Attributes
+
+`font` `size` `weight` `italic` `color` `align` `leading` `line_height` `inline_format` `wrap` `widows` `orphans` `keep_with_next` `role` `lang` `overflow` `min_size` `hyphenate` `trim`
+
+```ruby
+document.style :default, size: 10, color: "333333"
+document.style :heading, size: 16, weight: :bold, keep_with_next: true
+document.text "Delivery", style: :heading
+document.text "Within three working days."
+```
+
+#### `document.register_font(family, normal:, bold: …, italic: …, bold_italic: …, features: …)`
+
+A font family from its files, for `font:`. Its ligatures and kerning are on; `features: []` turns them off. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
+
+```ruby
+document.register_font "DejaVuSans", normal: "DejaVuSans.ttf", bold: "DejaVuSans-Bold.ttf"
+document.text "Office ﬁles, 25 € — fin", font: "DejaVuSans", size: 16
+document.text "Bold, from its own file", font: "DejaVuSans", weight: :bold
+```
+
+#### `document.fallback_fonts(*families)`
+
+The registered families tried, in order, for each character a text’s font lacks. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
+
+```ruby
+document.register_font "DejaVuSans", normal: "DejaVuSans.ttf"
+document.fallback_fonts "DejaVuSans"
+document.text "Helvetica, then DejaVu for → and ✓", size: 14
+```
+
+#### `document.missing_glyphs { |character| … }`
+
+Called with each character that no font has, instead of raising: the block returns what to draw in its place, or `""` to leave it out. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
+
+```ruby
+document.missing_glyphs { |character| "?" }
+document.text "Helvetica has no ✓"
+```
+
+#### `Gamba.last_resort_font` `Gamba.last_resort_font = file`
+
+A font file, set once for the whole application, that draws a character when a text’s font and the document’s fallback fonts all lack it. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
+
+#### `document.text_width(content, style: …, **attributes)`
+
+How wide a text is drawn, unwrapped, in points, through the document’s styles and fonts.
+
+```ruby
+width = document.text_width("Total due", size: 14, weight: :bold)
+document.text "“Total due” is #{width.round(1)} pt wide"
+```
+
+### Layout
+
+#### `document.stack(**options) { |stack| … }` `container.stack(**options) { |stack| … }`
+
+Boxes one under the other, `gap` between them. Pages break between its children, and its background and border are drawn around each page’s part of it. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `min_height` `valign` `gap` `padding` `background` `border_width` `border_color` `radius` `numbering` `keep_together` `header`
+
+```ruby
+document.stack(gap: 4, padding: [8, 12], background: "f3f3f3", border_color: "cccccc", radius: 4) do |address|
+  address.text "Alice Martin", weight: :bold
+  address.text "1 Example Street, 75001 Paris"
+end
+```
+
+#### `document.row(**options) { |row| … }` `container.row(**options) { |row| … }`
+
+Boxes side by side, as high as the tallest. A child given a `width` takes it, and the others share what is left in proportion to their `grow`. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `min_height` `valign` `gap` `padding` `background` `border_width` `border_color` `radius` `numbering`
+
+```ruby
+document.row(gap: 24) do |row|
+  row.stack do |address|
+    address.text "Alice Martin", weight: :bold
+    address.text "1 Example Street, 75001 Paris"
+  end
+  row.text "Due on 1 December 2026", width: 140, align: :right
+end
+```
+
+#### `document.grid(columns:, **options) { |grid| … }` `container.grid(columns:, **options) { |grid| … }`
+
+Cells side by side, `columns` to a line, all as wide; a line is as high as its tallest cell, and pages break between lines. `gap` is one number or [between lines, between columns]. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `min_height` `valign` `gap` `padding` `background` `border_width` `border_color` `radius` `numbering` `keep_together` `columns`
+
+```ruby
+document.grid(columns: 3, gap: [8, 8]) do |grid|
+  %w[Post Book Pen Lamp].each do |name|
+    grid.stack(padding: 6, border_color: "cccccc") { |card| card.text name }
+  end
+end
+```
+
+#### `document.columns(count:, **options) { |columns| … }` `container.columns(count:, **options) { |columns| … }`
+
+Its children spread over `count` columns as wide as one another, in their order and each whole, so that the tallest column is as short as can be. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `min_height` `valign` `gap` `padding` `background` `border_width` `border_color` `radius` `numbering` `count`
+
+```ruby
+document.columns(count: 3, gap: [4, 16]) do |columns|
+  6.times { |index| columns.text "Paragraph #{index + 1} of the notes, a few words long.", size: 9 }
+end
+```
+
+#### `document.header(gap: …) { |stack, page| … }` `document.footer(gap: …) { |stack, page| … }`
+
+Drawn on every page from this one on. The block receives a stack to fill and the page, which answers `number` and `total`; `gap` is the room kept between it and the body. [More in the guide](https://levups.github.io/gamba/guide.html#native).
+
+```ruby
+document.header(gap: 8) { |header, _page| header.text "Example SAS", weight: :bold }
+document.footer(gap: 8) { |footer, page| footer.text "Page #{page.number} of #{page.total}", size: 8, align: :center }
+6.times { |index| document.text "Paragraph #{index + 1}" }
+```
+
+#### `document.canvas { |canvas| … }` `canvas.line(from, to, **stroke)` `canvas.rectangle(top_left, width, height, **stroke)`
+
+Lines and rectangles at fixed places on the current page, out of the flow: points are [x, y] from the page’s bottom left corner. What it draws decorates the page, an artifact in a tagged document. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
+
+Strokes
+
+`line_width` `color` `dash` `opacity`
+
+```ruby
+document.canvas do |canvas|
+  canvas.line [18, 40], [342, 40], line_width: 0.5, color: "999999"
+  canvas.rectangle [18, 30], 120, 20, dash: [3, 2]
+end
+```
+
+### Tables, images and codes
+
+#### `document.table(rows, **options) { |table| … }` `container.table(rows, **options) { |table| … }`
+
+A table with named columns, over rows that are hashes or objects answering those names. It runs over pages with its header repeated; the block receives the `Prawn::Table` for spans and single cells. [More in the guide](https://levups.github.io/gamba/guide.html#tables).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `columns` `header` `stripes` `cell`
+
+Each column
+
+`title` `width` `min_width` `align` `weight` `italic` `size` `color` `header`
+
+header:
+
+`align` `weight` `italic` `size` `color` `background`
+
+cell:
+
+`padding` `size` `font` `color` `background` `borders` `border_width` `border_color` `hyphenate`
+
+```ruby
+lines = [{sku: "A-1", description: "Post", quantity: 2}, {sku: "B-2", description: "Book", quantity: 1}]
+document.table(lines, columns: {sku: {title: "SKU"}, description: {}, quantity: {title: "Qty", align: :right}},
+  stripes: %w[ffffff f3f3f3], cell: {padding: 4})
+```
+
+#### `document.image(source, **options)` `container.image(source, **options)`
+
+A JPEG or PNG, from a path, an IO or an Active Storage attachment, at its own size unless told, never wider than its box, keeping its proportions unless told `fit: :fill`. [More in the guide](https://levups.github.io/gamba/guide.html#images).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `align` `fit`
+
+```ruby
+document.image "letterhead.jpg", height: 60, alt: "Example Inc. letterhead"
+```
+
+#### `document.svg(source, **options)` `container.svg(source, **options)`
+
+An SVG, from its markup, a path or an IO, as a box sized like an image from its own width and height or its viewBox. [More in the guide](https://levups.github.io/gamba/guide.html#svg).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `align` `fit` `warnings` `enable_web_requests` `enable_file_requests_with_root` `cache_images` `fallback_font_name` `color_mode` `language`
+
+```ruby
+document.svg '<svg viewBox="0 0 40 20"><circle cx="10" cy="10" r="9" fill="#c2361b"/><rect x="22" y="2" width="16" height="16" fill="#213058"/></svg>',
+  height: 40, alt: "A red circle and a blue square"
+```
+
+#### `document.pdf_page(source, page: …, **options)` `container.pdf_page(source, page: …, **options)`
+
+A page of another PDF, from its bytes, a path or an IO, placed like an image and kept as vectors. [More in the guide](https://levups.github.io/gamba/guide.html#pdf-pages).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `height` `align` `fit`
+
+```ruby
+label = Gamba.document(page_size: [288, 144], margin: 12) do |label|
+  label.stack(height: 120, padding: 12, border_width: 2) { |box| box.text "Shipping label", size: 24 }
+end.to_s
+document.pdf_page label, width: 144, alt: "The shipping label"
+```
+
+#### `document.qr_code(text, level: …, **options)` `container.qr_code(text, level: …, **options)` `document.data_matrix(data, **options)` `container.data_matrix(data, **options)`
+
+A QR code, or a DataMatrix, drawn as vectors: `size` is the whole symbol’s width, quiet zone included. A QR code takes a `level` of error correction, `:m` unless told. [More in the guide](https://levups.github.io/gamba/guide.html#barcodes).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `size` `module_size` `quiet_zone` `color` `align`
+
+```ruby
+document.row(gap: 24) do |row|
+  row.qr_code "https://example.com/pay/INV-2026-0001", size: 72, level: :h, width: 72
+  row.data_matrix "alice@example.com", size: 48, width: 48
+end
+```
+
+#### `document.barcode(data, **options)` `container.barcode(data, **options)`
+
+A linear barcode drawn as vectors, its `type` always given: `:code128`, `:ean13`, `:ean8`, `:code39` or `:itf14`. For EAN-13, EAN-8 and ITF-14, a check digit left out is added, and one given is checked. [More in the guide](https://levups.github.io/gamba/guide.html#barcodes).
+
+Options
+
+`width` `grow` `keep_with_next` `role` `alt` `lang` `type` `module_size` `height` `text` `text_size` `color` `quiet_zone` `align`
+
+```ruby
+document.barcode "4006381333931", type: :ean13, height: 40, text: true
+```
+
+### Colour and print
+
+#### `document.spot_color(name, cmyk: …, rgb: …, tint: …)` `pdf.spot_color(name, cmyk: …, rgb: …, tint: …)`
+
+An ink a press prints on a plate of its own, with the CMYK or RGB colour screens show for it and a tint, for `color:` and `background:`. [More in the guide](https://levups.github.io/gamba/guide.html#spot-colors).
+
+```ruby
+brand = document.spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0])
+document.stack(padding: 8, background: brand) { |band| band.text "Printed in one ink", color: "ffffff" }
+```
+
+### Forms, invoices and signatures
+
+#### `pdf.text_field(name, at:, width:, height:, value: …, size: …, multiline: …, password: …, comb: …, max_length: …)` `pdf.check_box(name, at:, size: …, checked: …)` `pdf.radio_buttons(name, buttons:, size: …, selected: …)` `pdf.choice_field(name, at:, width:, height:, options:, value: …, size: …, list: …)`
+
+Fields a reader fills in, placed like Prawn’s boxes, `at:` being the top left corner in the current bounding box. Reach them from native code through `document.prawn`. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
+
+```ruby
+Prawn::Document.new(page_size: [360, 90], margin: 18) do
+  text_field "name", at: [0, 54], width: 200, height: 20, value: "Alice Martin"
+  check_box "terms", at: [0, 26], checked: true
+  radio_buttons "size", buttons: {"s" => [30, 26], "m" => [50, 26]}, selected: "m"
+  choice_field "country", at: [80, 26], width: 120, height: 20, options: %w[France Belgium], value: "France"
+end.render
+```
+
+#### `Gamba.fill(pdf, values = …, flatten: …, **named)`
+
+A PDF form with its fields set by full name: a text or a choice takes its value, a check box true or false, radio buttons the state to turn on. `flatten: true` draws the values into the pages and leaves no form. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
+
+```ruby
+form = Prawn::Document.new(page_size: [360, 60], margin: 18) do
+  text_field "name", at: [0, 24], width: 200, height: 20
+end.render
+Gamba.fill(form, "name" => "Alice Martin", flatten: true)
+```
+
+#### `document.factur_x(invoice, profile: …, rules: …, filename: …, description: …)` `pdf.factur_x(invoice, profile: …, rules: …, filename: …, description: …)`
+
+Embeds the CII XML of a Factur-X invoice, from a `Gamba::Invoice` or as a String, into the document, which must be a PDF/A-3 one, created with `pdf_a: true`: any other raises a `Prawn::Errors::PdfAViolation`. [More in the guide](https://levups.github.io/gamba/guide.html#invoices).
+
+#### `Gamba::Invoice.from_xml(xml)` `invoice.line_total` `invoice.allowance_total` `invoice.charge_total` `invoice.tax_basis_total` `invoice.tax_breakdown` `invoice.tax_total` `invoice.grand_total` `invoice.due` `invoice.to_xml(profile: …, rules: …)` `invoice.violations(rules: …)` `line.net_amount`
+
+What an invoice says, and what follows from it: each line’s net amount, the totals and the VAT breakdown, as exact Rationals, its Factur-X XML, and the EN 16931 business rules its data breaks. `from_xml` reads the XML of a Factur-X or ZUGFeRD invoice back. [More in the guide](https://levups.github.io/gamba/guide.html#invoices).
+
+#### `document.sign(certificate:, key: …, signer: …, chain: …, timestamp: …, reason: …, location: …, contact: …, signed_at: …, appearance: …)` `pdf.sign(certificate:, key: …, signer: …, chain: …, timestamp: …, reason: …, location: …, contact: …, signed_at: …, appearance: …)` `Gamba.sign(pdf, certificate:, key: …, signer: …, chain: …, timestamp: …, reason: …, location: …, contact: …, signed_at: …, appearance: …, password: …)`
+
+Signs the document when it is written, with a certificate and its private key, or a `signer:` for a key kept elsewhere. `Gamba.sign` signs a PDF written elsewhere by an incremental update, keeping the signatures already there valid. [More in the guide](https://levups.github.io/gamba/guide.html#signatures).
+
+### Existing PDFs
+
+#### `Gamba.combine(sources, page_size: …, orientation: …)`
+
+The pages of other PDFs, one after the other, with their bookmarks, links, form fields and tags. A source is the bytes of a PDF, an IO, or a Hash of its `pdf`, the `pages` to take, a clockwise `rotate` (90, 180 or 270) and an `outline` title its bookmarks go under. [More in the guide](https://levups.github.io/gamba/guide.html#combining).
+
+```ruby
+label = Gamba.document(page_size: [144, 72], margin: 6) do |document|
+  document.stack(height: 60, padding: 6, border_width: 1) { |box| box.text "Label 1" }
+end.to_s
+Gamba.combine([label, {pdf: label, rotate: 90}], page_size: [144, 144])
+```
+
+#### `Gamba.split(pdf, every: …)` `Gamba.page_count(pdf)`
+
+`split` cuts a PDF into parts of `every` pages, the last one shorter when the pages run out; `page_count` counts the pages of a PDF. [More in the guide](https://levups.github.io/gamba/guide.html#combining).
 
 ## Gamba Benchmarks
 
