@@ -79,18 +79,20 @@ module Gamba
         (value == value.round) ? value.round.to_s : value.to_s
       end
 
-      # Checked before the font is read: a font's malformed data raises Error, a wrong argument ArgumentError.
+      # Checked before the font is read: a font's malformed data raises Error, a wrong argument ArgumentError. false,
+      # as `bold && {wght: 700}` gives, is left out as nil is.
       def self.check_arguments(variations, instance)
-        raise ArgumentError, "variations: takes a hash of axis tags and values, such as {wght: 600}" unless variations.nil? || variations.is_a?(Hash)
-        raise ArgumentError, "instance: takes the name of one of the font's named instances, such as \"SemiBold\"" unless instance.nil? || instance.is_a?(String)
+        raise ArgumentError, "variations: takes a hash of axis tags and values, such as {wght: 600}" if variations && !variations.is_a?(Hash)
+        raise ArgumentError, "instance: takes the name of one of the font's named instances, such as \"SemiBold\"" if instance && !instance.is_a?(String)
+        return unless variations
 
-        variations&.each do |tag, value|
+        variations.each do |tag, value|
           raise ArgumentError, "variations: takes axis tags, such as :wght, not #{tag.inspect}" unless tag.is_a?(Symbol) || tag.is_a?(String)
           raise ArgumentError, "variations: takes axis tags of ASCII characters, not #{tag.inspect}" unless tag.to_s.ascii_only?
           raise ArgumentError, "variations: takes numbers, not #{value.inspect} for #{tag.inspect}" unless value.is_a?(Numeric) && value.to_f.finite?
         end
         # {wght: 700, "wght" => 500} would leave whichever comes last, and share a cache key with its reverse.
-        twice = variations&.keys&.map(&:to_s)&.tally&.find { |_tag, count| count > 1 }
+        twice = variations.keys.map(&:to_s).tally.find { |_tag, count| count > 1 }
         raise ArgumentError, "variations: takes each axis once, not #{twice[0]} twice" if twice
       end
 
@@ -116,6 +118,7 @@ module Gamba
         @hvar = file.table("HVAR")
         @outline_by_glyph = {}
         @failure_by_glyph = {}
+        @too_deep_from_by_glyph = {}
         @scalar_by_shared_tuple = {}
         @points_moved = 0
         font_size = [@gvar.to_s.bytesize + file.table("glyf").to_s.bytesize, file.source_size * MAXIMUM_UNPACKED_BYTES_PER_BYTE].min
@@ -276,7 +279,7 @@ module Gamba
 
       def instanced_outline(glyph, depth)
         # Checked before the caches: composites read back the points of those they hold, cached or not.
-        raise Error, NESTED_TOO_DEEP if depth > MAXIMUM_COMPONENT_DEPTH
+        raise Error, NESTED_TOO_DEEP if depth > MAXIMUM_COMPONENT_DEPTH || depth >= @too_deep_from_by_glyph.fetch(glyph, depth + 1)
         return @outline_by_glyph[glyph] if @outline_by_glyph.key?(glyph)
         # A glyph that failed fails again without counting its points again.
         raise Error, @failure_by_glyph[glyph] if @failure_by_glyph.key?(glyph)
@@ -284,8 +287,13 @@ module Gamba
         begin
           @outline_by_glyph[glyph] = read_outline(glyph, depth)
         rescue Error, *File::MALFORMED_FONT_ERRORS => exception
-          # Too deep from where it was reached, a component is not too deep from itself: only the glyph drawn fails.
-          @failure_by_glyph[glyph] = exception.message unless depth.positive? && exception.message == NESTED_TOO_DEEP
+          # Too deep from where it was reached, a component is not too deep from itself: only the glyph drawn fails,
+          # and the component fails at once from as deep, rather than read its components again, uncounted.
+          if depth.positive? && exception.message == NESTED_TOO_DEEP
+            @too_deep_from_by_glyph[glyph] = depth
+          else
+            @failure_by_glyph[glyph] = exception.message
+          end
           raise
         end
       end

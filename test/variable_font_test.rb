@@ -349,9 +349,33 @@ class VariableFontTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { drawn_first.glyph_data(96) }
   end
 
+  # A composite that holds itself, then 8,000 components more, fails too deep once: the 82 composites around it fail
+  # at once, rather than read its components 16 times each, uncounted.
+  def test_a_composite_too_deep_fails_at_once_from_each_composite_holding_it
+    component = ->(glyph, more) { [more ? 0x0022 : 0x0002, glyph, 0, 0].pack("n2 c2") }
+    looping = [-1, 0, 0, 0, 0].pack("s>5") + component.call(20, true) + (component.call(0, true) * 7_999) + component.call(0, false)
+    wrapper = [-1, 0, 0, 0, 0].pack("s>5") + component.call(20, false)
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: {20 => looping}.merge((21..102).to_h { [_1, wrapper] }), gvar: gvar_table({})), variations: {wght: 700})
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    (21..102).each do |glyph|
+      error = assert_raises(Gamba::TrueType::Error) { file.glyph_data(glyph) }
+      assert_equal "Malformed font: its composite glyphs nest more than 16 deep", error.message
+    end
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
   # variations: false, as `bold && {wght: 700}` gives, is the default position, as nil is.
   def test_variations_false_is_the_default_position
     assert_equal draw(VARIABLE), draw(VARIABLE, variations: false)
+  end
+
+  # instance: false likewise, beside a position or a named instance.
+  def test_false_beside_an_instance_or_a_position_is_left_out
+    assert_equal draw(VARIABLE, instance: "SemiBold"), draw(VARIABLE, instance: "SemiBold", variations: false)
+    assert_equal draw(VARIABLE, variations: {wght: 700}), draw(VARIABLE, variations: {wght: 700}, instance: false)
+    assert_equal Gamba::TrueType::File.open(VARIABLE, instance: "SemiBold").postscript_name,
+      Gamba::TrueType::File.open(VARIABLE, variations: false, instance: "SemiBold").postscript_name
   end
 
   # The points of a glyph that fails count once: drawing it again and again leaves the font's other glyphs drawable.
