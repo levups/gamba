@@ -341,8 +341,9 @@ module Gamba
       # A stream longer than MAX_XMP_BYTES would decode to more: it claims nothing, left undecoded.
       return unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
 
+      # Most packets name no PDF/UA namespace and need no parsing; those that do are checked by namespace below.
       xml = reader.decoded(metadata)
-      return if xml.bytesize > MAX_XMP_BYTES || !xml.include?(PdfA::PDFUA_NAMESPACE)
+      return if xml.bytesize > MAX_XMP_BYTES || !xml.include?("/pdfua/ns/id/")
 
       document = REXML::Document.new(xml.dup.force_encoding(Encoding::UTF_8))
       return if document.doctype || !document.root
