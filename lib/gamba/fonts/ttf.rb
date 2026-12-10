@@ -380,7 +380,7 @@ module Gamba
         def subset_tag_for(glyphs)
           tag = Digest::MD5.digest(glyphs.pack("n*")).bytes.first(6).map! { |byte| ("A".ord + (byte % 26)).chr }.join
           # MuPDF takes a font named DF… or DLC… for a DynaLab one and forces its hinting, which moves its glyphs.
-          tag.start_with?("DF", "DLC") ? tag[1..] + tag[0] : tag
+          tag.start_with?("DF", "DLC") ? tag.chars.rotate.join : tag
         end
       end
 
