@@ -53,7 +53,7 @@ module Gamba
             word_break = @document.tagged? && line_ends_between_words?(fragments_this_line.last, newline)
             if @direction == :auto
               fragments_this_line = bidi_fragments(fragments_this_line, word_break, newline)
-              @paragraph_level = nil if newline
+              @paragraph_level = @bidi_paragraph = nil if newline
             else
               fragments_this_line.reverse! if @direction == :rtl
               fragments_this_line.last.word_break_after = true if word_break
@@ -75,56 +75,96 @@ module Gamba
           # direction is that of its first letter, aligned on that side unless told otherwise. Each fragment is cut
           # where its level changes, and the pieces run from right to left are drawn reversed, brackets mirrored.
           def bidi_fragments(fragments, word_break, newline)
-            fragments.last.word_break_after = true if word_break
-            @paragraph_level ||= bidi_paragraph_level(fragments, newline)
+            @bidi_paragraph = bidi_paragraph(fragments, newline) if @bidi_paragraph.nil?
+            @paragraph_level = @bidi_paragraph ? @bidi_paragraph.paragraph_level : 0
             @line_direction = @paragraph_level.odd? ? :rtl : :ltr
             @align = (@line_direction == :rtl) ? :right : :left if @auto_align
-            texts = fragments.map(&:bidi_text)
-            return fragments unless texts.all? { _1.encoding == ::Encoding::UTF_8 }
+            # Read as written, in UTF-8: a fragment's own direction: :rtl holds its text reversed.
+            texts = fragments.map { utf8((_1.direction == :rtl) ? _1.bidi_text.reverse : _1.bidi_text) }
+            unless @bidi_paragraph && texts.each_with_index.all? { |text, index| text&.length == fragments[index].bidi_text.length }
+              fragments.last.word_break_after = true if word_break
+              return fragments
+            end
 
             line = texts.join
-            return fragments if @paragraph_level.zero? && !Bidi.reorders?(line)
-
-            levels = Bidi.text_levels(line, @paragraph_level)
+            levels = @bidi_paragraph.next_line_levels(line) || Bidi.text_levels(line, @paragraph_level)
             # The directional formatting characters set the levels, then leave the line: its fragments draw without.
             visible_line = Bidi.without_formatting_characters(line)
             unless visible_line.equal?(line)
               levels = levels.zip(line.each_char).filter_map { |level, character| level unless Bidi::FORMATTING_CHARACTERS.match?(character) }
               line = visible_line
-              texts = fragments.map(&:text)
+              texts = texts.map { Bidi.without_formatting_characters(_1) }
             end
-            pieces = []
+            runs = level_runs(fragments, texts, levels)
+            order = Bidi.visual_order(runs.map(&:last))
+            last_index_by_fragment = {}.compare_by_identity
+            order.reverse_each { |index| last_index_by_fragment[runs[index].first] ||= index }
+            drawn = order.map { |index| bidi_piece(*runs[index], line, last: last_index_by_fragment[runs[index].first] == index) }
+            drawn.each { _1.word_break_after = false }
+            drawn.last.word_break_after = true if word_break
+            drawn
+          end
+
+          # Each fragment cut where its level changes: the fragment, where the piece starts in the line, its length
+          # and its level. A fragment without text keeps its place, at the level of the text before it.
+          def level_runs(fragments, texts, levels)
+            level_runs = []
             offset = 0
             fragments.each_with_index do |fragment, fragment_index|
               length = texts[fragment_index].length
+              if length.zero?
+                level_runs << [fragment, offset, 0, offset.positive? ? levels[offset - 1] : @paragraph_level]
+                next
+              end
+
               levels[offset, length].each_with_index.chunk_while { |(level, _), (next_level, _)| level == next_level }.each do |run|
-                pieces << [fragment, offset + run.first[1], run.size, run.first[0]]
+                level_runs << [fragment, offset + run.first[1], run.size, run.first[0]]
               end
               offset += length
             end
-            Bidi.visual_order(pieces.map(&:last)).map do |index|
-              fragment, start, length, level = pieces[index]
-              next fragment if level.even? && length == fragment.text.length
-
-              piece = Fragment.new(level.odd? ? mirrored(fragment, line[start, length].reverse) : line[start, length],
-                fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
-              piece.word_break_after = word_break && index == pieces.size - 1
-              piece.word_spacing = fragment.word_spacing
-              @arranger.measure(piece)
-              piece
-            end
+            level_runs
           end
 
-          # Rules P2 and P3 over the paragraph, from this line to its end, read once: isolates may span fragments.
-          # A line ending on a newline ends its paragraph: what follows is the next one's.
-          def bidi_paragraph_level(fragments, newline)
-            texts = fragments.map(&:bidi_text)
+          # A piece of a fragment, drawn reversed and mirrored at an odd level. Each piece but the last drawn of its
+          # fragment keeps the character spacing its last glyph had in the fragment, measured whole.
+          def bidi_piece(fragment, start, length, level, line, last:)
+            return fragment if length == fragment.text.length && fragment.direction != :rtl && (length.zero? || level.even?)
+
+            logical_text = line[start, length]
+            text = level.odd? ? mirrored(fragment, logical_text.reverse) : logical_text
+            encoding = fragment.text.encoding
+            text = text.encode(encoding) unless encoding == ::Encoding::UTF_8
+            piece = Fragment.new(text, fragment.format_state.except(:exclude_trailing_white_space, :normalized_soft_hyphen, :direction), @document)
+            piece.logical_text = logical_text if level.odd?
+            @arranger.measure(piece)
+            # The line keeps the width it was wrapped at.
+            piece.width = piece.width + fragment.character_spacing unless last
+            piece.word_spacing = fragment.word_spacing
+            piece
+          end
+
+          # Rules X1 to I2 over the paragraph, from this line to its end, read once: isolates and embeddings may span
+          # fragments and lines. A line ending on a newline ends its paragraph: what follows is the next one's. False
+          # for a left-to-right paragraph nothing reorders.
+          def bidi_paragraph(fragments, newline)
+            texts = fragments.map { _1.original_text }
             (newline ? [] : @arranger.unconsumed).each do |hash|
               break if hash[:text] == "\n"
 
               texts << hash[:text]
             end
-            Bidi.paragraph_level(texts.select { _1.encoding == ::Encoding::UTF_8 }.join) || 0
+            paragraph = texts.filter_map { utf8(_1) }.join
+            return false if @paragraph_level.to_i.zero? && !Bidi.reorders?(paragraph)
+
+            Bidi::ParagraphLines.new(paragraph, @paragraph_level)
+          end
+
+          # The text in UTF-8, nil when it has no such reading.
+          def utf8(text)
+            text = text.encode(::Encoding::UTF_8) unless text.encoding == ::Encoding::UTF_8
+            text if text.valid_encoding?
+          rescue EncodingError
+            nil
           end
 
           # A line drawn from right to left mirrors only the characters its font has a mirror image for.
@@ -172,6 +212,7 @@ module Gamba
             @printed_lines = []
             @laid_out_lines&.clear
             @paragraph_level = @continued_paragraph_level
+            @bidi_paragraph = nil
             @nothing_printed = true
             @everything_printed = false
           end

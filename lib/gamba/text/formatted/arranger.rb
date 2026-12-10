@@ -169,7 +169,12 @@ module Gamba
             new_unconsumed = []
             while (fragment = retrieve_fragment)
               fragment.include_trailing_white_space!
-              new_unconsumed << fragment.format_state.merge(text: fragment.text)
+              new_unconsumed << if @direction == :auto && fragment.direction == :auto
+                # The next box reads the text as given: its directional formatting characters too, not the :auto set here.
+                fragment.format_state.except(:direction).merge(text: fragment.bidi_text)
+              else
+                fragment.format_state.merge(text: fragment.text)
+              end
             end
             @unconsumed = new_unconsumed.concat(@unconsumed)
           end

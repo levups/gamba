@@ -67,6 +67,24 @@ module Gamba
         levels.map! { |level| previous = level || previous }
       end
 
+      # Rule L1: white space and isolate formatting characters back to the paragraph's level at the end of a line
+      # and before a segment or paragraph separator. Those X9 removed keep their nil level.
+      def reset_trailing_levels(levels, classes, paragraph_level)
+        trailing = true
+        (classes.size - 1).downto(0) do |index|
+          bidi_class = classes[index]
+          if bidi_class == :S || bidi_class == :B
+            levels[index] = paragraph_level
+            trailing = true
+          elsif trailing && TRAILING.include?(bidi_class)
+            levels[index] = paragraph_level if levels[index]
+          else
+            trailing = false
+          end
+        end
+        levels
+      end
+
       # Rule L2: the indices of the leveled items from left to right, without those whose level is nil.
       def visual_order(levels)
         order = levels.each_index.reject { levels[_1].nil? }
@@ -199,12 +217,13 @@ module Gamba
         @levels = Array.new(classes.size, @paragraph_level)
       end
 
-      def levels
+      # Rule L1 applies line by line: a paragraph broken in several lines resolves without it (single_line: false).
+      def levels(single_line: true)
         resolve_explicit_levels
         @removed = @classes.map { REMOVED_BY_X9.include?(_1) }
         isolating_run_sequences.each { resolve_sequence(_1) }
-        reset_trailing_levels
-        @levels.zip(@removed).map! { |level, removed| level unless removed }
+        levels = @levels.zip(@removed).map! { |level, removed| level unless removed }
+        single_line ? Bidi.reset_trailing_levels(levels, @classes, @paragraph_level) : levels
       end
 
       private
@@ -446,21 +465,39 @@ module Gamba
         when :R, :EN, :AN then :R
         end
       end
+    end
 
-      # Rule L1, the line being the whole paragraph.
-      def reset_trailing_levels
-        trailing = true
-        (@classes.size - 1).downto(0) do |index|
-          bidi_class = @classes[index]
-          if bidi_class == :S || bidi_class == :B
-            @levels[index] = @paragraph_level
-            trailing = true
-          elsif trailing && TRAILING.include?(bidi_class)
-            @levels[index] = @paragraph_level
-          else
-            trailing = false
-          end
+    # A paragraph resolved once, as UAX #9 asks before lines are broken, whose lines then take their levels in turn,
+    # rule L1 applied to each.
+    class ParagraphLines
+      attr_reader :paragraph_level
+
+      def initialize(string, paragraph_level)
+        @code_points = string.codepoints
+        @classes = @code_points.map { Bidi.bidi_class(_1) }
+        paragraph = Paragraph.new(@classes, paragraph_level, @code_points)
+        @levels = paragraph.levels(single_line: false)
+        @paragraph_level = paragraph.paragraph_level
+        @offset = 0
+      end
+
+      # The levels of the paragraph's next line, as Bidi.text_levels gives them. A line holds the paragraph's
+      # characters in order, less some (the white space a line ends on, zero-width spaces, soft hyphens): nil when
+      # one of its characters is not found.
+      def next_line_levels(line)
+        indices = []
+        position = @offset
+        line.each_codepoint do |code_point|
+          position += 1 while position < @code_points.size && @code_points[position] != code_point
+          return nil if position == @code_points.size
+
+          indices << position
+          position += 1
         end
+        @offset = position
+        levels = Bidi.reset_trailing_levels(indices.map { @levels[_1] }, indices.map { @classes[_1] }, @paragraph_level)
+        previous = @paragraph_level
+        levels.map! { |level| previous = level || previous }
       end
     end
   end

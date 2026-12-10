@@ -149,6 +149,34 @@ class InputFuzzTest < Minitest::Test
     assert_empty failures, "seed #{SEED}"
   end
 
+  # Text from users drawn with direction: :auto: directional formatting characters unbalanced or alone, empty
+  # fragments, fragments with their own direction, a built-in font falling back on a TrueType one.
+  def test_text_drawn_with_direction_auto_renders_or_fails_cleanly
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
+
+    pieces = ["שלום", "עולם", "مرحبا", "Alice", "Post", "123", "٣٤", "(", ")", "[", "]", " ", "  ", ",", ".", "-", "\u00AD", "\u200B",
+      "\n", "\t", "\u200E", "\u200F", "\u061C", *("\u202A".."\u202E"), *("\u2066".."\u2069"), ""]
+    picker = Random.new(SEED)
+    failures = CASES.times.filter_map do |index|
+      fragments = Array.new(picker.rand(1..6)) do
+        {text: Array.new(picker.rand(0..8)) { pieces.sample(random: picker) }.join, direction: [nil, nil, :ltr, :rtl, :auto].sample(random: picker),
+         color: [nil, "FF0000"].sample(random: picker)}.compact
+      end
+      options = {width: picker.rand(5.0..300.0), height: [nil, 10, 40].sample(random: picker), align: [nil, :left, :right, :center, :justify].sample(random: picker),
+                 character_spacing: [0, 2, -1].sample(random: picker), hyphenate: [nil, "en"].sample(random: picker)}.compact
+      built_in = picker.rand(2).zero?
+      failure = attempt do
+        pdf = Prawn::Document.new
+        pdf.font_families.update("DejaVu" => {normal: File.join(DATA_DIRECTORY, "fonts/DejaVuSans.ttf")})
+        built_in ? pdf.fallback_fonts(["DejaVu"]) : pdf.font("DejaVu")
+        Prawn::Text::Formatted::Box.new(fragments, {document: pdf, at: [0, 700], direction: :auto, **options}).render
+        pdf.render
+      end
+      "case #{index}, #{fragments.inspect} #{options.inspect}#{" built-in font" if built_in}: #{failure}" if failure
+    end
+    assert_empty failures, "seed #{SEED}"
+  end
+
   private
 
   # Each with its number of pages: bookmarks and a named link destination, fields over two pages, a tagged document.

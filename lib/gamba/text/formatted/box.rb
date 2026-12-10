@@ -168,7 +168,7 @@ module Gamba
             target = fragment.link || fragment.anchor || fragment.local
             return ink_fragment(fragment, x, y, word_spacing) unless target
 
-            @document.tag_link(target, fragment.text) { ink_fragment(fragment, x, y, word_spacing) }
+            @document.tag_link(target, fragment.logical_text) { ink_fragment(fragment, x, y, word_spacing) }
           end
 
           def valid_options

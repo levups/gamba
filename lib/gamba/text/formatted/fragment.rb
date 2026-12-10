@@ -8,7 +8,9 @@ module Gamba
         class Fragment
           TRAILING_WHITE_SPACE = /[ \t]\z/
 
-          attr_reader :format_state, :text, :bidi_text
+          attr_reader :format_state, :text, :bidi_text, :original_text
+          # With direction: :auto, the text of a piece drawn reversed, as written: what a link reads.
+          attr_writer :logical_text
           attr_writer :width, :word_break_after
           attr_accessor :line_height, :descender, :ascender, :word_spacing, :left, :baseline
 
@@ -18,6 +20,10 @@ module Gamba
             @word_spacing = 0
             @original_text = text
             update_text
+          end
+
+          def logical_text
+            @logical_text || text
           end
 
           def width

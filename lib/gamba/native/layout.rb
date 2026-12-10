@@ -714,12 +714,20 @@ module Gamba
         if balance
           box_width = width
           width = balanced_width(prawn, fragments, width, size)
-          at = [at[0] + ((box_width - width) * ALIGNED_SHARES.fetch(@text_options[:align] || :left)), at[1]]
+          at = [at[0] + ((box_width - width) * ALIGNED_SHARES.fetch(@text_options[:align] || balanced_side(prawn, fragments))), at[1]]
         end
         line_pitch = @line_height ? {leading: line_height_leading(prawn, size)} : {}
         sized = size ? {size:} : {}
         Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
           **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback).tap { _1.continued_paragraph_level = @continued_paragraph_level }
+      end
+
+      # The side a balanced text with no align: sits on: with direction: :auto, its first paragraph's.
+      def balanced_side(prawn, fragments)
+        return :left unless @text_options.fetch(:direction, prawn.text_direction) == :auto
+
+        text = fragments.filter_map { _1[:text] if _1[:text].encoding == ::Encoding::UTF_8 && _1[:text].valid_encoding? }.join[/\A[^\n]*/]
+        (@continued_paragraph_level || Bidi.paragraph_level(text) || 0).odd? ? :right : :left
       end
 
       # With overflow: :shrink_to_line, the size at which none of its lines wraps at this width, half a point at a

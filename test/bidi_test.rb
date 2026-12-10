@@ -166,9 +166,8 @@ class BidiTest < Minitest::Test
     long_word = "אבגדהוזח\u200Fטיכלמנ\u200E\u00ADסעפצקרשת\u200Fאבגדהו\u2067זח\u2069\u00ADטיכלמנסע"
     [[marked, 150], [long_word, 40]].product([{}, {hyphenate: "en"}]).each do |(text, width), options|
       plain = Gamba::Bidi.without_formatting_characters(text)
-      lines = ->(string) { drawn(string, width:, character_spacing: 2, **options).chunk_while { _1[2] == _2[2] }.map { |line| line.map { _1[1] }.join } }
 
-      assert_equal lines.call(plain), lines.call(text), "#{text.inspect}, #{options}"
+      assert_equal visual_lines(plain, width:, character_spacing: 2, **options), visual_lines(text, width:, character_spacing: 2, **options), "#{text.inspect}, #{options}"
     end
   end
 
@@ -243,6 +242,141 @@ class BidiTest < Minitest::Test
       assert_in_delta box_right, right, 0.01, text
       assert_in_delta box_left, left, 0.01, text unless text == lines.last[1]
     end
+  end
+
+  def test_a_wrapped_paragraph_takes_the_levels_of_the_whole_paragraph
+    hello = "שלום abc, def"
+    overridden = "\u202Eabc def ghi\u202C"
+
+    assert_equal ["abc, םולש", "def"], visual_lines(hello, width: text_width("שלום abc,") + 2)
+    assert_equal ["fed cba", "ihg"], visual_lines(overridden, width: text_width("abc def") + 2)
+  end
+
+  def test_a_paragraph_on_one_line_takes_the_levels_of_that_line
+    alphabet = [0x5D0, 0x5D1, 0x627, 0x61, 0x62, 0x31, 0x663, 0x20, 0x28, 0x29, 0x2C, 0x2D, 0xAD, 0x200F, 0x202B, 0x202D, 0x202C, 0x2067, 0x2068, 0x2069]
+      .map { _1.chr(Encoding::UTF_8) }
+    random = Random.new(42)
+    500.times do
+      text = Array.new(random.rand(1..20)) { alphabet.sample(random:) }.join
+      [nil, 0, 1].each do |level|
+        lines = Gamba::Bidi::ParagraphLines.new(text, level)
+
+        assert_equal Gamba::Bidi.text_levels(text, lines.paragraph_level), lines.next_line_levels(text), "#{text.inspect}, #{level.inspect}"
+      end
+    end
+  end
+
+  def test_fragments_in_a_font_without_unicode_text_are_reordered_with_the_others
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    pdf = Prawn::Document.new(margin: 0)
+    pdf.font_families.update("DejaVu" => {normal: FONT})
+    pdf.fallback_fonts ["DejaVu"]
+    pieces = []
+    callback = ->(string, at:, **) { pieces << [at[0], string.encode(Encoding::UTF_8)] }
+    Prawn::Text::Formatted::Box.new([{text: "Hello (שלום) 123"}], {document: pdf, at: [0, 500], width: 400, direction: :auto, draw_text_callback: callback}).render
+
+    assert_equal "Hello (םולש) 123", pieces.sort.map(&:last).join
+    assert_in_delta 0, pieces.min.first, 0.01
+  end
+
+  def test_the_text_left_for_the_next_box_is_the_text_as_given
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    pdf = Prawn::Document.new(margin: 0)
+    pdf.font FONT
+    text = "שלום \u2066abc 123\u2069 more text here"
+    left = Prawn::Text::Formatted::Box.new([{text:}], {document: pdf, at: [0, 500], width: pdf.width_of("שלום abc"), height: 5, direction: :auto}).render
+
+    assert_equal text, left.map { _1[:text] }.join
+    assert_equal [], left.filter_map { _1[:direction] }
+  end
+
+  def test_a_fragment_with_its_own_direction_is_read_as_written
+    pieces = drawn([{text: "a\u200Fb ", direction: :ltr, color: "FF0000"}, {text: "שלום", direction: :rtl, color: "00FF00"}, {text: " xyz"}], keep: true)
+
+    assert_equal "ab םולש xyz", pieces.map { _1[1] }.join
+    assert_equal [["ab ", "FF0000"], ["םולש", "00FF00"], [" xyz", nil]], pieces.map { [_1[1], _1[3].color] }
+    assert_equal "ab", visual([{text: "\u200F\u200F\u200F", direction: :ltr}, {text: "a"}, {text: "b"}])
+  end
+
+  def test_a_balanced_right_to_left_text_sits_on_the_right_of_its_column
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    balanced, wrapped = [{wrap: :balance}, {}].map do |options|
+      recorded_lines do
+        Gamba.document(page_size: [300, 400], margin: 20) do |document|
+          document.register_font "DejaVu", normal: FONT
+          document.style :default, font: "DejaVu"
+          document.prawn.text_direction :auto
+          document.text "שלום עולם זה טקסט ארוך מספיק כדי לעטוף לשתי שורות", **options
+        end.to_s
+      end
+    end
+
+    assert_operator balanced.size, :>, 1
+    assert_in_delta wrapped.map { _1[3] }.max, balanced.map { _1[3] }.max, 0.01
+  end
+
+  def test_character_spacing_stays_between_the_pieces_of_a_fragment
+    [["שלום abc 12 דף xyz 34 עוד", 3], ["שלום abc def", 2]].each do |text, spacing|
+      pieces = drawn(text, width: 300, character_spacing: spacing)
+      ends = pieces.map { |x, string| x + @document.character_spacing(spacing) { @document.width_of(string) } }
+
+      assert_in_delta 300, ends.max, 0.01, text
+      pieces.each_cons(2).zip(ends) { |((_x, _string), (next_x, _next)), piece_end| assert_in_delta piece_end + spacing, next_x, 0.01, text }
+    end
+  end
+
+  def test_a_link_drawn_reversed_reads_as_written
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    pdf = Prawn::Document.new(margin: 0)
+    pdf.font FONT
+    words = []
+    pdf.define_singleton_method(:tag_link) do |_target, link_words, &block|
+      words << link_words
+      block.call
+    end
+    pdf.text "שלום <link href='https://example.com'>קישור</link> עולם", inline_format: true, direction: :auto
+
+    assert_equal ["קישור"], words
+  end
+
+  def test_the_word_break_follows_the_last_piece_of_its_line
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    tagged, plain = [{pdf: :ua, lang: "he", info: {Title: "Post"}}, {lang: "he", info: {Title: "Post"}}].map do |options|
+      drawn_strings = []
+      Gamba.document(page_size: [220, 400], margin: 20, **options) do |document|
+        document.register_font "DejaVu", normal: FONT
+        document.style :default, font: "DejaVu"
+        document.prawn.text_direction :auto
+        document.prawn.define_singleton_method(:draw_text!) do |text, options|
+          drawn_strings << [text.dup, options[:at][1]]
+          super(text, options)
+        end
+        document.text "שלום abc עולם def טקסט ghi נוסף jkl מילים"
+      end.to_s
+      drawn_strings
+    end
+    broken = tagged.each_index.select { tagged[_1][0] == "#{plain[_1][0]} " }
+
+    refute_empty broken
+    broken.each { assert_operator tagged[_1 + 1]&.last, :!=, tagged[_1].last, tagged[_1].first }
+  end
+
+  def test_a_fragment_without_text_keeps_its_callback
+    recorder = Class.new do
+      attr_reader :count
+
+      def render_in_front(_fragment)
+        @count = count.to_i + 1
+      end
+    end.new
+    drawn([{text: "שלום abc"}, {text: " ", callback: recorder}])
+
+    assert_equal 1, recorder.count
   end
 
   # Records each line a text box draws: its page, its text, its left and right edges, and those of its box.
@@ -320,6 +454,17 @@ class BidiTest < Minitest::Test
 
   def visual(text)
     drawn(text).map { _1[1] }.join
+  end
+
+  # The text of each line, from left to right.
+  def visual_lines(text, width:, **options)
+    drawn(text, width:, **options).chunk_while { _1[2] == _2[2] }.map { |line| line.map { _1[1] }.join }
+  end
+
+  def text_width(string)
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    Prawn::Document.new.tap { _1.font FONT }.width_of(string)
   end
 
   # Remembers which fragment the callback draws.
