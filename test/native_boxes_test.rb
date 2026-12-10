@@ -287,6 +287,18 @@ class NativeBoxesTest < Minitest::Test
       "column 3 takes 16.0 pt at least; give column 1 a narrower width", probe.message
   end
 
+  def test_a_too_narrow_table_with_a_span_counts_a_min_width_once_and_never_one_the_block_overrides
+    rows = [{a: {content: "x", colspan: 2}, b: "y"}]
+    told = table_error(rows, header: false, columns: {a: {width: :fit, min_width: 500}, b: {width: 100}})
+    block = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document { |document| document.table(rows, header: false, columns: {a: {width: :fit, min_width: 500}, b: {width: 50}}) { |table| table.column(0).width = 700 } }
+    end
+
+    assert_match(/\Aa table needs 616\.0 pt, its box has 540\.0 pt: /, told.message)
+    assert_match(/\Aa table needs 766\.0 pt, its box has 540\.0 pt: /, block.message)
+    refute_match(/min_width/, block.message)
+  end
+
   def test_prawns_table_keeps_its_own_message_about_a_width_too_small
     error = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.prawn.table([["alice"]], column_widths: [900]) } }
 

@@ -205,16 +205,17 @@ module Gamba
 
       # A column's name, why it is as wide as it is, and that width: held at its min_width, given a width by the table's
       # block, fitted to its widest cell, told a width, or its cells' own minimum, as Prawn measured it across the
-      # table. The :fit probe leaves min_width out, unless the block holds the column. A span in the rows shifts the
-      # columns: those are named by position, and keep the options of the column at that position, as Prawn does.
+      # table. The :fit probe leaves min_width out, unless the block holds the column; the table it sizes already
+      # counts it. A span in the rows shifts the columns: those are named by position, and keep the options of the
+      # column at that position, as Prawn does.
       def narrowing(index, count, measured)
         column = @made.column(index)
         name = (count == @columns.size) ? @columns.keys[index] : "column #{index + 1}"
         options = @columns.values[index]
         fit = options && options[:width] == :fit
-        held_by_block = (block_width = @block_widths[index]) && (block_width - measured).abs < Prawn::FLOAT_PRECISION
+        held_by_block = (block_width = @block_widths[index]) && (block_width - column.map(&:min_width_ignoring_span).max).abs < Prawn::FLOAT_PRECISION
         min_width = options[:min_width] if fit && !held_by_block
-        minimum = [measured, min_width || 0].max
+        minimum = @probing ? [measured, min_width || 0].max : measured
         at_minimum = ->(points) { points.is_a?(Numeric) && (points - minimum).abs < Prawn::FLOAT_PRECISION }
         kind = if at_minimum.call(min_width) then :min_width
         elsif column.none? { |cell| at_minimum.call(cell.min_width) && at_minimum.call(cell.max_width) } then :content
@@ -281,6 +282,7 @@ module Gamba
         within(prawn, prawn.bounds.absolute_left, width) do
           @styles.with_default_font_size do
             @made = nil
+            @probing = !filling
             prawn.make_table(data, options) do |table|
               table.cells.each { |cell| cell.automatic_fallback! if cell.is_a?(Prawn::Table::Cell::Text) }
               style_columns(table)
