@@ -80,7 +80,8 @@ class FormsTest < Minitest::Test
 
   def test_fill_reads_the_size_of_a_default_appearance_in_linear_time
     sizes = {"/Helv 14 Tf 0 g" => "14.0", "/Helv 7.5 Tf" => "7.5", "/Helv 12. Tf" => "12.0", "/Helv 0 Tf 0 g" => "10.0", "/Helv Tf" => "10.0",
-             "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0"}
+             "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0",
+             "/Helv 14 Tf% font\n0 g" => "14.0", "/Helv 14 Tf\0000 g" => "14.0", "/Helv 14 Tf[]0 d" => "14.0", "/Helv 12 Tf 0 g % 9 Tf" => "12.0"}
     sizes.each do |appearance, expected|
       form = Prawn::Document.new { text_field("name", at: [0, 700], width: 100, height: 20).data[:DA] = PDF::Core::LiteralString.new(appearance) }.render
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

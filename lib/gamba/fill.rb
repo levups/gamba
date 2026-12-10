@@ -173,12 +173,13 @@ module Gamba
     # The size of the widget's default appearance, or its field's, which it inherits (ISO 32000-1 §12.7.3.3); 10
     # where it lets viewers choose.
     # Read token by token, in time linear in its length: a pattern scanning for the number before Tf rescans each
-    # run of digits from every position, quadratic on a crafted one.
+    # run of digits from every position, quadratic on a crafted one. Tokens end at PDF whitespace and delimiters, and
+    # a comment runs to the end of its line (ISO 32000-1 §7.2.2, §7.2.3).
     def font_size(field, widget)
       appearance = (value_of(widget[:DA]) || field[:DA]).to_s.b
       return DEFAULT_SIZE if appearance.bytesize > MAX_DEFAULT_APPEARANCE_BYTES
 
-      tokens = appearance.split
+      tokens = appearance.gsub(/%[^\r\n]*/, " ").scan(%r{/?[^\0\t\n\f\r ()<>\[\]{}/%]+})
       index = tokens.rindex("Tf")
       size = Float(tokens[index - 1].delete_suffix("."), exception: false) if index&.positive?
       (size&.positive? && size <= MAX_FONT_SIZE_POINTS) ? size : DEFAULT_SIZE
