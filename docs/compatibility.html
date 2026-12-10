@@ -114,7 +114,7 @@
       <div class="prose">
         <p>What would move pixels away from Prawn’s stays off unless asked for:</p>
         <ul>
-          <li>OpenType ligatures and GPOS pair kerning, per font: <code>font "Inter.ttf", features: %i[liga kern]</code>;</li>
+          <li>OpenType ligatures, GPOS pair kerning and features that swap glyphs (tabular figures, small capitals), per font: <code>font "Inter.ttf", features: %i[liga kern tnum]</code>;</li>
           <li>hyphenation, per call: <code>text "…", hyphenate: "en"</code>, or per table: <code>table data, cell_style: {hyphenate: "en"}</code>;</li>
           <li>right-to-left text in the order of the Unicode Bidirectional Algorithm, per call: <code>text "…", direction: :auto</code>, or per document: <code>text_direction :auto</code>;</li>
           <li>PDF/A-3b and Factur-X: <code>Prawn::Document.new(pdf_a: true)</code>, then <code>factur_x</code>.</li>
