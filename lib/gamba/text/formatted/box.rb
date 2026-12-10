@@ -163,6 +163,8 @@ module Gamba
             fragment.baseline = y
             return unless @inked
 
+            overlay = @document.debug_overlay
+            overlay.baseline(x, fragment.width, y) if overlay && @rotate.zero?
             target = fragment.link || fragment.anchor || fragment.local
             return ink_fragment(fragment, x, y, word_spacing) unless target
 
