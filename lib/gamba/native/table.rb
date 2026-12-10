@@ -182,9 +182,10 @@ module Gamba
       end
 
       # Prawn's table refuses a width below the sum of its columns' minimums: what that sum is, the widest columns
-      # and what would narrow them. nil unless that is what failed: @made is set once the table's block has run.
+      # and what would narrow them. nil unless that is what failed, at the box's width: @made is set once the table's
+      # block has run, which may give the table a width of its own.
       def too_narrow(width)
-        return unless @made && @made.cells.min_width - width > Prawn::FLOAT_PRECISION
+        return unless @made && (@made.width - width).abs < Prawn::FLOAT_PRECISION && @made.cells.min_width - width > Prawn::FLOAT_PRECISION
 
         count = @made.column_length
         columns = (0...count).map { |index| narrowing(index, count) }
@@ -192,26 +193,28 @@ module Gamba
         widest = columns.min_by(WIDEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
         takes = widest.map { |name, kind, minimum| "#{name} #{column_need(kind, minimum)}" }
         more = count > widest.size
-        fixes = widest.group_by { |_, kind| kind }.map { |kind, named| [kind, column_fix(kind, named.map(&:first), more)] }
-        width_by_kind = columns.group_by { |_, kind| kind }.transform_values { |of_kind| of_kind.sum { |_, _, minimum| minimum } }
-        enough = fixes.filter_map { |kind, fix| fix if width_by_kind[kind] >= needed - width }
+        fixes = widest.group_by { |_, kind| (kind == :fixed) ? :told : kind }.map do |kind, named|
+          [column_fix(kind, named.map(&:first), more), named.sum { |_, _, minimum| minimum }]
+        end
+        enough = fixes.filter_map { |fix, points| fix if points >= needed - width }
         needed_text, width_text = distinct_points(needed, width)
         " needs #{needed_text} pt#{" for its #{count} columns" if more}, its box has #{width_text} pt: " \
-          "#{takes.join(", ")}; #{enough.any? ? enough.join(", or ") : fixes.map(&:last).join(", and ")}"
+          "#{takes.join(", ")}; #{enough.any? ? enough.join(", or ") : fixes.map(&:first).join(", and ")}"
       end
 
       # A column's name, why it is as wide as it is, and that width: held at its min_width, given a width by the table's
-      # block, fitted to its widest cell, told a width, or its cells' own minimum. The :fit probe leaves min_width out.
-      # A span in the rows shifts the columns: those are named by position.
+      # block, fitted to its widest cell, told a width, or its cells' own minimum. The :fit probe leaves min_width out,
+      # unless the block holds the column. A span in the rows shifts the columns: those are named by position.
       def narrowing(index, count)
         column = @made.column(index)
         name, options = (count == @columns.size) ? @columns.to_a[index] : ["column #{index + 1}", nil]
         fit = options && options[:width] == :fit
-        min_width = options[:min_width] if fit
+        held_by_block = (block_width = @block_widths[index]) && (block_width - column.min_width).abs < Prawn::FLOAT_PRECISION
+        min_width = options[:min_width] if fit && !held_by_block
         minimum = [column.min_width, min_width || 0].max
         at_minimum = ->(points) { points.is_a?(Numeric) && (points - minimum).abs < Prawn::FLOAT_PRECISION }
         kind = if at_minimum.call(min_width) then :min_width
-        elsif !at_minimum.call(column.max_width) then :content
+        elsif column.none? { |cell| at_minimum.call(cell.min_width) && at_minimum.call(cell.max_width) } then :content
         elsif at_minimum.call(@block_widths[index]) then :block
         elsif fit then :fit
         elsif options && at_minimum.call(options[:width]) then :told

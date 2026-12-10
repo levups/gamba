@@ -257,6 +257,26 @@ class NativeBoxesTest < Minitest::Test
     assert_equal "a table: the block's own reason", own_reason.message
   end
 
+  def test_a_table_too_narrow_blames_a_held_cell_the_block_below_min_width_and_only_named_columns_close_the_gap
+    below_min_width = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document do |document|
+        document.table([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 400}, b: {width: 500}}) { |table| table.column(0).width = 100 }
+      end
+    end
+    one_cell = table_error([{name: {content: "alice", width: 300}, city: "Paris"}], columns: {name: {}, city: {width: 300}})
+    five = table_error([{a: "x", b: "x", c: "x", d: "x", e: "x"}], columns: {a: {width: 200}, b: {width: 200}, c: {width: :fit, min_width: 190}, d: {width: 180}, e: {width: 180}})
+    wider = assert_raises(Prawn::Errors::CannotFit) do
+      Gamba.document { |document| document.table([{a: "x", b: "y"}], columns: {a: {width: 300}, b: {width: 300}}) { |table| table.width = 1000 } }
+    end
+
+    assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :b is told 500.0 pt, :a is set to 100.0 pt in the table's block; " \
+      "give :b a narrower width, or narrow :a in the table's block", below_min_width.message
+    assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :name is 300.0 pt wide, :city is told 300.0 pt; give :name and :city narrower widths", one_cell.message
+    assert_equal "a table needs 950.0 pt for its 5 columns, its box has 540.0 pt: :a is told 200.0 pt, :b is told 200.0 pt, :c is held at 190.0 pt by its min_width; " \
+      "give :a and :b narrower widths, and lower the min_width of :c", five.message
+    assert_equal "a table: Table's width was set larger than its contents' maximum width (max width 600, requested 1000)", wider.message
+  end
+
   def test_prawns_table_keeps_its_own_message_about_a_width_too_small
     error = assert_raises(Prawn::Errors::CannotFit) { Gamba.document { _1.prawn.table([["alice"]], column_widths: [900]) } }
 
