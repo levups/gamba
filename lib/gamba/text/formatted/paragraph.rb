@@ -40,10 +40,13 @@ module Gamba
             arranger = arranger.clone
             arranger.format_array = fragments
             segments = []
+            font_size = document.font_size
             begin
               LineWrap.new.wrap_line(document:, kerning:, width: Float::INFINITY, arranger:, disable_wrap_by_char: true, hyphenated:, segments:,
                 word_width_limit: width)
             rescue
+              # The size of the fragment measuring stopped in, which font_size restores only when its block returns.
+              document.font_size = font_size
               return
             end
             new(segments).lines(width) if arranger.finished?

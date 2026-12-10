@@ -190,6 +190,17 @@ class ParagraphJustificationTest < Minitest::Test
     end
   end
 
+  def test_a_word_wider_than_the_line_in_its_own_size_leaves_the_rest_in_the_box_size
+    font_sizes = ->(**options) do
+      pdf = Prawn::Document.new
+      pdf.formatted_text_box [{text: "x" * 80, size: 20}, {text: " and then Alice went on with the rest" * 3}], at: [0, 700], width: WIDTH, align: :justify, **options
+      pdf.text "Alice"
+      Zlib::Inflate.inflate(pdf.render.b[/stream\r?\n(.*?)endstream/m, 1]).scan(/([\d.]+) Tf/).flatten
+    end
+
+    assert_equal font_sizes.call, font_sizes.call(justify: :paragraph)
+  end
+
   def test_a_word_wider_than_the_line_leaves_its_paragraph_wrapped_line_by_line
     text = "Alice opened #{"x" * 80} and the next paragraph.\nThen Alice went on with a longer paragraph that is broken over its whole length."
     by_line = lines_of(Prawn::Document.new { bounding_box([0, cursor], width: WIDTH) { text text, align: :justify } }.render)
