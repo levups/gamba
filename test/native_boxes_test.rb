@@ -197,9 +197,7 @@ class NativeBoxesTest < Minitest::Test
   def test_a_table_too_narrow_says_what_set_its_widest_columns
     fit = table_error([{name: "alice", city: "Paris", sku: "A-1"}], columns: {name: {width: 300}, city: {}, sku: {width: :fit, min_width: 300}})
     shrunk = table_error([{a: "word " * 100, b: "x"}], columns: {a: {width: :fit}, b: {width: :fit, min_width: 400}})
-    block = assert_raises(Prawn::Errors::CannotFit) do
-      Gamba.document { |document| document.table([{name: "alice", city: "Paris"}]) { |table| table.column(0).width = 900 } }
-    end
+    block = table_error([{name: "alice", city: "Paris"}]) { |table| table.column(0).width = 900 }
 
     assert_equal "a table needs at least 620.0 pt, its box has 540.0 pt: :name takes 300.0 pt (its width), :sku takes 300.0 pt (its min_width), " \
       ":city takes 20.0 pt (its cells' least width); it narrows with a smaller width for :name, or a lower min_width for :sku, " \
@@ -216,13 +214,9 @@ class NativeBoxesTest < Minitest::Test
   def test_a_table_too_narrow_states_nothing_it_cannot_be_sure_of
     span = [{a: {content: "x", colspan: 2}, b: "y"}]
     held = table_error(span, header: false, columns: {a: {width: :fit, min_width: 500}, b: {width: 100}})
-    overridden = assert_raises(Prawn::Errors::CannotFit) do
-      Gamba.document { |document| document.table(span, header: false, columns: {a: {width: :fit, min_width: 500}, b: {width: 50}}) { |table| table.column(0).width = 700 } }
-    end
+    overridden = table_error(span, header: false, columns: {a: {width: :fit, min_width: 500}, b: {width: 50}}) { |table| table.column(0).width = 700 }
     spanned_fit = table_error(span, header: false, columns: {a: {width: 600}, b: {width: :fit, min_width: 450}})
-    header_set = assert_raises(Prawn::Errors::CannotFit) do
-      Gamba.document { |document| document.table([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 400}, b: {width: 500}}) { |table| table.row(0).column(0).width = 30 } }
-    end
+    header_set = table_error([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 400}, b: {width: 500}}) { |table| table.row(0).column(0).width = 30 }
     probed = table_error([{a: "x", b: "y"}], columns: {a: {width: :fit, min_width: 300}, b: {width: 535}})
     in_cell = table_error([{name: {content: "alice", width: 600}, city: "Paris"}])
 
@@ -236,17 +230,9 @@ class NativeBoxesTest < Minitest::Test
   end
 
   def test_a_table_keeps_prawns_message_when_its_block_raises_or_gives_it_a_width
-    own_reason = assert_raises(Prawn::Errors::CannotFit) do
-      Gamba.document do |document|
-        document.table([{name: "alice"}], columns: {name: {width: 900}}) { raise Prawn::Errors::CannotFit, "the block's own reason" }
-      end
-    end
-    wider = assert_raises(Prawn::Errors::CannotFit) do
-      Gamba.document { |document| document.table([{a: "x", b: "y"}], columns: {a: {width: 300}, b: {width: 300}}) { |table| table.width = 1000 } }
-    end
-    narrower = assert_raises(Prawn::Errors::CannotFit) do
-      Gamba.document { |document| document.table([{name: "alice"}], columns: {name: {width: 400}}) { |table| table.width = 300 } }
-    end
+    own_reason = table_error([{name: "alice"}], columns: {name: {width: 900}}) { raise Prawn::Errors::CannotFit, "the block's own reason" }
+    wider = table_error([{a: "x", b: "y"}], columns: {a: {width: 300}, b: {width: 300}}) { |table| table.width = 1000 }
+    narrower = table_error([{name: "alice"}], columns: {name: {width: 400}}) { |table| table.width = 300 }
 
     assert_equal "a table: the block's own reason", own_reason.message
     assert_equal "a table: Table's width was set too small to contain its contents (min width 400.0, requested 300)", narrower.message
@@ -364,8 +350,8 @@ class NativeBoxesTest < Minitest::Test
 
   private
 
-  def table_error(rows, **options)
-    assert_raises(Prawn::Errors::CannotFit) { Gamba.document { |document| document.table(rows, **options) } }
+  def table_error(rows, **options, &styling)
+    assert_raises(Prawn::Errors::CannotFit) { Gamba.document { |document| document.table(rows, **options, &styling) } }
   end
 
   # Where Prawn's own table draws the same cell: its right alignment is what the native table must match.
