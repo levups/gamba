@@ -35,6 +35,14 @@ module Oracle
     manual_chapters + table_manual_examples + sample_svgs + Dir[File.join(EXAMPLES_DIRECTORY, "*.rb")].sort
   end
 
+  # The file holding an example: one of ours, or the chapter of Prawn's manual numbering it.
+  def self.example_file(name)
+    ours = File.join(EXAMPLES_DIRECTORY, "#{name}.rb")
+    return ours if File.exist?(ours)
+
+    manual_chapters.find { name.start_with?("#{_1.delete_prefix("#{MANUAL_DIRECTORY}/").delete_suffix(".rb").tr("/", "-")}-") }
+  end
+
   def self.sample_svgs
     Dir[File.join(ROOT, "corpus/cache/prawn-svg/spec/sample_svg/*.svg")].sort
   end
@@ -80,9 +88,10 @@ module Oracle
     [invalidity(pdf)].compact.map { "invalid PDF: #{_1}" }
   end
 
-  # Whether Prawn, rendered with a prawn_switch of test/divergences.yml, went where the switch changes what it draws.
-  def self.switched?(rendering, name)
-    File.exist?(File.join(rendering.directory, "#{name}.switched"))
+  # Whether Prawn, rendered with prawn_switches of test/divergences.yml, went where one changes what it draws, or
+  # where the one named does.
+  def self.switched?(rendering, name, switch = nil)
+    File.exist?(File.join(rendering.directory, switch ? "#{name}.switched-#{switch}" : "#{name}.switched"))
   end
 
   def self.error_class(rendering, name)

@@ -45,6 +45,7 @@ require "gamba/svg/gradients"
 require "gamba/svg/gradient_renderer"
 require "gamba/svg/pattern_renderer"
 require "gamba/svg/link_renderer"
+require "gamba/svg/xml_parser"
 require "gamba/svg/document"
 require "gamba/svg/state"
 
