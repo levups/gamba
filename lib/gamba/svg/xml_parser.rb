@@ -18,6 +18,10 @@ module Gamba
     DECLARATION = /\A[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"((?i:UTF-8))"|'((?i:UTF-8))'))?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(?:"(yes|no)"|'(yes|no)'))?[ \t\r\n]*\z/
     XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
     UTF_8_ENCODINGS = [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY].freeze
+    # 2026-12: REXML before 3.4.5 counts the document's elements on each Document#add, which makes the comments,
+    # instructions and blanks around the root quadratic. They go in through Parent#add, as Document#add puts them once
+    # it has checked for a second root element, which start_tag refuses already.
+    PARENT_ADD = REXML::Parent.instance_method(:add)
     # What this parser leaves to REXML.
     Unsupported = Class.new(StandardError)
 
@@ -158,6 +162,12 @@ module Gamba
       end
     end
 
+    # A comment, an instruction or blanks, in the open element or around the root.
+    def add(node)
+      context = @context
+      context.equal?(@document) ? PARENT_ADD.bind_call(context, node) : context.add(node)
+    end
+
     def end_tag
       scanner = @scanner
       raise Unsupported if outside_root? || !scanner.skip(@context.expanded_name)
@@ -181,7 +191,7 @@ module Gamba
       text = text_until("--")
       raise Unsupported unless @scanner.skip(">")
 
-      @context.add(REXML::Comment.new(text))
+      add(REXML::Comment.new(text))
     end
 
     def cdata
@@ -200,7 +210,8 @@ module Gamba
 
     def instruction
       scanner = @scanner
-      at_start = @document.children.empty?
+      # Parent#size, as Parent#children copies them.
+      at_start = @document.size.zero?
       target = scanner.scan(QNAME) or raise Unsupported
       body = text_until("?>")
       if target.casecmp?("xml")
@@ -210,7 +221,7 @@ module Gamba
         @document.add(REXML::XMLDecl.new(declaration[1] || declaration[2], declaration[3] || declaration[4], declaration[5] || declaration[6]))
       else
         content = INSTRUCTION_BODY.match(body) or raise Unsupported
-        @context.add(REXML::Instruction.new(target, content[1]))
+        add(REXML::Instruction.new(target, content[1]))
       end
     end
 
@@ -233,7 +244,7 @@ module Gamba
         raise Unsupported unless BLANK.match?(text)
 
         # REXML keeps the blanks before the root, but drops those after a DOCTYPE or the root.
-        @document.add(REXML::Text.new(text, @document.whitespace, nil, true)) unless @root || @doctype
+        add(REXML::Text.new(text, @document.whitespace, nil, true)) unless @root || @doctype
       else
         @context.add(REXML::Text.new(text, @context.whitespace, nil, true))
       end

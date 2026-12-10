@@ -157,8 +157,11 @@ class SvgXmlParserTest < Minitest::Test
     Timeout.timeout(10) { Parser.parse(xml) }
   end
 
-  def test_nodes_before_the_root_parse_in_linear_time
-    Timeout.timeout(10) { Parser.parse("<!---->\n" * 20_000 + "<svg/>") }
+  # REXML before 3.4.5 counts the document's elements on each node added to it, and Parent#children copies them all.
+  # Parser.new, never REXML's tree parser, which old versions make quadratic here too.
+  def test_nodes_around_the_root_parse_in_linear_time
+    nodes = "<!---->\n<?post alice?>" * 20_000
+    Timeout.timeout(10) { Parser.new("#{nodes}<svg/>#{nodes}").parse }
   end
 
   private
