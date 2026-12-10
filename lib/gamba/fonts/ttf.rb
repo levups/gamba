@@ -167,6 +167,9 @@ module Gamba
           utf8 = begin
             text.encode(::Encoding::UTF_8)
           rescue
+            # A Symbol has no encoding to check: it raises Prawn's error below.
+            raise Errors.invalid_text(text) if text.is_a?(String) && !text.valid_encoding?
+
             raise Errors::IncompatibleStringEncoding,
               "Encoding #{text.encoding} can not be transparently converted to UTF-8. " \
               "Please ensure the encoding of the string you are attempting to use is set correctly"

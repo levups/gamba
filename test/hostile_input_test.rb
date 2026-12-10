@@ -242,12 +242,14 @@ class HostileInputTest < Minitest::Test
       "Fix the encoding where the text comes from, or remove such bytes with String#scrub."
     raise_in = ->(font, call) { assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Prawn::Document.new.tap { _1.font font }.then(&call) } }
     calls.each do |name, call|
-      assert_equal message, raise_in.call(FONT, call).message, name
-      raise_in.call("Helvetica", call)
+      [FONT, "Helvetica"].each { |font| assert_equal message, raise_in.call(font, call).message, "#{name} in #{font}" }
     end
-    assert_equal message, raise_in.call("Helvetica", calls[:inline_format]).message
     utf16 = raise_in.call("Helvetica", -> { _1.text "a\x00b".dup.force_encoding(Encoding::UTF_16LE), inline_format: true })
     assert_includes utf16.message, "not valid UTF-16LE"
+    [FONT, "Helvetica"].each do |font|
+      shift_jis = raise_in.call(font, -> { _1.text "a\x81".dup.force_encoding(Encoding::Shift_JIS) })
+      assert_includes shift_jis.message, 'not valid Shift_JIS: "\x81"', font
+    end
     # Not text at all: Prawn raises the same.
     raise_in.call(FONT, -> { _1.formatted_text [{text: :alice}] })
   end
