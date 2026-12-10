@@ -188,7 +188,8 @@ module Gamba
         return unless @made && (@made.width - width).abs < Prawn::FLOAT_PRECISION && @made.cells.min_width - width > Prawn::FLOAT_PRECISION
 
         count = @made.column_length
-        columns = (0...count).map { |index| narrowing(index, count) }
+        min_width_by_column = Prawn::Table::ColumnWidthCalculator.new(@made.cells).cell_values_by_index(:column, :avg_spanned_min_width, :max)
+        columns = (0...count).map { |index| narrowing(index, count, min_width_by_column.fetch(index, 0)) }
         needed = columns.sum { |_, _, minimum| minimum }
         widest = columns.min_by(WIDEST_COLUMNS_NAMED) { |_, _, minimum, index| [-minimum, index] }
         takes = widest.map { |name, kind, minimum| "#{name} #{column_need(kind, minimum)}" }
@@ -203,15 +204,17 @@ module Gamba
       end
 
       # A column's name, why it is as wide as it is, and that width: held at its min_width, given a width by the table's
-      # block, fitted to its widest cell, told a width, or its cells' own minimum. The :fit probe leaves min_width out,
-      # unless the block holds the column. A span in the rows shifts the columns: those are named by position.
-      def narrowing(index, count)
+      # block, fitted to its widest cell, told a width, or its cells' own minimum, as Prawn measured it across the
+      # table. The :fit probe leaves min_width out, unless the block holds the column. A span in the rows shifts the
+      # columns: those are named by position, and keep the options of the column at that position, as Prawn does.
+      def narrowing(index, count, measured)
         column = @made.column(index)
-        name, options = (count == @columns.size) ? @columns.to_a[index] : ["column #{index + 1}", nil]
+        name = (count == @columns.size) ? @columns.keys[index] : "column #{index + 1}"
+        options = @columns.values[index]
         fit = options && options[:width] == :fit
-        held_by_block = (block_width = @block_widths[index]) && (block_width - column.min_width).abs < Prawn::FLOAT_PRECISION
+        held_by_block = (block_width = @block_widths[index]) && (block_width - measured).abs < Prawn::FLOAT_PRECISION
         min_width = options[:min_width] if fit && !held_by_block
-        minimum = [column.min_width, min_width || 0].max
+        minimum = [measured, min_width || 0].max
         at_minimum = ->(points) { points.is_a?(Numeric) && (points - minimum).abs < Prawn::FLOAT_PRECISION }
         kind = if at_minimum.call(min_width) then :min_width
         elsif column.none? { |cell| at_minimum.call(cell.min_width) && at_minimum.call(cell.max_width) } then :content

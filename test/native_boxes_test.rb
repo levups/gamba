@@ -223,7 +223,7 @@ class NativeBoxesTest < Minitest::Test
       "give :name a narrower width, or give the cells a smaller size or less padding", fit.message
     assert_equal "a table needs 920.0 pt, its box has 540.0 pt: :name is set to 900.0 pt in the table's block, :city takes 20.0 pt at least; " \
       "narrow :name in the table's block", block.message
-    assert_equal "a table needs 616.0 pt, its box has 540.0 pt: column 1 is 300.0 pt wide, column 2 is 300.0 pt wide, column 3 takes 16.0 pt at least; " \
+    assert_equal "a table needs 616.0 pt, its box has 540.0 pt: column 1 is told 300.0 pt, column 2 is told 300.0 pt, column 3 takes 16.0 pt at least; " \
       "give column 1 and column 2 narrower widths", spanned.message
     assert_equal "a table needs 600.0 pt, its box has 540.0 pt: :a is told 200.0 pt, :b is told 200.0 pt, :c is told 200.0 pt; " \
       "give :a, :b and :c narrower widths", three.message
@@ -275,6 +275,16 @@ class NativeBoxesTest < Minitest::Test
     assert_equal "a table needs 950.0 pt for its 5 columns, its box has 540.0 pt: :a is told 200.0 pt, :b is told 200.0 pt, :c is held at 190.0 pt by its min_width; " \
       "give :a and :b narrower widths, and lower the min_width of :c", five.message
     assert_equal "a table: Table's width was set larger than its contents' maximum width (max width 600, requested 1000)", wider.message
+  end
+
+  def test_a_table_too_narrow_with_a_span_needs_what_prawn_measured_and_keeps_its_columns_options
+    unequal = table_error([{a: {content: "x", colspan: 2}, b: "y"}], columns: {a: {width: 400}, b: {width: 200}})
+    probe = table_error([{a: {content: "x", colspan: 2}, b: "y"}], columns: {a: {width: 600}, b: {width: :fit, min_width: 450}})
+
+    assert_equal "a table needs 616.0 pt, its box has 540.0 pt: column 1 is told 400.0 pt, column 2 is told 200.0 pt, column 3 takes 16.0 pt at least; " \
+      "give column 1 and column 2 narrower widths", unequal.message
+    assert_equal "a table needs 1066.0 pt, its box has 540.0 pt: column 1 is told 600.0 pt, column 2 is held at 450.0 pt by its min_width, " \
+      "column 3 takes 16.0 pt at least; give column 1 a narrower width", probe.message
   end
 
   def test_prawns_table_keeps_its_own_message_about_a_width_too_small
