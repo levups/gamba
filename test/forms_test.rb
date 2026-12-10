@@ -76,6 +76,14 @@ class FormsTest < Minitest::Test
     assert_equal rasterized(filled), rasterized(flat)
   end
 
+  def test_a_flattened_password_field_leaves_its_value_nowhere_in_the_file
+    flat = Gamba.fill(order_form, {"secret" => "swordfish"}, flatten: true)
+    written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
+
+    assert_includes written, "Alice Martin"
+    ["swordfish", "hunter2", "/Widget"].each { refute_includes written, _1 }
+  end
+
   def test_fill_drops_javascript_and_refuses_what_a_field_cannot_take
     form = Prawn::Document.new do
       widget = text_field "name", at: [0, 700], width: 100, height: 20

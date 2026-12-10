@@ -34,15 +34,15 @@ class CombineTest < Minitest::Test
   end
 
   # Sources without outlines, forms or tags combine into the file Gamba 2.2.0 wrote, before those were carried over,
-  # byte for byte. Pinned by each object, its number and its decoded stream rather than by the bytes, which change with
-  # the zlib that compressed them.
+  # byte for byte, but for the appearance a page turned to landscape no longer refers to, which goes. Pinned by each
+  # object, its number and its decoded stream rather than by the bytes, which change with the zlib that compressed them.
   def test_sources_without_outlines_forms_or_tags_combine_as_before
     alice = classic_pdf({4 => stream("BT /F1 24 Tf 72 700 Td (alice) Tj ET")})
     label = classic_pdf({3 => PAGE.sub("612 792", "288 432"), 4 => stream("BT /F1 12 Tf 20 400 Td (bob) Tj ET 10 10 100 50 re S")})
     combinations = {
       "4b7dc77b" => [[alice, label, two_rotated_pages_sharing_a_stamp]],
       "5286c49f" => [[label, alice, two_rotated_pages_sharing_a_stamp], {page_size: LABEL, orientation: :portrait}],
-      "c357743e" => [[two_rotated_pages_sharing_a_stamp, alice], {page_size: "A4", orientation: :landscape}],
+      "2c9953aa" => [[two_rotated_pages_sharing_a_stamp, alice], {page_size: "A4", orientation: :landscape}],
       "a3ae5d07" => [[label] * 20]
     }
 
@@ -419,6 +419,35 @@ d) Tj"
 
     assert_nil catalog["/Outlines"]
     assert_nil catalog["/AcroForm"]
+  end
+
+  def test_nothing_of_a_page_left_out_is_written_even_unreferenced
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    tagged = Prawn::Document.new do
+      add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (alice kept) Tj ET EMC"
+      kept = state.page.dictionary
+      start_new_page
+      add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (bob body) Tj ET EMC"
+      left_out = state.page.dictionary
+      link_annotation([100, 200, 300, 400], A: {Type: :Action, S: :URI, URI: literal.call("https://example.com/bob-link")}, StructParent: 2)
+      text_field "bob_field", at: [0, 600], width: 100, height: 20, value: "bob value"
+      root = ref!(Type: :StructTreeRoot)
+      alice = ref!(Type: :StructElem, S: :P, P: root, Pg: kept, K: 0, Alt: literal.call("alice alt"))
+      bob = ref!(Type: :StructElem, S: :P, P: root, Pg: left_out, K: 0, Alt: literal.call("bob alt"), ActualText: literal.call("bob actual"))
+      link = ref!(Type: :StructElem, S: :Link, P: root, Pg: left_out, K: [{Type: :OBJR, Obj: left_out.data[:Annots].first, Pg: left_out}])
+      root.data.update(K: [alice, bob, link], ParentTree: ref!(Nums: [0, [alice], 1, [bob], 2, link]), ParentTreeNextKey: 3)
+      kept.data[:StructParents] = 0
+      left_out.data[:StructParents] = 1
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+
+    [Gamba.combine([{pdf: tagged, pages: [1]}]), Gamba.split(tagged).first].each do |part|
+      written = qpdf(part, %w[--qdf --object-streams=disable --preserve-unreferenced])
+
+      assert_includes written, "alice kept"
+      assert_includes written, "alice alt"
+      ["bob body", "bob alt", "bob actual", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
+    end
   end
 
   def test_unknown_options_are_refused

@@ -70,7 +70,7 @@ module Gamba
       finish_structure(root) if @structure
       finish_pdf_ua(root, info) if @pdf_ua_title
       finish_catalog(root)
-      PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
+      PDF::Core::Writer.call(objects: reachable_objects(root, info), root:, info:, version:)
     ensure
       @io_uses = @bytes_by_io = nil
     end
@@ -79,6 +79,24 @@ module Gamba
 
     # What a subclass adds to the catalog once the pages are copied.
     def finish_catalog(_root)
+    end
+
+    # The objects the catalog and the information dictionary lead to, numbered anew. What was copied for pages left
+    # out (structure elements, annotations, fields and their values) or replaced since is not written: it would stay
+    # readable in the file.
+    def reachable_objects(*roots)
+      reached = Set.new.compare_by_identity
+      values = roots
+      until values.empty?
+        case (value = values.pop)
+        when PDF::Core::Reference then values << value.data if reached.add?(value)
+        when Hash then values.concat(value.values)
+        when Array then values.concat(value)
+        end
+      end
+      return @objects if reached.size == @objects.size
+
+      @objects.select { reached.include?(_1) }.each.with_index(1) { |reference, identifier| reference.identifier = identifier }
     end
 
     def page_size_in_points(page_size)
