@@ -29,9 +29,7 @@ module Gamba
     def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil, tooltip: nil)
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
       Forms.check_tooltip(tooltip)
-      if pdf_ua? && !tooltip.nil? && !Tagging.visible_text?(tooltip)
-        raise Prawn::Errors::PdfUaViolation, "PDF/UA names each form field for screen readers: give the signature tooltip: \"…\", not #{tooltip.inspect}"
-      end
+      require_tooltip("the signature", tooltip) unless tooltip.nil?
 
       box = appearance && Signing.box(appearance)
       raise Prawn::Errors::PdfAViolation, "PDF/A embeds every font, and a visible signature draws in Helvetica: sign without appearance" if box && pdf_a?
@@ -88,7 +86,7 @@ module Gamba
 
     # The signer, the time and what viewers show of the signature, one per line in the box.
     def self.appearance_text(signing)
-      lines = ["Signed by #{common_name(signing[:certificate]) || signing[:certificate].subject}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      lines = ["Signed by #{signer_name(signing[:certificate])}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
@@ -96,6 +94,10 @@ module Gamba
 
     def self.common_name(certificate)
       certificate.subject.to_a.find { _1.first == "CN" }&.at(1)
+    end
+
+    def self.signer_name(certificate)
+      common_name(certificate) || certificate.subject
     end
 
     def self.text(text)
@@ -148,14 +150,13 @@ module Gamba
         raise ArgumentError, "appearance page is #{box[:page]}: the document has #{pages.size}" if box && box[:page] > pages.size
 
         signed_page = pages[(box ? box[:page] : 1) - 1]
-        first_page = signed_page.dictionary
         widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(signature_field_name), V: signature,
-          Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: first_page)
+          Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: signed_page.dictionary)
         widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
-        tooltip = signing[:tooltip] || ("Signature of #{Signing.common_name(signing[:certificate]) || signing[:certificate].subject}" if tagged?)
+        tooltip = signing[:tooltip] || ("Signature of #{Signing.signer_name(signing[:certificate])}" if tagged?)
         widget.data[:TU] = field_text(tooltip) if tooltip
-        add_widget(Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
-        (first_page.data[:Annots] ||= []) << widget
+        structure_annotation(Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
+        (signed_page.dictionary.data[:Annots] ||= []) << widget
         form = (@root.data[:AcroForm] ||= ref!(Fields: [])).data
         (form[:Fields] ||= []) << widget
         form[:SigFlags] = SIGNATURES_EXIST_APPEND_ONLY

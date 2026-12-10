@@ -1393,14 +1393,6 @@ module Gamba
     end
 
     class Container < Node
-      def field
-        @children.each do |child|
-          found = child.field
-          return found if found
-        end
-        nil
-      end
-
       include Builder
 
       OPTIONS = (Node::OPTIONS + %i[height min_height valign gap padding background border_width border_color radius numbering]).freeze
@@ -1446,6 +1438,10 @@ module Gamba
         @radius = radius
         @numbering = numbering
         @children = []
+      end
+
+      def field
+        @children.lazy.filter_map(&:field).first
       end
 
       def text(content, style: nil, width: nil, grow: nil, **attributes)

@@ -112,9 +112,9 @@ module Gamba
     def add_radio_button(name, value, corner, size, selected, tooltip = nil)
       state = value.to_sym
       group = form_fields[name]
-      check_forms_allowed(name, tooltip, named: group&.data&.key?(:TU))
       raise ArgumentError, "a field named #{name.inspect} is already written, and it is not radio buttons: give each field its own name" if group && !radio_group?(group)
-      if tooltip && group&.data&.key?(:TU) && group.data[:TU] != field_text(tooltip)
+      named = tooltip && field_text(tooltip)
+      if named && group&.data&.key?(:TU) && group.data[:TU] != named
         raise ArgumentError, "the radio buttons #{name.inspect} already have a tooltip: give it to one button, or the same to each"
       end
 
@@ -128,7 +128,7 @@ module Gamba
       end
 
       group.data[:Ff] |= RADIOS_IN_UNISON unless same_value.empty?
-      group.data[:TU] ||= field_text(tooltip) if tooltip
+      group.data[:TU] ||= named if named
       widget = radio_widget(name, group, state, corner, size, group.data[:V] == state)
       select_radio(group, state) if selected
       add_to_form(name, group) unless form_fields.key?(name)
@@ -171,14 +171,18 @@ module Gamba
       widget
     end
 
-    # named: the field already has its tooltip.
-    def check_forms_allowed(name, tooltip, named: false)
+    def check_forms_allowed(name, tooltip)
       raise Prawn::Errors::PdfAViolation, "Gamba writes no form fields under PDF/A yet: leave them out, or fill them in as text" if pdf_a?
 
       Forms.check_tooltip(tooltip)
-      return unless pdf_ua? && !named && !Tagging.visible_text?(tooltip)
+      require_tooltip("the field #{name.inspect}", tooltip)
+    end
 
-      raise Prawn::Errors::PdfUaViolation, "PDF/UA names each form field for screen readers: give the field #{name.inspect} " \
+    # PDF/UA names each field, a signature included, for screen readers.
+    def require_tooltip(description, tooltip)
+      return unless pdf_ua? && !Tagging.visible_text?(tooltip)
+
+      raise Prawn::Errors::PdfUaViolation, "PDF/UA names each form field for screen readers: give #{description} " \
         "tooltip: \"…\", the name a reader hears, not #{tooltip.inspect}"
     end
 

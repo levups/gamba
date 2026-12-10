@@ -207,10 +207,7 @@ module Gamba
           "yet: give a span a link, or leave the annotation out"
       end
 
-      reference = yield
-      link.kids << Tagging::Annotation.new(reference, page)
-      (@tagged_annotations ||= []) << [reference, link, page]
-      reference
+      structure_annotation(link, yield, page)
     end
 
     # A form field's widget annotation, the block's, in a Form element of its own under the current element: what a
@@ -225,15 +222,15 @@ module Gamba
 
       check_list_nesting(:Form)
       reference = yield
-      add_widget(Tagging::Element.new(:Form, @tagging.last), reference, page)
+      structure_annotation(Tagging::Element.new(:Form, @tagging.last), reference, page)
     end
 
     private
 
-    # The widget, an OBJR kid of its Form element, mapped back to it by the parent tree.
-    def add_widget(form, reference, page)
-      form.kids << Tagging::Annotation.new(reference, page)
-      (@tagged_annotations ||= []) << [reference, form, page]
+    # The annotation, an OBJR kid of its Link or Form element, mapped back to it by the parent tree.
+    def structure_annotation(element, reference, page)
+      element.kids << Tagging::Annotation.new(reference, page)
+      (@tagged_annotations ||= []) << [reference, element, page]
       reference
     end
 
