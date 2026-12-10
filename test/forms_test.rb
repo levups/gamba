@@ -158,6 +158,19 @@ class FormsTest < Minitest::Test
     assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob", "Prénom_3" => "u:carol"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
   end
 
+  # Fill renames as it copies: the new name must read back the same before the file is written.
+  def test_filling_a_form_whose_fields_share_a_name_beyond_ascii
+    form = Prawn::Document.new do
+      2.times do |index|
+        widget = text_field "name#{index}", at: [0, 700 - (30 * index)], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new("Pr\xE9nom".b)
+      end
+    end.render
+    filled = Gamba.fill(form, "Prénom" => "alice", "Prénom_2" => "bob")
+
+    assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
   private
 
   def order_form

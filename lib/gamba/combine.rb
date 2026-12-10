@@ -471,7 +471,7 @@ module Gamba
       index = 1
       candidate = "#{name}_#{index += 1}" while @form[:names].key?(candidate)
       @form[:names][candidate] = true
-      data[:T] = candidate.ascii_only? ? PDF::Core::ByteString.new(candidate) : candidate unless candidate == name
+      data[:T] = PDF::Core::ByteString.new(candidate.ascii_only? ? candidate : PDF::Core.utf16be(candidate)) unless candidate == name
     end
 
     def form_dictionary
