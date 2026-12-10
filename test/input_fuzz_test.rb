@@ -2,11 +2,12 @@
 
 require_relative "test_helper"
 require_relative "support/corrupt_inputs"
+require_relative "support/cmyk_profile"
 require "gamba/prawn"
 require "timeout"
 require "open3"
 
-# Images, fonts, PDFs and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
+# Images, fonts, PDFs, ICC profiles and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
 # inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
 class InputFuzzTest < Minitest::Test
   SEED = Integer(ENV.fetch("INPUT_FUZZ_SEED", "20261102"))
@@ -22,8 +23,9 @@ class InputFuzzTest < Minitest::Test
   FIXTURE_FONTS = File.join(Oracle::ROOT, "test/fixtures/fonts")
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
-  # Gamba.sign signs a corrupted PDF or refuses it: these are the refusals that are not MalformedPDF.
-  SIGNING_REFUSALS = ["a PDF to sign needs a page"].freeze
+  # Gamba.sign signs a corrupted PDF or refuses it, and an output intent takes a corrupted profile or refuses it:
+  # these are the refusals that are not MalformedPDF.
+  REFUSALS = ["a PDF to sign needs a page", "output_intent's profile"].freeze
   NO_PAGES = "no pages to combine"
   # What Gamba.combine and Gamba.split may raise on a corrupted source.
   DAMAGE_ERRORS = [Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF].freeze
@@ -59,11 +61,12 @@ class InputFuzzTest < Minitest::Test
     picker = Random.new(SEED)
     failures = []
     Dir.mktmpdir do |directory|
-      samples += pdf_samples(directory)
+      samples += pdf_samples(directory) + icc_samples(directory)
       CASES.times do |index|
         sample = samples.sample(random: picker)
         path = File.join(directory, "case_#{index}#{File.extname(sample)}")
-        File.binwrite(path, corrupter.corrupt(File.binread(sample)))
+        bytes = File.binread(sample)
+        File.binwrite(path, (sample.end_with?(".icc") && picker.rand(2).zero?) ? corrupter.corrupt_words(bytes) : corrupter.corrupt(bytes))
         failure = unclean_failure(path)
         failures << "case #{index} from #{File.basename(sample)}: #{failure}" if failure
       end
@@ -300,6 +303,13 @@ class InputFuzzTest < Minitest::Test
     end
   end
 
+  # ICC profiles, as output intents: a CMYK printer's, ICC 2 and 4, and Gamba's sRGB.
+  def icc_samples(directory)
+    {cmyk_2: CmykProfile.bytes, cmyk_4: CmykProfile.bytes(version: 0x04200000), srgb: Gamba::PdfA::SrgbProfile.bytes}.map do |name, bytes|
+      File.join(directory, "#{name}.icc").tap { File.binwrite(_1, bytes) }
+    end
+  end
+
   # Drawn, and a PDF also signed: each must succeed or fail cleanly.
   def unclean_failure(path)
     failure = attempt { draw(path) }
@@ -308,6 +318,8 @@ class InputFuzzTest < Minitest::Test
   end
 
   def draw(path)
+    return Prawn::Document.new(output_intent: path).render if path.end_with?(".icc")
+
     Prawn::Document.new do
       if path.end_with?(".png", ".jpg")
         image path, width: 100
@@ -326,7 +338,7 @@ class InputFuzzTest < Minitest::Test
   # Errors of the expected classes, and ArgumentErrors whose message starts with one of the refusals, are clean.
   # Nil, or a description of an unclean failure.
   def attempt(&)
-    _, error = outcome(refusals: SIGNING_REFUSALS, expected: EXPECTED_ERRORS, &)
+    _, error = outcome(refusals: REFUSALS, expected: EXPECTED_ERRORS, &)
     error if error.is_a?(String)
   end
 end
