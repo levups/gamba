@@ -128,7 +128,11 @@ class LayoutFuzzTest < Minitest::Test
   private
 
   def debug_problem(source)
-    plain = eval(source, binding, "tree.rb").to_s # rubocop:disable Security/Eval
+    plain = begin
+      eval(source, binding, "tree.rb").to_s # rubocop:disable Security/Eval
+    rescue Prawn::Errors::CannotFit
+      return
+    end
     document = eval(source.sub("Gamba.document(", "Gamba.document(debug: true, "), binding, "tree.rb") # rubocop:disable Security/Eval
     pdf = document.to_s
     return "the text moves with debug: true" unless trace(pdf).map(&:last) == trace(plain).map(&:last)
@@ -145,8 +149,8 @@ class LayoutFuzzTest < Minitest::Test
       return "page #{number + 1}: the outline #{outline.map { _1.round(2) }} leaves the margins #{[left, bottom, right, top]}" if outline
     end
     nil
-  rescue Prawn::Errors::CannotFit
-    nil
+  rescue Prawn::Errors::CannotFit => exception
+    "debug: true raises what the plain document does not: #{exception.message}"
   end
 
   # PDF/UA embeds its fonts: DejaVu Sans stands in for Helvetica, in texts and SVGs. Its headings skip no level:

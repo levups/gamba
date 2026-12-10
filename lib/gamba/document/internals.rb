@@ -129,6 +129,15 @@ module Gamba
           @info.data
         end
 
+        # Closes every state still open on the current page, as rendering does: what is drawn next starts from the
+        # page's own state, whatever transformation or clip the content left behind.
+        def close_graphics_states
+          until page.stack.empty?
+            page.content_stream << "Q\n"
+            page.stack.pop
+          end
+        end
+
         private
 
         # The document's lang:, which text given hyphenate: true is hyphenated in.
@@ -257,10 +266,7 @@ module Gamba
         def render_document
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
-            until page.stack.empty?
-              page.content_stream << "Q\n"
-              page.stack.pop
-            end
+            close_graphics_states
             page.finalize
           end
           @before_render_callbacks.each { _1.call(self) }

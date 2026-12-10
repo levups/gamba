@@ -58,6 +58,16 @@ class NativeDebugTest < Minitest::Test
     assert_includes second_page, [36.0, 456.0, 540.0, 300.0]
   end
 
+  def test_a_transformation_left_on_the_page_moves_no_outline
+    plain = Gamba.document(debug: true) { _1.text "Alice" }
+    translated = Gamba.document(debug: true) do |yielded|
+      yielded.text "Alice"
+      yielded.prawn.translate(100, 0)
+    end
+
+    assert_empty Gamba::PdfCheck.page_differences(plain.to_s, translated.to_s)
+  end
+
   # Its first child starts where it does: the two are told apart when either is done.
   def test_a_plain_stack_split_after_a_text_is_outlined_from_where_it_starts
     document = Gamba.document(debug: true) do |yielded|

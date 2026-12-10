@@ -100,6 +100,7 @@ module Gamba
           baselines = @baselines[page] - drawn_baselines.to_a
           next if drawn_outlines && outlines.empty? && baselines.empty?
 
+          @prawn.close_graphics_states
           @prawn.tag_artifact { @prawn.canvas { draw_page(outlines, baselines, margins: drawn_outlines.nil?) } }
           @drawn_by_page[page] = [@outlines[page].dup, @baselines[page].dup]
         end
