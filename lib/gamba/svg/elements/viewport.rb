@@ -5,6 +5,10 @@ module Gamba
 
       @sizing = Prawn::SVG::Calculators::DocumentSizing.new(parent_dimensions, attributes)
       @sizing.calculate
+      # SVG 1.1 §7.7: a viewBox of zero or negative size, with no width or height to clip to, draws nothing.
+      if @sizing.output_width.nil? || @sizing.output_height.nil?
+        raise SkipElementError, "<#{name}> cannot be rendered due to invalid sizing information"
+      end
 
       @x = x_pixels(attributes["x"] || 0)
       @y = y_pixels(attributes["y"] || 0)

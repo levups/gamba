@@ -53,10 +53,6 @@ module Gamba
             @y_scale = aspect.height / @viewport_height
             @x_offset -= aspect.x / @x_scale
             @y_offset -= aspect.y / @y_scale
-          else
-            # Corrupt input: a nested svg still draws into an invalid viewBox, sized as without one.
-            @output_width ||= container_width
-            @output_height ||= container_height
           end
         else
           @output_width ||= container_width
