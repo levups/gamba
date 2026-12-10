@@ -30,6 +30,8 @@ end
 class Gamba::Document
   def barcode: (untyped data, **untyped options) -> untyped
   def canvas: () -> untyped
+  def check_box: (untyped name, **untyped options) -> untyped
+  def choice_field: (untyped name, options: untyped, **untyped settings) -> untyped
   def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped
@@ -44,6 +46,7 @@ class Gamba::Document
   def pdf_page: (untyped source, ?page: untyped, **untyped options) -> untyped
   def prawn: () -> untyped
   def qr_code: (untyped text, ?level: untyped, **untyped options) -> untyped
+  def radio_button: (untyped name, value: untyped, **untyped options) -> untyped
   def register_font: (untyped family, normal: untyped, ?bold: untyped, ?italic: untyped, ?bold_italic: untyped, ?features: untyped, ?palette: untyped) -> untyped
   def row: (**untyped options) -> untyped
   def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
@@ -53,6 +56,7 @@ class Gamba::Document
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
   def text: (untyped content, ?style: untyped, **untyped attributes) -> untyped
+  def text_field: (untyped name, **untyped options) -> untyped
   def text_width: (untyped content, ?style: untyped, **untyped attributes) -> untyped
   def to_s: () -> untyped
   def write: (untyped destination) -> untyped
@@ -83,6 +87,8 @@ end
 
 class Gamba::Layout::Container < ::Gamba::Layout::Node
   def barcode: (untyped data, **untyped options) -> untyped
+  def check_box: (untyped name, **untyped options) -> untyped
+  def choice_field: (untyped name, options: untyped, **untyped settings) -> untyped
   def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped
@@ -90,11 +96,13 @@ class Gamba::Layout::Container < ::Gamba::Layout::Node
   def image: (untyped source, **untyped options) -> untyped
   def pdf_page: (untyped source, ?page: untyped, **untyped options) -> untyped
   def qr_code: (untyped text, ?level: untyped, **untyped options) -> untyped
+  def radio_button: (untyped name, value: untyped, **untyped options) -> untyped
   def row: (**untyped options) -> untyped
   def stack: (**untyped options) -> untyped
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
   def text: (untyped content, ?style: untyped, ?width: untyped, ?grow: untyped, **untyped attributes) -> untyped
+  def text_field: (untyped name, **untyped options) -> untyped
 end
 
 class Prawn::Document
