@@ -39,7 +39,8 @@ module Gamba
       # a lock of its own: threads asking for it wait for one parse, while a slow font holds back no other.
       def self.open(path, index: 0, resource: false, variations: nil, instance: nil)
         Instance.check_arguments(variations, instance) if variations || instance
-        key = [::File.expand_path(path), index, resource, ::File.mtime(path), Instance.cache_key(variations), instance]
+        # A copy of the name: the caller's string, changed later, would leave a key no lookup or eviction finds.
+        key = [::File.expand_path(path), index, resource, ::File.mtime(path), Instance.cache_key(variations), (-instance if instance)]
         owner = false
         parsing = FILES_LOCK.synchronize do
           file = FILES_BY_KEY.delete(key)

@@ -122,7 +122,11 @@ module Gamba
         when "otf" then outline_class(source, Fonts::OTF).new(document, source, options)
         when "dfont" then Fonts::DFont.new(document, source, options)
         when "ttc" then Fonts::TTC.new(document, source, options)
-        else Fonts::AFM.new(document, source, options)
+        else
+          # The PDF's built-in fonts and AFM files have no variations, which would otherwise go unread.
+          raise TrueType::Error, "Not a variable font: #{source} is an AFM font" if options[:variations] || options[:instance]
+
+          Fonts::AFM.new(document, source, options)
         end
       end
 

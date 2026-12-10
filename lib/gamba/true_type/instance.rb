@@ -46,20 +46,25 @@ module Gamba
       DELTAS_ARE_LONGS = 0xC0
       # Components of components: fonts nest two or three deep, a crafted one would recurse until the stack ends.
       MAXIMUM_COMPONENT_DEPTH = 16
+      NESTED_TOO_DEEP = "Malformed font: its composite glyphs nest more than #{MAXIMUM_COMPONENT_DEPTH} deep".freeze
       # Point numbers are 16-bit: a composite whose components add up to more cannot be matched point to point.
       MAXIMUM_COMPOSITE_POINTS = 65_535
-      # Points read and moved by the variations that apply, and components walked, summed over every glyph of the font
-      # for the life of the cached instance. Drawing every glyph counts 9.2 million in Noto Serif KR (24,910 glyphs),
-      # 6.6 million in Noto Sans SC (31,036), 156,000 in SF Pro (2,954, half of them composites): at most 0.43 per byte
-      # of glyf and gvar, 23% of the ceiling, in the fonts tried. The floor leaves room for fonts built of composites,
+      # Points read and moved by the variations that apply, at each level of nested components, and components and
+      # variation headers walked, summed over every glyph of the font for the life of the cached instance. Drawing
+      # every glyph counts 9.3 million in Noto Serif KR (24,910 glyphs), 3.9 million in Noto Sans KR (24,964), 621,000
+      # in SF Pro (2,954, half of them composites): at most 0.91 per byte of glyf and gvar (STIX Two Text), and 23% of
+      # the ceiling, in the fonts tried. The floor leaves room for fonts built of composites,
       # which count their components' points in a few bytes each. Crafted glyphs of 65,536 points in a few hundred
       # bytes, under 4,095 variations or as components of a thousand composites, would take minutes and gigabytes:
       # the work and memory stay in proportion to the font's size, up to a ceiling. 65,535 glyphs as detailed as
       # Noto Serif KR's would move 24 million points; 40 million take 15 seconds, where a crafted font of 60 MB would
-      # otherwise take 45.
+      # otherwise take 45. The budget is each position's, as each font file has its own: a document that draws a font
+      # at ten positions may take ten times as long as at one.
       MAXIMUM_POINTS_MOVED = 2_000_000
       MAXIMUM_POINTS_MOVED_PER_BYTE = 2
       MAXIMUM_POINTS_MOVED_IN_ALL = 40_000_000
+      # A variation's header, read even where it does not apply, takes as long as three points moved.
+      TUPLE_HEADER_POINTS = 3
       # Bytes of glyf and gvar counted per byte given: real WOFF 2 fonts unpack them 1.2 to 1.8 times, a crafted WOFF
       # of zeros a thousand times.
       MAXIMUM_UNPACKED_BYTES_PER_BYTE = 10
@@ -84,11 +89,16 @@ module Gamba
           raise ArgumentError, "variations: takes axis tags of ASCII characters, not #{tag.inspect}" unless tag.to_s.ascii_only?
           raise ArgumentError, "variations: takes numbers, not #{value.inspect} for #{tag.inspect}" unless value.is_a?(Numeric) && value.to_f.finite?
         end
+        # {wght: 700, "wght" => 500} would leave whichever comes last, and share a cache key with its reverse.
+        twice = variations&.keys&.map(&:to_s)&.tally&.find { |_tag, count| count > 1 }
+        raise ArgumentError, "variations: takes each axis once, not #{twice[0]} twice" if twice
       end
 
-      # A position as caches key it, once checked: {wght: 700} and {"wght" => 700.0} are one.
+      # A position as caches key it, once checked: {wght: 700} and {"wght" => 700.0} are one, nil and false too.
       def self.cache_key(variations)
-        variations&.map { |tag, value| [tag.to_s, value.to_f] }&.sort
+        return unless variations
+
+        variations.map { |tag, value| [tag.to_s, value.to_f] }.sort!
       end
 
       # instance: starts from a named instance's position, which variations: then moves.
@@ -265,7 +275,8 @@ module Gamba
       end
 
       def instanced_outline(glyph, depth)
-        raise Error, "Malformed font: its composite glyphs nest more than #{MAXIMUM_COMPONENT_DEPTH} deep" if depth > MAXIMUM_COMPONENT_DEPTH
+        # Checked before the caches: composites read back the points of those they hold, cached or not.
+        raise Error, NESTED_TOO_DEEP if depth > MAXIMUM_COMPONENT_DEPTH
         return @outline_by_glyph[glyph] if @outline_by_glyph.key?(glyph)
         # A glyph that failed fails again without counting its points again.
         raise Error, @failure_by_glyph[glyph] if @failure_by_glyph.key?(glyph)
@@ -273,7 +284,8 @@ module Gamba
         begin
           @outline_by_glyph[glyph] = read_outline(glyph, depth)
         rescue Error, *File::MALFORMED_FONT_ERRORS => exception
-          @failure_by_glyph[glyph] = exception.message
+          # Too deep from where it was reached, a component is not too deep from itself: only the glyph drawn fails.
+          @failure_by_glyph[glyph] = exception.message unless depth.positive? && exception.message == NESTED_TOO_DEEP
           raise
         end
       end
@@ -464,10 +476,13 @@ module Gamba
       end
 
       # The component's moved points, transformed, then offset: by its arguments, scaled too when its flags say so, or
-      # so that its point matches the composite's point they name.
+      # so that its point matches the composite's point they name. Each level of nested components moves its points
+      # again, and counts them again.
       def component_points(component, flags, arguments, composite_points, depth)
         a, b, c, d = transform_matrix(flags, component[:transform])
-        transformed = moved_points(component[:glyph], depth + 1).map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
+        points = moved_points(component[:glyph], depth + 1)
+        count_points(points.size)
+        transformed = points.map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
         if flags.anybits?(ARGUMENTS_ARE_XY_VALUES)
           x_offset, y_offset = arguments
           x_offset, y_offset = (a * x_offset) + (c * y_offset), (b * x_offset) + (d * y_offset) if flags.anybits?(SCALED_COMPONENT_OFFSET) && flags.nobits?(UNSCALED_COMPONENT_OFFSET)
@@ -535,6 +550,8 @@ module Gamba
 
         count_and_flags, data_offset = data.unpack("n2")
         position = 4
+        # Each variation's header is read, whether it applies here or not.
+        count_points(TUPLE_HEADER_POINTS * (count_and_flags & TUPLE_COUNT_MASK))
         tuples = Array.new(count_and_flags & TUPLE_COUNT_MASK) do
           size, index = data.unpack("@#{position} n2")
           position += 4

@@ -96,6 +96,9 @@ class VariableFontTest < Minitest::Test
     error = assert_raises(Gamba::TrueType::Error) { draw(File.join(FIXTURES, "DejaVuSans-Subset.ttf"), variations: {wght: 600}) }
     assert_equal "Not a variable font: DejaVuSans has no fvar table", error.message
 
+    error = assert_raises(Gamba::TrueType::Error) { draw("Helvetica-Bold", variations: {wght: 700}) }
+    assert_equal "Not a variable font: Helvetica-Bold is an AFM font", error.message
+
     assert_raises(ArgumentError) { draw(VARIABLE, variations: {wght: "bold"}) }
     assert_raises(ArgumentError) { draw(VARIABLE, variations: [[:wght, 600]]) }
   end
@@ -223,6 +226,36 @@ class VariableFontTest < Minitest::Test
     assert_match "its glyphs read and move more than", error.message
   end
 
+  # A chain of 14 composites around a glyph of 65,000 points, all at the origin, moves its points again at each level:
+  # each of the 87 composites drawn around the chain counts them 15 times, not once, and the budget runs out two in.
+  def test_composites_nested_in_a_chain_count_their_points_at_each_level
+    point = [1, 0, 0, 0, 0, 64_999, 0].pack("s>5 n2") + ([0x39, 255].pack("C2") * 253) + [0x39, 231].pack("C2")
+    chain = (2..15).to_h { [_1, [-1, 0, 0, 0, 0].pack("s>5") + [0x0002, _1 - 1, 0, 0].pack("n2 c2")] }
+    wrapper = [-1, 0, 0, 0, 0].pack("s>5") + [0x0002, 15, 0, 0].pack("n2 c2")
+    glyphs = {1 => point}.merge(chain, (16..102).to_h { [_1, wrapper] })
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: glyphs, gvar: gvar_table({}), without: %w[HVAR]), variations: {wght: 700})
+
+    drawn = (16..102).take_while do |glyph|
+      file.glyph_data(glyph)
+    rescue Gamba::TrueType::Error => error
+      assert_match "its glyphs read and move more than", error.message
+      false
+    end
+    assert_operator drawn.size, :<, 5
+  end
+
+  # Variations that do not apply at a position are read all the same: 87 glyphs of 4,095 each, after one glyph that
+  # moves 6 million points, take the font past its budget of 6.6 million. Past the ceiling, 60 MB of them would
+  # otherwise take another 10 seconds.
+  def test_variations_that_do_not_apply_count
+    unused = [4_095, 4 + (4_095 * 6)].pack("n2") + ([0, 0x8000, -16_384].pack("n2 s>") * 4_095)
+    gvar = gvar_table({15 => crafted_variation_data(200)}.merge((16..102).to_h { [_1, unused] }))
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: {15 => big_glyph(30_000)}, gvar:, without: %w[HVAR]), variations: {wght: 900})
+
+    error = assert_raises(Gamba::TrueType::Error) { (15..102).each { file.glyph_data(_1) } }
+    assert_match "its glyphs read and move more than", error.message
+  end
+
   # fvar instance records of 0 bytes would all read the same bytes, as many times as the header asks.
   def test_fvar_records_that_overlap_raise
     fvar = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("fvar").dup
@@ -300,6 +333,27 @@ class VariableFontTest < Minitest::Test
     assert_match "its glyphs read and move more than", error.message
   end
 
+  # A composite that nests too deep fails alone: the composites it holds, each within the depth allowed, still draw.
+  def test_a_composite_nesting_too_deep_leaves_those_it_holds_drawable
+    o = Gamba::TrueType::File.new(File.binread(VARIABLE)).glyph_by_code["o".ord]
+    chain = (80..96).to_h { |glyph| [glyph, [-1, 0, 0, 0, 0].pack("s>5") + [0x0002, (glyph == 80) ? o : glyph - 1, 0, 0].pack("n2 c2")] }
+    file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: chain), variations: {wght: 700})
+
+    error = assert_raises(Gamba::TrueType::Error) { file.glyph_data(96) }
+    assert_equal "Malformed font: its composite glyphs nest more than 16 deep", error.message
+    assert_operator file.glyph_data(95).bytesize, :>, 10
+    assert_operator file.glyph_data(80).bytesize, :>, 10
+
+    drawn_first = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: chain), variations: {wght: 700})
+    assert_operator drawn_first.glyph_data(95).bytesize, :>, 10
+    assert_raises(Gamba::TrueType::Error) { drawn_first.glyph_data(96) }
+  end
+
+  # variations: false, as `bold && {wght: 700}` gives, is the default position, as nil is.
+  def test_variations_false_is_the_default_position
+    assert_equal draw(VARIABLE), draw(VARIABLE, variations: false)
+  end
+
   # The points of a glyph that fails count once: drawing it again and again leaves the font's other glyphs drawable.
   def test_a_glyph_that_fails_fails_alone
     file = Gamba::TrueType::File.new(rebuilt_font(glyph_by_index: {15 => big_glyph(30_000).byteslice(0..-1_000)}, gvar: gvar_table({})), variations: {wght: 700})
@@ -361,6 +415,23 @@ class VariableFontTest < Minitest::Test
     assert_same Gamba::TrueType::File.open(VARIABLE, variations: {wght: 700}), Gamba::TrueType::File.open(VARIABLE, variations: {"wght" => 700.0})
   end
 
+  # An axis written twice, as a symbol and as a string, would leave the last value given and share its cache key
+  # with the hash written the other way round, whose last value is the other one.
+  def test_an_axis_given_twice_raises
+    error = assert_raises(ArgumentError) { Gamba::TrueType::File.open(VARIABLE, variations: {:wght => 700, "wght" => 500}) }
+    assert_equal "variations: takes each axis once, not wght twice", error.message
+  end
+
+  # The cache keeps its own copy of the name: changed by its caller once opened, it would leave a key no lookup
+  # finds, and that eviction would look for forever.
+  def test_an_instance_name_changed_after_opening_leaves_the_cache_whole
+    name = +"ExtraBold"
+    opened = Gamba::TrueType::File.open(VARIABLE, instance: name)
+    name.replace("Thin")
+
+    assert_same opened, Gamba::TrueType::File.open(VARIABLE, instance: "ExtraBold")
+  end
+
   def test_instances_are_named_in_english
     original = Gamba::TrueType::File.new(File.binread(VARIABLE)).table("name")
     count, strings_offset = original.unpack("@2 n2")
@@ -420,13 +491,18 @@ class VariableFontTest < Minitest::Test
   # each of tuple_count variations.
   def crafted_font(glyphs:, tuple_count:, point_count: 30_000, zero_deltas: true, gvar_padding: 0)
     big_glyph = big_glyph(point_count)
+    variation_data = crafted_variation_data(tuple_count, point_count:, zero_deltas:)
+    gvar = gvar_table(glyphs.to_h { [_1, variation_data] }) + ("\x00".b * gvar_padding)
+    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar:, without: %w[HVAR])
+  end
+
+  # A glyph's variations at the wght peak, each moving half of its point_count points.
+  def crafted_variation_data(tuple_count, point_count: 30_000, zero_deltas: true)
     deltas = (zero_deltas ? [0xBF].pack("C") : ([0x3F] + ([1] * 64)).pack("C*")) * ((point_count / 2 / 64) + 1)
     points = [0x80 | ((point_count / 2) >> 8), (point_count / 2) & 0xFF].pack("C2") +
       Array.new((point_count / 2 / 128.0).ceil) { |run| [[127, (point_count / 2) - 1 - (run * 128)].min].pack("C") + ([2].pack("C") * [128, (point_count / 2) - (run * 128)].min) }.join
     headers = [tuple_count | 0x8000, 4 + (tuple_count * 6)].pack("n2") + ([deltas.bytesize * 2, 0x8000, 0x4000].pack("n2 s>") * tuple_count)
-    variation_data = headers + points + (deltas * 2 * tuple_count)
-    gvar = gvar_table(glyphs.to_h { [_1, variation_data] }) + ("\x00".b * gvar_padding)
-    rebuilt_font(glyph_by_index: glyphs.to_h { [_1, big_glyph] }, gvar:, without: %w[HVAR])
+    headers + points + (deltas * 2 * tuple_count)
   end
 
   # One contour of point_count points a unit apart, in a few hundred bytes: repeated flags, one byte per coordinate.
