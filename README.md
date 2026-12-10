@@ -392,6 +392,7 @@ ORACLE_CANDIDATE=prawn bundle exec rake test                     # Prawn against
 FUZZ_SEED=42 FUZZ_CASES=500 bundle exec ruby -Itest test/fuzz_test.rb  # random documents, compared with Prawn
 INPUT_FUZZ_SEED=42 INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_test.rb  # corrupted images and fonts
 bundle exec rake bench                                           # writes docs/benchmarks.json
+bundle exec rake bench:combine                                   # Gamba.combine on 500 labels, without JIT and with YJIT
 ```
 
 `ruby -Itest script/fuzz_minimize.rb tmp/fuzz/documents/fuzz_0042.rb` shrinks a failing fuzz document. PDF/A
