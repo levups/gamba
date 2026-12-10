@@ -52,6 +52,12 @@ module Oracle
     Dir[File.join(ROOT, "corpus/cache/prawn-table/manual/table/*.rb")].sort.select { File.read(_1).include?("Example.generate(filename)") }
   end
 
+  # Prawn with prawn_switches of test/divergences.yml, going past the crash Gamba fixes on blocks still open at a page
+  # break too: a switch can move such a block onto another page, where Prawn would raise and Gamba draws on.
+  def self.render_switched_prawn(paths, directory, switches)
+    render("prawn", paths, directory, {"ORACLE_PAST_GRAPHIC_STATE_CRASH" => "1", **switches})
+  end
+
   def self.render(engine, paths, directory, environment = {})
     FileUtils.rm_rf(directory)
     settings = ENGINES.fetch(engine)
