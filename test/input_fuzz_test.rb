@@ -2,13 +2,15 @@
 
 require_relative "test_helper"
 require_relative "support/corrupt_inputs"
+require_relative "support/rexml_trees"
 require_relative "support/cmyk_profile"
 require "gamba/prawn"
+require "gamba/svg"
 require "timeout"
 require "open3"
 
-# Images, fonts, PDFs, ICC profiles and SVG stylesheets to draw or sign may come from users: corrupted ones must render or fail with an error Gamba names, never crash
-# inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
+# Images (with ICC profiles of their own), fonts, PDFs, ICC profiles, SVGs and SVG stylesheets to draw or sign may come from users: corrupted ones must render
+# or fail with an error Gamba names, never crash inside a parser, hang or exhaust memory. INPUT_FUZZ_SEED and INPUT_FUZZ_CASES choose them.
 class InputFuzzTest < Minitest::Test
   SEED = Integer(ENV.fetch("INPUT_FUZZ_SEED", "20261102"))
   CASES = Integer(ENV.fetch("INPUT_FUZZ_CASES", "200"))
@@ -23,6 +25,7 @@ class InputFuzzTest < Minitest::Test
   FIXTURE_FONTS = File.join(Oracle::ROOT, "test/fixtures/fonts")
   # Drawn at a position of its own, so that its variation tables are read.
   VARIABLE_FONT = File.join(FIXTURE_FONTS, "Inter-Variable-Subset.ttf")
+  FIXTURE_IMAGES = File.join(Oracle::ROOT, "test/fixtures/images")
   # What XML does not allow in a document, so that the stylesheet, not the SVG around it, is what fails.
   XML_FORBIDDEN = "\u0000-\u0008\u000B\u000C\u000E-\u001F"
   # Gamba.sign signs a corrupted PDF or refuses it, and an output intent takes a corrupted profile or refuses it:
@@ -63,7 +66,7 @@ class InputFuzzTest < Minitest::Test
     picker = Random.new(SEED)
     failures = []
     Dir.mktmpdir do |directory|
-      samples += pdf_samples(directory) + icc_samples(directory)
+      samples += pdf_samples(directory) + icc_samples(directory) + profiled_image_samples(directory)
       CASES.times do |index|
         sample = samples.sample(random: picker)
         path = File.join(directory, "case_#{index}#{"-variable" if sample == VARIABLE_FONT}#{File.extname(sample)}")
@@ -89,6 +92,26 @@ class InputFuzzTest < Minitest::Test
       stylesheet = corrupter.corrupt(stylesheets.sample(random: picker)).force_encoding(Encoding::UTF_8).scrub(" ").tr(XML_FORBIDDEN, " ")
       failure = attempt { draw_svg(stylesheet) }
       "case #{index}: #{failure}" if failure
+    end
+    assert_empty failures, "seed #{SEED}"
+  end
+
+  # prawn-svg's samples, corrupted: Prawn::SVG::XMLParser parses each as REXML does, and each draws or fails with
+  # InvalidSVGData.
+  def test_corrupted_svg_documents_parse_as_rexml_does_and_render_cleanly
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(SVG_DIRECTORY)
+
+    samples = Oracle.sample_svgs
+    corrupter = CorruptInputs.new(SEED)
+    picker = Random.new(SEED)
+    expected = EXPECTED_ERRORS + [Prawn::SVG::Document::InvalidSVGData]
+    failures = CASES.times.filter_map do |index|
+      sample = samples.sample(random: picker)
+      data = corrupter.corrupt(File.binread(sample))
+      next "case #{index} from #{File.basename(sample)}: parsed unlike REXML" unless RexmlTrees.outcome { REXML::Document.new(data) } == RexmlTrees.outcome { Prawn::SVG::XMLParser.parse(data) }
+
+      _, failure = outcome(refusals: [], expected:) { Prawn::Document.new { svg data, enable_file_requests_with_root: SVG_DIRECTORY }.render }
+      "case #{index} from #{File.basename(sample)}: #{failure}" if failure.is_a?(String)
     end
     assert_empty failures, "seed #{SEED}"
   end
@@ -312,6 +335,24 @@ class InputFuzzTest < Minitest::Test
     end
   end
 
+  # Small images carrying an ICC profile, so that most corruptions land in the profile: a CMYK JPEG with its profile
+  # over three APP2 segments, an RGB JPEG, and a PNG with an iCCP chunk.
+  def profiled_image_samples(directory)
+    cmyk = CmykProfile.bytes
+    srgb = Gamba::PdfA::SrgbProfile.bytes
+    app2 = ->(piece, number, count) { [0xFF, 0xE2, piece.bytesize + 16, "ICC_PROFILE", number, count].pack("CCn a12 CC") + piece }
+    jpeg = ->(name, segments) { File.binread(File.join(FIXTURE_IMAGES, name)).then { _1.byteslice(0, 2) + segments + _1.byteslice(2..) } }
+    third = (cmyk.bytesize / 3) + 1
+    chunk = ->(type, data) { [data.bytesize, type].pack("Na4") + data + [Zlib.crc32(type + data)].pack("N") }
+    png = "\x89PNG\r\n\x1A\n".b + chunk.call("IHDR", [2, 2, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
+      chunk.call("iCCP", "sRGB\x00\x00".b + Zlib::Deflate.deflate(srgb)) + chunk.call("IDAT", Zlib::Deflate.deflate("\x00\x7F\x7F\x7F\x7F\x7F\x7F".b * 2)) + chunk.call("IEND", "".b)
+    {
+      "profiled_cmyk.jpg" => jpeg.call("cmyk.jpg", Array.new(3) { app2.call(cmyk.byteslice(_1 * third, third), _1 + 1, 3) }.join),
+      "profiled_rgb.jpg" => jpeg.call("rgb.jpg", app2.call(srgb, 1, 1)),
+      "profiled.png" => png
+    }.map { |name, bytes| File.join(directory, name).tap { File.binwrite(_1, bytes) } }
+  end
+
   # Drawn, and a PDF also signed: each must succeed or fail cleanly.
   def unclean_failure(path)
     failure = attempt { draw(path) }
@@ -322,7 +363,8 @@ class InputFuzzTest < Minitest::Test
   def draw(path)
     return Prawn::Document.new(output_intent: path).render if path.end_with?(".icc")
 
-    Prawn::Document.new do
+    # Images keep their profiles: the same parsing as without, and the profiles' besides.
+    Prawn::Document.new(image_profiles: true) do
       if path.end_with?(".png", ".jpg")
         image path, width: 100
       elsif path.end_with?(".pdf")
