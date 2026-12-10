@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-require "pathname"
-require "tempfile"
-
 module Gamba
   module Prawn
     class Document
@@ -257,10 +254,14 @@ module Gamba
           pages_reference.data[:Count] += 1
         end
 
-        # The file's bytes; given a destination, anything answering write, the file written to it in pieces, each
-        # stream as soon as it is compressed, and the destination returned. A signed document is patched once whole,
-        # then written.
-        def render_document(destination = nil)
+        def render_document
+          output = render_output
+          output.is_a?(String) ? output : output.call
+        end
+
+        # The document finalized, and what writes it: a writer, whose call gives the file's bytes or writes them in
+        # pieces to an IO, or for a signed document, the file's bytes, patched once whole.
+        def render_output
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
             until page.stack.empty?
@@ -277,35 +278,7 @@ module Gamba
           signature = prepare_signature if @signing
           writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          return writer.call(destination) unless signature
-
-          signed = sign_written(writer.call)
-          destination ? destination.tap { _1.write(signed) } : signed
-        end
-
-        # The path a destination names, or nil for an IO: a String, a Pathname (which answers write too), or anything
-        # else answering to_path but not write. Every IO answers to_path from Ruby 3.2 ($stdout's is "<STDOUT>", a
-        # pipe's nil), and a Tempfile does too: those are written to, as anything answering write.
-        def file_name(destination)
-          return destination if destination.is_a?(String)
-
-          destination.to_path if destination.is_a?(Pathname) || (destination.respond_to?(:to_path) && !destination.respond_to?(:write))
-        end
-
-        # Writes into a new file next to path, renamed over it once complete, so that an error while writing leaves
-        # path as it was. Like File.binwrite, the file written follows a symbolic link, keeps an existing file's
-        # permissions, and a new one gets the umask's. Returns the size written.
-        def write_file(path)
-          path = File.realpath(path) if File.exist?(path)
-          mode = File.file?(path) ? File.stat(path).mode & 0o7777 : 0o666 & ~File.umask
-          Tempfile.create([".#{File.basename(path)}.", ".tmp"], File.dirname(path), mode: File::BINARY) do |file|
-            yield file
-            size = file.pos
-            file.close
-            File.chmod(mode, file.path)
-            File.rename(file.path, path)
-            size
-          end
+          signature ? sign_written(writer.call) : writer.prepare
         end
       end
     end

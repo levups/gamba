@@ -175,6 +175,70 @@ class StreamedOutputTest < Minitest::Test
     end
   end
 
+  # Every object is serialized before the first byte: a Rack stream gets an error, never the start of a PDF.
+  def test_an_object_that_cannot_be_written_leaves_an_io_untouched
+    {info: ->(document) { document.prawn.info[:Custom] = Object.new },
+     stream: ->(document) { document.prawn.ref!({Custom: Object.new}, +"bytes") }}.each do |kind, spoil|
+      document = Gamba.document { _1.text "Hello" }
+      spoil.call(document)
+      recorder = Recorder.new
+
+      assert_raises(PDF::Core::Errors::FailedObjectConversion, kind.to_s) { document.write(recorder) }
+      assert_empty recorder.pieces, kind
+    end
+  end
+
+  # Prawn's render_file goes through render, which a subclass may extend.
+  def test_render_file_and_write_go_through_a_render_of_a_subclass
+    subclass = Class.new(Prawn::Document) do
+      def render(*)
+        draw_text "Stamped", at: [0, 0]
+        super
+      end
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "stamped.pdf")
+      subclass.new { text "Hello" }.render_file(path)
+      recorder = Recorder.new
+      Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
+
+      assert_equal subclass.new { text "Hello" }.render, File.binread(path)
+      assert_equal subclass.new { text "Hello" }.render, recorder.bytes
+    end
+  end
+
+  # As in Prawn, render_file takes a File or a Tempfile for its path, and writes the whole file there.
+  def test_render_file_writes_to_the_path_of_a_file_it_is_given
+    Tempfile.create(["hello", ".pdf"]) do |tempfile|
+      size = Prawn::Document.new { text "Hello" }.render_file(tempfile)
+
+      assert_equal Prawn::Document.new { text "Hello" }.render, File.binread(tempfile.path)
+      assert_equal size, File.size(tempfile.path)
+    end
+  end
+
+  # A file is written in place, as File.binwrite does: a device, a link to a file yet to be created, a long name.
+  def test_a_file_name_is_written_in_place
+    hello = Gamba.document { |document| document.text "Hello" }.to_s
+    Dir.mktmpdir do |directory|
+      Gamba.document { |document| document.text "Hello" }.write(File::NULL)
+      target = File.join(directory, "target.pdf")
+      File.symlink(target, File.join(directory, "link.pdf"))
+      Gamba.document { |document| document.text "Hello" }.write(File.join(directory, "link.pdf"))
+      long = File.join(directory, "#{"a" * 240}.pdf")
+      Gamba.document { |document| document.text "Hello" }.write(long)
+
+      assert_equal hello, File.binread(target)
+      assert File.symlink?(File.join(directory, "link.pdf"))
+      assert_equal hello, File.binread(long)
+    end
+  end
+
+  def test_nil_is_no_destination
+    assert_raises(TypeError) { Gamba.document { |document| document.text "Hello" }.write(nil) }
+    assert_raises(TypeError) { Prawn::Document.new { text "Hello" }.render_file(nil) }
+  end
+
   private
 
   def report(**options)

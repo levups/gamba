@@ -27,7 +27,9 @@ module Gamba
           @info = info
           @version = [version, MINIMUM_VERSION].max
           @trailer = trailer
-          return unless encryption || identified
+          # document_digest serializes every object.
+          @serialized = encryption || identified
+          return unless @serialized
 
           file_identifier = PDF::Core::ByteString.new(document_digest(encryption&.identifier_secret))
           @trailer = trailer.merge(ID: [file_identifier, file_identifier])
@@ -43,45 +45,48 @@ module Gamba
 
         # Returns the file's bytes, or writes them in pieces to destination, anything answering write (a File, a socket,
         # a Rack stream), and returns it: each stream goes out as soon as it is compressed, and the file is never held
-        # whole in memory. Offsets are counted, since a pipe or a socket has no position.
+        # whole in memory. Offsets are counted, since a pipe or a socket has no position. Every object is serialized
+        # first (see prepare), so that one which cannot be leaves the destination as it was.
         def call(destination = nil)
+          prepare unless @location_by_identifier
           @destination = destination || StringIO.new(+"".b)
           @offset = 0
           emit("%PDF-#{version}\n".b << BINARY_MARKER)
-          location_by_identifier = {}
-
-          stream_objects, packed_objects = objects.partition(&:stream?)
-          stream_objects.each do |reference|
-            location_by_identifier[reference.identifier] = [1, @offset]
+          @stream_objects.each do |reference|
+            @location_by_identifier[reference.identifier] = [1, @offset]
             emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
           end
+          @loose.each do |identifier, bytes|
+            @location_by_identifier[identifier] = [1, @offset]
+            emit(bytes)
+          end
+          if @object_stream
+            @location_by_identifier[@object_stream_identifier] = [1, @offset]
+            emit_indirect_stream(@object_stream_identifier, *@object_stream)
+          end
 
+          cross_reference_identifier = @object_stream_identifier + 1
+          @location_by_identifier[cross_reference_identifier] = [1, @offset]
+          emit_cross_reference_stream(cross_reference_identifier, @location_by_identifier)
+          destination || @destination.string
+        end
+
+        # Serializes every object, the only step that can fail on a document's content, so that call can open its
+        # destination afterwards: an error then leaves a file as it was, and a Rack stream gets no start of a PDF.
+        # Returns the writer.
+        def prepare
+          @location_by_identifier = {}
+          @stream_objects, packed_objects = objects.partition(&:stream?)
           # 2026-11, macOS 27.2: Apple's PDFKit and Core Graphics (Preview, Safari, Quick Look) open no encrypted file
           # whose catalog is in an object stream.
-          if @encryption_key
-            packed_objects.delete(root)
-            location_by_identifier[root.identifier] = [1, @offset]
-            emit("#{root.identifier} 0 obj\n#{PDF::Core.serialize(encrypted_strings(root.data, root.identifier))}\nendobj\n")
-            location_by_identifier[@encryption_reference.identifier] = [1, @offset]
-            emit("#{@encryption_reference.identifier} 0 obj\n#{PDF::Core.serialize(@encryption_reference.data)}\nendobj\n")
-          end
-
-          @unpacked.each do |reference|
-            packed_objects.delete(reference)
-            location_by_identifier[reference.identifier] = [1, @offset]
-            emit("#{reference.identifier} 0 obj\n#{PDF::Core.serialize(unpacked_data(reference))}\nendobj\n")
-          end
-
-          object_stream_identifier = objects.size + (@encryption_reference ? 2 : 1)
-          unless packed_objects.empty?
-            location_by_identifier[object_stream_identifier] = [1, @offset]
-            emit_object_stream(object_stream_identifier, packed_objects, location_by_identifier)
-          end
-
-          cross_reference_identifier = object_stream_identifier + 1
-          location_by_identifier[cross_reference_identifier] = [1, @offset]
-          emit_cross_reference_stream(cross_reference_identifier, location_by_identifier)
-          destination || @destination.string
+          loose = @encryption_key ? {root => encrypted_strings(root.data, root.identifier), @encryption_reference => @encryption_reference.data} : {}
+          @unpacked.each { loose[_1] = unpacked_data(_1) }
+          packed_objects -= loose.keys
+          @loose = loose.map { |reference, data| [reference.identifier, "#{reference.identifier} 0 obj\n#{PDF::Core.serialize(data)}\nendobj\n"] }
+          @object_stream_identifier = objects.size + (@encryption_reference ? 2 : 1)
+          @object_stream = object_stream(@object_stream_identifier, packed_objects, @location_by_identifier) unless packed_objects.empty?
+          @stream_objects.each { PDF::Core.serialize(_1.data) } unless @serialized
+          self
         end
 
         private
@@ -146,7 +151,8 @@ module Gamba
           emit("\nendstream\nendobj\n")
         end
 
-        def emit_object_stream(identifier, references, location_by_identifier)
+        # The object stream's dictionary and contents, each reference located in it.
+        def object_stream(identifier, references, location_by_identifier)
           offsets = +""
           body = +""
           references.each_with_index do |reference, index|
@@ -154,8 +160,7 @@ module Gamba
             offsets << "#{reference.identifier} #{body.bytesize} "
             body << PDF::Core.serialize(reference.data) << "\n"
           end
-          dictionary = {Type: :ObjStm, N: references.size, First: offsets.bytesize}
-          emit_indirect_stream(identifier, dictionary, offsets << body)
+          [{Type: :ObjStm, N: references.size, First: offsets.bytesize}, offsets << body]
         end
 
         # Each row is one byte of type, then the offset or the object stream, then the generation or the index.
