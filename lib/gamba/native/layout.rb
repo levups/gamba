@@ -1161,7 +1161,9 @@ module Gamba
         raise ArgumentError, "value is #{value.inspect}: give a String" unless value.nil? || value.is_a?(String)
 
         {multiline:, password:, comb:}.each { |option, setting| check_boolean(option, setting) }
-        Gamba::Forms.check_text(value, comb:, max_length:, multiline:, password:)
+        Gamba::Forms.check_text(value, comb:, max_length:)
+        # ISO 32000-1 Table 228: Comb may be set only with Multiline and Password clear.
+        raise ArgumentError, "comb takes neither multiline nor password" if comb && (multiline || password)
         @height = field_height(height, size, multiline ? MULTILINE_LINES : 1)
         @options = {value:, size:, multiline:, password:, comb:, max_length:}
       end

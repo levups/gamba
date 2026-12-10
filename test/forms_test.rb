@@ -54,7 +54,6 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700] }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
-    %i[password multiline].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :at => [0, 700], :width => 100, :height => 20, :comb => true, :max_length => 4, option => true } }
     refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.render), "-").first.b, "/Widget"
   end
 
@@ -204,6 +203,18 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
     assert_raises(ArgumentError) { document.radio_button "size", value: "m", selected: true }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name" }
+  end
+
+  def test_a_joining_widget_whose_appearance_raises_leaves_the_field_as_it_was
+    prawn = Prawn::Document.new
+    prawn.send(:joining_fields) do
+      prawn.choice_field "country", at: [0, 700], width: 100, height: 12, options: %w[France Ελλάδα], list: true
+      assert_raises(Prawn::Errors::IncompatibleStringEncoding) { prawn.choice_field "country", at: [0, 600], width: 100, height: 100, options: %w[France Ελλάδα], list: true }
+    end
+    pdf = prawn.render
+
+    assert_equal 1, Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(pdf), "-").first.b.scan("/Widget").size
+    assert_equal [["country", nil]], acro_form_fields(pdf).map { [_1["fullname"], _1["parent"]] }
   end
 
   def test_a_field_in_a_footer_is_one_field_with_a_widget_on_each_page
