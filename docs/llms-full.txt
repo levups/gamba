@@ -530,7 +530,7 @@ Gamba has an API of its own, and answers to Prawn’s: installing it is swapping
 gem "gamba" # instead of prawn, prawn-table and prawn-svg
 ```
 
-Gamba needs Ruby 3.3 or later. It depends on `matrix` and `rexml`, which only its SVG support loads.
+Gamba needs Ruby 3.3 or later. It depends on `rexml` alone, which only its SVG support loads.
 
 `require "gamba"` loads Gamba alone, under its own names: `Gamba.document`, and Prawn's API as `Gamba::Prawn`. It defines no `Prawn` constant, so it loads next to the prawn gem.
 
