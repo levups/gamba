@@ -20,11 +20,13 @@ module Gamba
       MAXIMUM_COVERED_GLYPHS = 0x10000
       # The glyphs all the coverage tables a font's features read may name together, plus a few per byte of its
       # layout tables: a large font reads large tables, while a small crafted one pointing many lookups or subtables
-      # at one large coverage would otherwise take hours to read. The ceiling, about half a second of reading, is
+      # at one large coverage would otherwise take hours to read. The ceiling, a second or so of reading, is
       # above the 5.3 million glyphs DecoType Nastaleeq's 15 MB GPOS reads for kern.
       COVERED_GLYPHS_BUDGET = 0x100000
       COVERED_GLYPHS_PER_TABLE_BYTE = 4
       COVERED_GLYPHS_CEILING = 0x800000
+      # A range of a coverage or class definition reads as slowly as three glyphs, empty or not.
+      GLYPHS_PER_RANGE = 3
 
       # Each character's glyph, single substitutions applied: the font's own map without them.
       attr_reader :glyph_by_code
@@ -149,9 +151,11 @@ module Gamba
       def substituted_glyphs(glyph_by_code, final_by_glyph)
         return glyph_by_code if final_by_glyph.empty?
 
-        substituted = glyph_by_code.transform_values { |glyph| glyph.zero? ? glyph : in_font(final_by_glyph.fetch(glyph, glyph)) }
-        substituted.default = glyph_by_code.default
-        substituted.freeze
+        # Filled as text meets each code: a few bytes of cmap may map every code point, and each document builds this.
+        Hash.new do |substituted, code|
+          glyph = glyph_by_code[code]
+          substituted[code] = glyph.zero? ? glyph : in_font(final_by_glyph.fetch(glyph, glyph))
+        end
       end
 
       # A substitute past the font's last glyph draws .notdef.
@@ -334,8 +338,7 @@ module Gamba
           covered = ranges.sum { |first, last, _start_index| [last - first + 1, 0].max }
           raise Error, "Malformed font: a coverage table names #{covered} glyphs" if covered > MAXIMUM_COVERED_GLYPHS
 
-          # A range costs one glyph at least: a run of empty ranges (last before first) is read all the same.
-          spend(ranges.sum { |first, last, _start_index| [last - first + 1, 1].max })
+          spend(ranges.sum { |first, last, _start_index| [last - first + 1, GLYPHS_PER_RANGE].max })
 
           ranges.each_with_object({}) do |(first, last, start_index), index|
             (first..last).each { |glyph| index[glyph] = start_index + (glyph - first) }
@@ -359,7 +362,7 @@ module Gamba
         else
           count = table.unpack1("@#{offset + 2} n")
           ranges = table.unpack("@#{offset + 4} n#{count * 3}").each_slice(3).to_a
-          spend(ranges.sum { |first, last, _value| [last - first + 1, 1].max })
+          spend(ranges.sum { |first, last, _value| [last - first + 1, GLYPHS_PER_RANGE].max })
           ranges.each { |first, last, value| (first..last).each { classes[_1] = value } }
         end
         classes

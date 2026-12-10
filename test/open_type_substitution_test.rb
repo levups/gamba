@@ -88,7 +88,18 @@ class OpenTypeSubstitutionTest < Minitest::Test
     ]
     layout = layout_for(gsub({"smcp" => [0, 2], "onum" => [1]}, lookups), %i[smcp onum])
 
-    assert_equal({65 => 21, 66 => 12, 67 => 31, 68 => 4}, layout.glyph_by_code)
+    assert_equal [21, 12, 31, 4, 0], [65, 66, 67, 68, 69].map { layout.glyph_by_code[_1] }
+  end
+
+  # A few bytes of format 12 cmap map every code point: each document using the font holds only the codes it draws.
+  def test_a_cmap_of_every_code_point_is_not_copied
+    glyph_by_code = (0..0x10FFFF).to_h { [_1, 1] }
+    glyph_by_code.default = 0
+    font = FakeFont.new(gsub({"smcp" => [0]}, [[1, [single_format1(delta: 10, glyphs: [1])]]]), glyph_by_code.freeze, 40)
+    layout = Gamba::TrueType::OpenTypeLayout.new(font, %i[smcp])
+
+    assert_equal 11, layout.glyph_by_code[65]
+    assert_operator layout.glyph_by_code.size, :<, 100
   end
 
   def test_lookups_without_subtables_change_nothing
@@ -184,14 +195,26 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
   end
 
-  # 400 extension lookups sharing one subtable whose coverage lists 65,535 empty ranges.
-  def test_lookups_sharing_one_coverage_of_empty_ranges_raise_at_once
-    count = 400
+  # 20 extension lookups sharing one subtable whose coverage lists 65,535 empty ranges: a range reads as slowly as
+  # three glyphs, so 1.3 million ranges spend more than the 2.6 million glyphs this table's size allows.
+  def test_lookups_sharing_one_coverage_of_empty_ranges_raise
+    count = 20
     shared = [1, 6, 1, 2, 0xFFFF, *([1, 0, 0] * 0xFFFF)].pack("n*")
     lookups = Array.new(count) { |index| [7, [[1, 1, (16 * (count - index)) - 8].pack("n2 N")]] }
     table = gsub({"smcp" => [*0...count]}, lookups) + shared
 
-    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { layout_for(table, %i[smcp]) } }
+    assert_raises(Gamba::TrueType::Error) { layout_for(table, %i[smcp]) }
+  end
+
+  # 10 pair subtables sharing one class definition of 65,535 one-glyph ranges, read twice each.
+  def test_pair_subtables_sharing_one_class_definition_of_short_ranges_raise
+    count = 10
+    shared = [2, 0xFFFF, *Array.new(0xFFFF) { |glyph| [glyph, glyph, 1] }.flatten].pack("n*")
+    subtables = Array.new(count) { |index| [2, 18, 4, 0, 24 * (count - index), 24 * (count - index), 1, 1, 0, 1, 1, 1].pack("n*") }
+    font = FakeFont.new(gsub({"kern" => [0]}, [[2, subtables]]) + shared, {65 => 1}, 40)
+    def font.table(tag) = (gsub if tag == "GPOS")
+
+    assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::OpenTypeLayout.new(font, %i[kern]) }
   end
 
   def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
