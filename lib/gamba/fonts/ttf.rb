@@ -49,8 +49,11 @@ module Gamba
 
           @subset = Gamba::TrueType::Subset.new(@ttf)
           @cid_by_cluster = {}
-          @simple_subsets = Gamba::TrueType::SimpleSubsets.new(->(codes) { cmap[Array(codes).first] })
           @layout = Gamba::TrueType::OpenTypeLayout.new(@ttf, options[:features]) if options[:features]&.any?
+          # Single substitution features (tnum, smcp) change the glyph of a character, not the character each code
+          # stands for in the subset and its ToUnicode map.
+          @cmap = @layout ? @layout.glyph_by_code : @ttf.glyph_by_code
+          @simple_subsets = Gamba::TrueType::SimpleSubsets.new(->(codes) { cmap[Array(codes).first] })
           @width_by_code = {}
           @ascender = Integer(@ttf.ascent * scale_factor)
           @descender = Integer(@ttf.descent * scale_factor)
@@ -205,9 +208,7 @@ module Gamba
           Gamba::TrueType::File.open(@name)
         end
 
-        def cmap
-          @ttf.glyph_by_code
-        end
+        attr_reader :cmap
 
         def scale_factor
           @scale_factor ||= 1000.0 / @ttf.header.units_per_em

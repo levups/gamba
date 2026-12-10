@@ -19,7 +19,8 @@ class GuidePageTest < Minitest::Test
   RAISED = /^# ([A-Z]\w*(?:::[A-Z]\w*)+): (.+)$/
   FILES = {
     "Inter.ttf" => "fonts/DejaVuSans.ttf", "Inter-Regular.ttf" => "fonts/DejaVuSans.ttf",
-    "Inter-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "chart.png" => "images/dice.png"
+    "Inter-Bold.ttf" => "fonts/DejaVuSans-Bold.ttf", "DejaVuSans.ttf" => "fonts/DejaVuSans.ttf", "chart.png" => "images/dice.png",
+    "photo.jpg" => "images/pigs.jpg"
   }.freeze
   # Samples that need more than a Ruby process, keyed by their first line.
   NOT_RUN = {
