@@ -145,6 +145,19 @@ class FormsTest < Minitest::Test
     assert_equal ["name"], acro_form_fields(Gamba.combine([{pdf: bob, pages: [1]}])).map { _1["fullname"] }
   end
 
+  # Names are compared as they read, whatever their encoding, so that both fields can still be filled.
+  def test_combined_fields_named_alike_in_other_encodings_are_renamed
+    forms = ["Pr\xE9nom", "\xEF\xBB\xBFPr\xC3\xA9nom", "\xFE\xFF\x00P\x00r\x00\xE9\x00n\x00o\x00m"].map do |name|
+      Prawn::Document.new do
+        widget = text_field "name", at: [0, 700], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new(name.b)
+      end.render
+    end
+    filled = Gamba.fill(Gamba.combine(forms), "Prénom" => "alice", "Prénom_2" => "bob", "Prénom_3" => "carol")
+
+    assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob", "Prénom_3" => "u:carol"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
   private
 
   def order_form

@@ -678,6 +678,9 @@ class TaggingTest < Minitest::Test
     assert_nil titled.call({pdf: source.call, pages: [1, 1]})
     assert_nil titled.call(source.call(tree: {ClassMap: {Wide: {O: :Layout, Width: 400}}}))
     assert_nil titled.call(source.call(tree: {IDTree: {Names: [PDF::Core::LiteralString.new("TH_1"), {}]}}))
+    # An ID without an ID tree is not merged either: PDF/UA asks a Note's to be unique.
+    with_id = ->(element, _pdf) { [element.tap { _1.data[:ID] = PDF::Core::LiteralString.new("n1") }] }
+    assert_nil titled.call(source.call(:Note, kids: with_id))
     assert_nil titled.call(source.call(:H), source.call(:H1))
     # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
     assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))

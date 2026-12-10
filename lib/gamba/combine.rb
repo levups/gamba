@@ -148,9 +148,9 @@ module Gamba
     # The source's structure tree under one root shared by all sources, its elements in order after the earlier
     # sources'; each copied page and annotation gets a new key in the parent tree, and what sits on pages left out goes.
     # Whether the structure came over whole: every element kept, every parent tree key reached from a page or annotation
-    # copied (a form XObject's would point nowhere), no IDs or attribute classes, which are not merged, and no
-    # unnumbered headings, which PDF/UA forbids mixing with numbered ones or repeating under one root. nil for an
-    # untagged source.
+    # copied (a form XObject's would point nowhere), no element IDs, with an ID tree or without, or attribute classes,
+    # which are not merged, and no unnumbered headings, which PDF/UA forbids mixing with numbered ones or repeating under
+    # one root. nil for an untagged source.
     def copy_structure(reader, copies)
       tree_reference = reader.catalog[:StructTreeRoot]
       tree = reader.resolve(tree_reference)
@@ -177,7 +177,7 @@ module Gamba
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
-        !tree.key?(:ClassMap) && !structure_types(kept, [], 0).include?(:H)
+        !tree.key?(:ClassMap) && structure_elements(kept, [], 0).none? { _1.key?(:ID) || standard_type(_1[:S]) == :H }
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -273,18 +273,18 @@ module Gamba
       root.data[:Lang] = structure[:lang] if structure[:lang]
     end
 
-    # The standard structure types of elements and of those beneath them, once pruned.
-    def structure_types(elements, types, depth)
-      return types unless depth < MAX_NAME_TREE_DEPTH
+    # The dictionaries of elements and of those beneath them, once pruned.
+    def structure_elements(elements, found, depth)
+      return found unless depth < MAX_NAME_TREE_DEPTH
 
       elements.each do |element|
         data = value_of(element)
         next unless data.is_a?(Hash) && !content_reference?(data)
 
-        types << standard_type(data[:S])
-        structure_types(data[:K], types, depth + 1) if data[:K].is_a?(Array)
+        found << data
+        structure_elements(data[:K], found, depth + 1) if data[:K].is_a?(Array)
       end
-      types
+      found
     end
 
     # A structure type as a Symbol, a custom one read through the role map as the standard type it stands for.
@@ -420,6 +420,13 @@ module Gamba
       bytes.each_byte.map { PDF_DOC_ENCODING[_1] }.join
     end
 
+    # A field name or option whose UTF-16 or UTF-8 does not decode is read byte by byte, so that two such stay apart.
+    def decode_leniently(text)
+      decode(text)
+    rescue EncodingError
+      pdf_doc_encoded(text.b)
+    end
+
     # The source's fields whose widgets sit on the pages copied, after those of the sources before it; a top-level
     # field named like an earlier one is renamed name_2, name_3…, so that both keep their values.
     def copy_form(reader, copies)
@@ -452,14 +459,15 @@ module Gamba
       !data[:Kids].empty?
     end
 
+    # Names compare as they read, whatever their encoding; a new one is written as a text string, UTF-16 unless ASCII.
     def rename_field(field)
       data = value_of(field)
-      name = data[:T].to_s
+      name = decode_leniently(data[:T].to_s)
       candidate = name
       index = 1
       candidate = "#{name}_#{index += 1}" while @form[:names].key?(candidate)
       @form[:names][candidate] = true
-      data[:T] = PDF::Core::ByteString.new(candidate) unless candidate == name
+      data[:T] = candidate.ascii_only? ? PDF::Core::ByteString.new(candidate) : candidate unless candidate == name
     end
 
     def form_dictionary

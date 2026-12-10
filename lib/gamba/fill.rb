@@ -76,13 +76,6 @@ module Gamba
     def note_pdf_ua(_reader, _tagged)
     end
 
-    # A name or option whose UTF-16 or UTF-8 does not decode is read byte by byte, so that two such stay apart.
-    def decode_leniently(text)
-      decode(text)
-    rescue EncodingError
-      pdf_doc_encoded(text.b)
-    end
-
     def finish_catalog(root)
       @page_copies = @kids
       form = value_of(root.data[:AcroForm])
