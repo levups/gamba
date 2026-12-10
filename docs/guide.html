@@ -63,7 +63,7 @@
       <div class="prose">
 <pre><code class="language-ruby"><span class="c1"># Gemfile</span>
 <span class="n">gem</span> <span class="s2">"gamba"</span> <span class="c1"># instead of prawn, prawn-table and prawn-svg</span></code></pre>
-        <p>Gamba needs Ruby 3.3 or later. It depends on <code>matrix</code> and <code>rexml</code>, which only its SVG support loads.</p>
+        <p>Gamba needs Ruby 3.3 or later. It depends on <code>rexml</code> alone, which only its SVG support loads.</p>
         <p><code>require "gamba"</code> loads Gamba alone, under its own names: <code>Gamba.document</code>, and Prawn's API as <code>Gamba::Prawn</code>. It defines no <code>Prawn</code> constant, so it loads next to the prawn gem.</p>
         <p>For code written for Prawn, replace <code>prawn</code>, <code>prawn-table</code> and <code>prawn-svg</code> in the Gemfile with <code>gem "gamba", require: "gamba/prawn"</code>. <code>gamba/prawn</code> refuses to load next to the prawn gem, with a <code>LoadError</code> saying so, rather than mixing two engines in one process.</p>
       </div>
