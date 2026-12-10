@@ -23,7 +23,7 @@ module Gamba
     # RLM and ALM): they steer the algorithm, and are never drawn.
     FORMATTING_CHARACTERS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
     # White space at the start or end of a line, with the formatting characters among it, which stay.
-    LEADING_WHITE_SPACE = /\A[\t-\r \u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/
+    LEADING_WHITE_SPACE = /\A[\0\t-\r \u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/
     TRAILING_WHITE_SPACE = /[\0\t-\r \u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+\z/
     WHITE_SPACE = "\0\t-\r "
 
@@ -496,6 +496,8 @@ module Gamba
     # A paragraph resolved once, as UAX #9 asks before lines are broken, whose lines then take their levels in turn,
     # rule L1 applied to each.
     class ParagraphLines
+      SOFT_HYPHEN = 0xAD
+
       attr_reader :paragraph_level
 
       def initialize(string, paragraph_level)
@@ -509,11 +511,17 @@ module Gamba
 
       # The levels of the paragraph's next line, as Bidi.text_levels gives them. A line holds the paragraph's
       # characters in order, less some (the white space a line ends on, zero-width spaces, soft hyphens): nil when
-      # one of its characters is not found.
+      # one of its characters is not found. A soft hyphen the paragraph does not have there, which hyphenating the
+      # rest of it in the next box may add, takes the level before it.
       def next_line_levels(line)
         indices = []
         position = @offset
         line.each_codepoint do |code_point|
+          if code_point == SOFT_HYPHEN && @code_points[position] != SOFT_HYPHEN
+            indices << nil
+            next
+          end
+
           position += 1 while position < @code_points.size && @code_points[position] != code_point
           return nil if position == @code_points.size
 
@@ -521,7 +529,7 @@ module Gamba
           position += 1
         end
         @offset = position
-        levels = Bidi.reset_trailing_levels(indices.map { @levels[_1] }, indices.map { @classes[_1] }, @paragraph_level)
+        levels = Bidi.reset_trailing_levels(indices.map { @levels[_1] if _1 }, indices.map { _1 ? @classes[_1] : :BN }, @paragraph_level)
         previous = @paragraph_level
         levels.map! { |level| previous = level || previous }
       end

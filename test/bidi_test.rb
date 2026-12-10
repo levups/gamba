@@ -252,6 +252,23 @@ class BidiTest < Minitest::Test
     assert_equal ["fed cba", "ihg"], visual_lines(overridden, width: text_width("abc def") + 2)
   end
 
+  def test_a_soft_hyphen_the_paragraph_lacks_keeps_the_lines_after_it_in_place
+    lines = Gamba::Bidi::ParagraphLines.new("שלום hyphenation word", nil)
+    soft_hyphen = 0xAD.chr(Encoding::UTF_8)
+
+    assert_equal [1, 1, 1, 1, 1, 2, 2, 2], lines.next_line_levels("שלום hy#{soft_hyphen}")
+    assert_equal [2] * 14, lines.next_line_levels("phenation word")
+  end
+
+  def test_white_space_stripped_around_formatting_characters_is_strings_own
+    text = "\0\t\n\v\f\r abc\0\t\n\v\f\r "
+    stripped = text.dup
+    Gamba::Bidi.lstrip!(stripped)
+
+    assert_equal text.lstrip, stripped
+    assert_equal text.rstrip, Gamba::Bidi.rstrip(text)
+  end
+
   def test_a_paragraph_on_one_line_takes_the_levels_of_that_line
     alphabet = [0x5D0, 0x5D1, 0x627, 0x61, 0x62, 0x31, 0x663, 0x20, 0x28, 0x29, 0x2C, 0x2D, 0xAD, 0x200F, 0x202B, 0x202D, 0x202C, 0x2067, 0x2068, 0x2069]
       .map { _1.chr(Encoding::UTF_8) }
