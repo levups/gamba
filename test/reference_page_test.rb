@@ -71,6 +71,20 @@ class ReferencePageTest < Minitest::Test
     assert_match(/\A\h{10}\z/, ReferenceDocs::Example.new("logo", "", pdf, 1).digest)
   end
 
+  def test_the_resolution_images_are_drawn_at_is_in_the_digest
+    resolution = ReferenceDocs::RESOLUTION
+    digests = [resolution, resolution * 2].map do |drawn_at|
+      ReferenceDocs.send(:remove_const, :RESOLUTION)
+      ReferenceDocs.const_set(:RESOLUTION, drawn_at)
+      ReferenceDocs::Example.new("box", "", minimal_pdf, 1).digest
+    end
+
+    assert_equal 2, digests.uniq.size
+  ensure
+    ReferenceDocs.send(:remove_const, :RESOLUTION)
+    ReferenceDocs.const_set(:RESOLUTION, resolution)
+  end
+
   def test_numbers_side_by_side_keep_their_own_digest
     digests = ["12 3", "1 23"].map { ReferenceDocs::Example.new("box", "", minimal_pdf(media_box: "0 0 #{_1}"), 1).digest }
 

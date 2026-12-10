@@ -42,7 +42,8 @@ class ReferenceDocs
   Example = Struct.new(:id, :code, :pdf, :pages) do
     def digest
       @digest ||= begin
-        digest = Digest::SHA256.new << code.b
+        # The resolution too: drawn at another, every image gets a new name and is drawn again.
+        digest = Digest::SHA256.new << "#{RESOLUTION} " << code.b
         visited = {}
         reader.pages.first(pages).each { |_reference, page| feed(digest, page, visited) }
         catalog = reader.catalog
