@@ -25,7 +25,7 @@ module Gamba
       COVERED_GLYPHS_BUDGET = 0x100000
       COVERED_GLYPHS_PER_TABLE_BYTE = 4
       COVERED_GLYPHS_CEILING = 0x800000
-      # A range of a coverage or class definition reads as slowly as three glyphs, empty or not.
+      # A range of a coverage or class definition costs three glyphs on top of its own, empty or not.
       GLYPHS_PER_RANGE = 3
 
       # Each character's glyph, single substitutions applied: the font's own map without them.
@@ -338,7 +338,7 @@ module Gamba
           covered = ranges.sum { |first, last, _start_index| [last - first + 1, 0].max }
           raise Error, "Malformed font: a coverage table names #{covered} glyphs" if covered > MAXIMUM_COVERED_GLYPHS
 
-          spend(ranges.sum { |first, last, _start_index| [last - first + 1, GLYPHS_PER_RANGE].max })
+          spend(covered + (ranges.size * GLYPHS_PER_RANGE))
 
           ranges.each_with_object({}) do |(first, last, start_index), index|
             (first..last).each { |glyph| index[glyph] = start_index + (glyph - first) }
@@ -362,7 +362,7 @@ module Gamba
         else
           count = table.unpack1("@#{offset + 2} n")
           ranges = table.unpack("@#{offset + 4} n#{count * 3}").each_slice(3).to_a
-          spend(ranges.sum { |first, last, _value| [last - first + 1, GLYPHS_PER_RANGE].max })
+          spend(ranges.sum { |first, last, _value| [last - first + 1, 0].max } + (ranges.size * GLYPHS_PER_RANGE))
           ranges.each { |first, last, value| (first..last).each { classes[_1] = value } }
         end
         classes

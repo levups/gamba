@@ -206,6 +206,18 @@ class OpenTypeSubstitutionTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { layout_for(table, %i[smcp]) }
   end
 
+  # 20 extension lookups sharing one subtable whose coverage lists 21,845 ranges of three glyphs: a range costs its
+  # glyphs plus three, so 2.6 million spend more than the 1.6 million glyphs this table's size allows.
+  def test_lookups_sharing_one_coverage_of_three_glyph_ranges_raise
+    count = 20
+    ranges = 0xFFFF / 3
+    shared = [1, 6, 1, 2, ranges, *Array.new(ranges) { |range| [range * 3, (range * 3) + 2, range * 3] }.flatten].pack("n*")
+    lookups = Array.new(count) { |index| [7, [[1, 1, (16 * (count - index)) - 8].pack("n2 N")]] }
+    table = gsub({"smcp" => [*0...count]}, lookups) + shared
+
+    assert_raises(Gamba::TrueType::Error) { layout_for(table, %i[smcp]) }
+  end
+
   # 10 pair subtables sharing one class definition of 65,535 one-glyph ranges, read twice each.
   def test_pair_subtables_sharing_one_class_definition_of_short_ranges_raise
     count = 10
