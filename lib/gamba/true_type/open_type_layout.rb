@@ -36,6 +36,9 @@ module Gamba
         @features = features.map(&:to_s)
         table_bytes = ["GSUB", "GPOS"].sum { |tag| file.table(tag)&.bytesize.to_i }
         @covered_glyphs_left = [COVERED_GLYPHS_BUDGET + (COVERED_GLYPHS_PER_TABLE_BYTE * table_bytes), COVERED_GLYPHS_CEILING].min
+        @coverages_by_table = Hash.new { |by_table, table| by_table[table] = {} }.compare_by_identity
+        @class_definitions_by_table = Hash.new { |by_table, table| by_table[table] = {} }.compare_by_identity
+        @pair_sets_by_record_layout = Hash.new { |by_layout, layout| by_layout[layout] = {} }
         @glyph_by_code, @ligature_glyph_by_code, @substitute_by_ligature = read_single_substitutions
         @ligatures_by_first_glyph = read_ligatures
         @pair_lookups = read_pair_lookups
@@ -227,15 +230,16 @@ module Gamba
         record_size = 2 * (first_format.digits(2).count(1) + second_format.digits(2).count(1))
         case format
         when 1
-          set_offsets = table.unpack("@#{subtable + 10} n#{table.unpack1("@#{subtable + 8} n")}")
+          set_count = table.unpack1("@#{subtable + 8} n")
+          spend(set_count)
+          set_offsets = table.unpack("@#{subtable + 10} n#{set_count}")
+          pair_sets = @pair_sets_by_record_layout[[record_size, advance_position]]
           lambda do |left, right|
             index = coverage[left]
             next unless index
 
             set = subtable + set_offsets[index]
-            count = table.unpack1("@#{set} n")
-            record = (0...count).find { |candidate| table.unpack1("@#{set + 2 + (candidate * (record_size + 2))} n") == right }
-            record && table.unpack1("@#{set + 4 + (record * (record_size + 2)) + advance_position} s>")
+            (pair_sets[set] ||= pair_set(table, set, record_size, advance_position))[right]
           end
         when 2
           first_classes = class_definition(table, subtable + table.unpack1("@#{subtable + 8} n"))
@@ -248,6 +252,15 @@ module Gamba
             table.unpack1("@#{subtable + 16 + (record * record_size) + advance_position} s>").then { |adjustment| adjustment.zero? ? nil : adjustment }
           end
         end
+      end
+
+      # A pair set's advance adjustments by second glyph, read as text first meets its first glyph, and charged then,
+      # once: subtables sharing it share its index. The first record naming a glyph wins, as a scan of the set finds it.
+      def pair_set(table, set, record_size, advance_position)
+        count = table.unpack1("@#{set} n")
+        spend(count)
+        record = "n x#{advance_position} s> x#{record_size - advance_position - 2}"
+        table.unpack("@#{set + 2} #{record * count}").each_slice(2).reverse_each.to_h
       end
 
       # Subtables of the lookups a feature uses for the preferred script's default language, of the given type.
@@ -326,6 +339,10 @@ module Gamba
       end
 
       def coverage_index(table, offset)
+        shared(@coverages_by_table[table], offset) { read_coverage(table, offset) }
+      end
+
+      def read_coverage(table, offset)
         format, count = table.unpack("@#{offset} n2")
         values = table.unpack("@#{offset + 4} n#{(format == 1) ? count : count * 3}")
         raise Error, "Malformed font: a coverage table lies outside its table" if values.include?(nil)
@@ -353,6 +370,10 @@ module Gamba
       end
 
       def class_definition(table, offset)
+        shared(@class_definitions_by_table[table], offset) { read_class_definition(table, offset) }
+      end
+
+      def read_class_definition(table, offset)
         classes = Hash.new(0)
         format = table.unpack1("@#{offset} n")
         if format == 1
@@ -366,6 +387,20 @@ module Gamba
           ranges.each { |first, last, value| (first..last).each { classes[_1] = value } }
         end
         classes
+      end
+
+      # Subtables may share a coverage or class definition: it is read once, by its offset, and charged again at
+      # each use, as a lookup iterating a shared coverage costs as much as reading it again would.
+      def shared(read_by_offset, offset)
+        value, cost = read_by_offset[offset]
+        if cost
+          spend(cost)
+        else
+          glyphs_left = @covered_glyphs_left
+          value = yield
+          read_by_offset[offset] = [value, glyphs_left - @covered_glyphs_left]
+        end
+        value
       end
     end
   end
