@@ -297,11 +297,16 @@ module Gamba
         File.open(filename, "wb") { write_output(output, _1) }
       end
 
-      # What render_file and render_to write: the document finalized (see render_output), or render's bytes when a
-      # subclass, an extension or a plugin has its own render, which Prawn's render_file goes through. Kernel's method,
-      # since a subclass may have one of its own.
+      # What render_file and render_to write: the document finalized (see render_output), or what render writes when a
+      # subclass, an extension or a plugin has its own render, which Prawn's render_file goes through: into the file,
+      # whatever it returns, or what it returns when it writes nothing. Kernel's method, since a subclass may have one
+      # of its own.
       def file_output
-        return render unless Kernel.instance_method(:method).bind_call(self, :render).unbind == RENDER
+        unless Kernel.instance_method(:method).bind_call(self, :render).unbind == RENDER
+          buffer = StringIO.new(+"".b)
+          returned = render(buffer)
+          return (buffer.string.empty? && returned.is_a?(String)) ? returned : buffer.string
+        end
 
         run_repeaters
         render_output

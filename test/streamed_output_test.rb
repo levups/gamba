@@ -318,6 +318,26 @@ class StreamedOutputTest < Minitest::Test
     end
   end
 
+  # Prawn's render_file renders into the file, whatever render returns: a subclass's render may return something else.
+  def test_render_file_and_write_take_what_render_writes
+    subclass = Class.new(Prawn::Document) do
+      def render(*)
+        super
+        @rendered = true
+      end
+    end
+    expected = StringIO.new(+"".b).tap { |buffer| subclass.new { text "Hello" }.render(buffer) }.string
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      subclass.new { text "Hello" }.render_file(path)
+      recorder = Recorder.new
+      Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
+
+      assert_equal expected, File.binread(path)
+      assert_equal expected, recorder.bytes
+    end
+  end
+
   # As in Prawn, render_file takes a File or a Tempfile for its path, and writes the whole file there.
   def test_render_file_writes_to_the_path_of_a_file_it_is_given
     Tempfile.create(["hello", ".pdf"]) do |tempfile|
