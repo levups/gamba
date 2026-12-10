@@ -15,17 +15,20 @@ module Gamba
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
       pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts debug
-      output_intent
+      output_intent image_profiles
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
     DEFAULT_FONT_FEATURES = %i[liga kern].freeze
+    # Images keep the colours their ICC profile gives them, as browsers show them; image_profiles: false paints
+    # their values as device colour, as Prawn does.
+    DEFAULT_PRAWN_OPTIONS = {image_profiles: true}.freeze
 
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
       debug = options.delete(:debug)
-      @prawn = prawn || Prawn::Document.new(options)
+      @prawn = prawn || Prawn::Document.new(DEFAULT_PRAWN_OPTIONS.merge(options))
       Layout::DebugOverlay.attach(@prawn, debug)
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks

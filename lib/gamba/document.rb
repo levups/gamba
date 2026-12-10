@@ -23,7 +23,7 @@ module Gamba
       VALID_OPTIONS = %i[
         page_size page_layout margin left_margin right_margin top_margin bottom_margin skip_page_creation compress
         background info text_formatter print_scaling pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks
-        output_intent
+        output_intent image_profiles
       ].freeze
       # Room for crop marks beyond the bleed, and the gap that keeps them off it.
       CROP_MARK_SLUG = 18
@@ -67,6 +67,7 @@ module Gamba
         @bleed = options.fetch(:bleed, 0)
         raise ArgumentError, "bleed is #{@bleed.inspect}: give it in points, such as 9 (3 mm)" unless @bleed.is_a?(Numeric) && @bleed >= 0
         @crop_marks = options[:crop_marks] ? true : false
+        @image_profiles = options[:image_profiles] ? true : false
         @output_intent = Gamba::OutputIntent.from_option(options[:output_intent])
         if pdf_a?
           raise ArgumentError, "pdf_a writes its own sRGB output intent: a document takes pdf_a: or output_intent:, not both" if @output_intent
@@ -301,10 +302,11 @@ module Gamba
         tag_artifact { save_graphics_state { add_content("/CSAll CS 1 SCN 0.25 w 0 J\n#{paths.join("\n")}\nS") } }
       end
 
-      # The printing condition, its profile written once however many times the document renders.
+      # The printing condition, its profile written once however many times the document renders, and shared with the
+      # images that carry the same one.
       def finalize_output_intent
         min_version(@output_intent.pdf_version)
-        @output_intent_profile ||= ref!({N: @output_intent.components}, @output_intent.profile)
+        @output_intent_profile ||= icc_profile_stream(@output_intent.profile, @output_intent.components)
         @root.data[:OutputIntents] = [@output_intent.dictionary(@output_intent_profile)]
       end
 

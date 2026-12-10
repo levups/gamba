@@ -122,10 +122,10 @@ Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, head
 semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
-Ligatures and kerning from OpenType fonts, per font:
+Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per font:
 
 ```ruby
-font "Inter.ttf", features: %i[liga kern]
+font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
@@ -225,11 +225,12 @@ Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and si
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
-Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, and the
-press's ICC profile as output intent:
+Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, the
+press's ICC profile as output intent, and images that keep their own ICC profile:
 
 ```ruby
-Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc") do
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc",
+                    image_profiles: true) do
   fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
 end
 ```
@@ -491,7 +492,7 @@ The pages are the same; the bytes are not. Gamba writes at least PDF 1.5, with c
 
 What would move pixels away from Prawn’s stays off unless asked for:
 
-- OpenType ligatures and GPOS pair kerning, per font: `font "Inter.ttf", features: %i[liga kern]`;
+- OpenType ligatures, GPOS pair kerning and features that swap glyphs (tabular figures, small capitals), per font: `font "Inter.ttf", features: %i[liga kern tnum]`;
 - hyphenation, per call: `text "…", hyphenate: "en"`, or per table: `table data, cell_style: {hyphenate: "en"}`;
 - PDF/A-3b and Factur-X: `Prawn::Document.new(pdf_a: true)`, then `factur_x`.
 
@@ -863,7 +864,12 @@ font "Inter.ttf", features: %i[liga kern]
 font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga kern]}})
 ```
 
-`liga` applies the font’s standard ligatures (GSUB); `kern` applies its GPOS pair kerning.
+`liga` applies the font’s standard ligatures (GSUB); `kern` applies its GPOS pair kerning. Any other tag applies a feature that swaps one glyph for another (GSUB single substitution), where the font has it: `tnum` for tabular figures, all as wide, that line up in a column of numbers; `onum` and `lnum` for old-style and lining figures; `smcp` for small capitals from lowercase letters, `c2sc` from capitals; `zero`, `case`, `ss01` to `ss20`. Several apply in the order of the font’s lookups, ligatures included. A feature the font lacks changes nothing, nor does one that does more than swap glyphs, such as `frac`. Text copied or extracted from the page gives back the characters typed, with one limit in fonts with CFF outlines (`.otf`), whose glyphs stand for one character each: where a feature draws two characters with one glyph, such as `c2sc` giving `M` the small capital of `m`, or `sups` giving `0` the glyph of `⁰`, both extract as the first one the document drew. TrueType fonts give each back. Register a second family for the same file when only some texts need a feature, such as the figures of a table; in Gamba’s own API, whose fonts take `liga` and `kern` unless told otherwise, `document.register_font "Inter Tabular", normal: "Inter.ttf", features: %i[liga kern tnum]`:
+
+```ruby
+font_families.update("Inter Tabular" => {normal: {file: "Inter.ttf", features: %i[tnum]}})
+font("Inter Tabular") { text "1,024.50" }
+```
 
 #### Hyphenation
 
@@ -1056,6 +1062,14 @@ end
 
 ```ruby
 Gamba.document(output_intent: {profile: "PSOcoated_v3.icc", identifier: "FOGRA51", registry: "http://www.color.org"})
+```
+
+An image may carry an ICC profile of its own, in a JPEG’s APP2 segments or a PNG’s iCCP chunk: a CMYK photo separated for a given press, an RGB one in Adobe RGB or Display P3. With `image_profiles: true`, each image keeps it as its ICCBased colour space, so that proofs and presses convert its colours as its maker meant instead of reading its values as device colour; a profile several images share is embedded once. Gamba’s own API keeps profiles unless told `image_profiles: false`; the Prawn API paints device colour unless told, as Prawn does. A profile a reader could not use (cut short, without the tags that convert its colours, for another colour space than the image’s, an abstract or device link profile, a version after ICC 4.2) is ignored, and the image painted in device colour. Under PDF/A, a CMYK JPEG that keeps its profile is accepted.
+
+```ruby
+Prawn::Document.new(image_profiles: true) do
+  image "photo.jpg", width: 200 # its ICC profile kept, when it has one
+end
 ```
 
 #### Invoices as data
@@ -1443,7 +1457,7 @@ A document written with Gamba’s own API. The block receives the document, so y
 
 Options
 
-`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `output_intent`
+`page_size` `page_layout` `margin` `left_margin` `right_margin` `top_margin` `bottom_margin` `background` `info` `print_scaling` `pdf_a` `pdf` `lang` `background_pdf` `background_pdf_page` `watermark` `bleed` `crop_marks` `fallback_fonts` `debug` `output_intent` `image_profiles`
 
 ```ruby
 Gamba.document(page_size: [360, 90], margin: 18) do |document|
@@ -1455,7 +1469,7 @@ end
 
 `write` renders the document into a path or an IO; `to_s` returns the bytes of the PDF. [More in the guide](https://levups.github.io/gamba/guide.html#output).
 
-#### `pdf.gamba { |document| … }`
+#### `pdf.gamba(debug: …) { |document| … }`
 
 In a Prawn document, a block of the native API at the cursor: the block receives a `Gamba::Document` drawing on this one, and the cursor is left below what it drew. [More in the guide](https://levups.github.io/gamba/guide.html#from-prawn).
 
