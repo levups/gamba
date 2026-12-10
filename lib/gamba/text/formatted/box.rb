@@ -285,7 +285,8 @@ module Gamba
             font_glyph_pairs = []
             @document.save_font do
               hash[:text].each_char do |character|
-                font_glyph_pairs << [font_for_glyph(character, fragment_font, fallback_fonts.dup, fragment_font_options), character]
+                font = formatting_character_font(font_glyph_pairs.last&.first, [fragment_font, *@fallback_fonts], fragment_font_options) if @direction == :auto && Bidi::FORMATTING_CHARACTERS.match?(character)
+                font_glyph_pairs << [font || font_for_glyph(character, fragment_font, fallback_fonts.dup, fragment_font_options), character]
               end
             end
             font_glyph_pairs.each { |pair| pair[0] = nil if pair[0] == original_font } if hash[:font].nil?
@@ -303,6 +304,15 @@ module Gamba
               end
             end
             fragments
+          end
+
+          # With direction: :auto, a directional formatting character steers the order and is never drawn: any
+          # Unicode font holds it, the one before it first. A built-in font cannot encode it.
+          def formatting_character_font(previous, fonts, options)
+            [previous, *fonts].compact.find do |font|
+              @document.font(font, options)
+              @document.font.unicode?
+            end
           end
 
           def font_for_glyph(character, current_font, fallback_fonts, current_font_options = {})

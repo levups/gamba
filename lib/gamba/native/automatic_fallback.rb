@@ -231,8 +231,13 @@ module Gamba
           end
           return hyphen_font if hyphen_font
         end
-        # With direction: :auto, the box reads the directional formatting characters, then draws without them.
-        return previous || OWN if @direction == :auto && Bidi.without_formatting_characters(cluster).empty?
+        # With direction: :auto, the box reads the directional formatting characters, then draws without them: any
+        # Unicode font holds them, the one before them first. A built-in font cannot encode them.
+        if @direction == :auto && Bidi.without_formatting_characters(cluster).empty?
+          return [previous || OWN, OWN, *fallback_faces(face)].find do |font|
+            ((font == OWN) ? own_font : @document.font(font[0], style: font[1])).unicode?
+          end || DROPPED
+        end
 
         candidates = (previous.nil? || previous == OWN) ? [OWN] : [previous, OWN]
         candidates.find do |font|

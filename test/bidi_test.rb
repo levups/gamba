@@ -385,6 +385,29 @@ class BidiTest < Minitest::Test
     assert_equal "abc def", visual([{text: "abc \u2066def\u2069", direction: :ltr}])
   end
 
+  def test_formatting_characters_after_text_in_a_built_in_font_steer_the_order
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    ["Hello \u200F\u05e9\u05dc\u05d5\u05dd world", "Hello \u2067\u05e9\u05dc\u05d5\u05dd\u2069 world"].each do |text|
+      native = recorded_lines do
+        Gamba.document(page_size: [400, 200], margin: 20) do |document|
+          document.register_font "DejaVu", normal: FONT
+          document.fallback_fonts "DejaVu"
+          document.prawn.text_direction :auto
+          document.text text
+        end.to_s
+      end
+      prawn = recorded_lines do
+        pdf = Prawn::Document.new
+        pdf.font_families.update("DejaVu" => {normal: FONT})
+        pdf.fallback_fonts ["DejaVu"]
+        pdf.text text, direction: :auto
+      end
+
+      [native, prawn].each { |lines| assert_equal ["Hello \u05dd\u05d5\u05dc\u05e9 world"], lines.map { _1[1].encode(Encoding::UTF_8) }, text.inspect }
+    end
+  end
+
   def test_indented_paragraphs_mixing_encodings_render
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
