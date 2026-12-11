@@ -14,6 +14,8 @@ module Gamba
     # What a structure element says of all its content (ISO 32000-1 table 323): title, alternate description,
     # replacement text, expansion of an abbreviation.
     REPLACEMENT_TEXT_KEYS = %i[T Alt ActualText E].freeze
+    # The entry of each form action listing the fields it acts on (ISO 32000-1 tables 237, 238, 239).
+    FIELD_ACTION_TARGETS = {"Hide" => :T, "SubmitForm" => :Fields, "ResetForm" => :Fields}.freeze
     # Outline items and name tree nodes followed, at most: real files hold far fewer, crafted ones loop.
     MAX_OUTLINE_ITEMS = 100_000
     MAX_NAME_TREE_DEPTH = 64
@@ -685,8 +687,32 @@ module Gamba
           elsif (action = dictionary[:A]).is_a?(Hash) && action[:S] == GO_TO && named?(action[:D])
             dictionary[:A] = action.merge(D: copied_destination(action[:D]))
           end
+          if dictionary.key?(:A)
+            action = acting_on_fields_kept(dictionary[:A])
+            action ? dictionary[:A] = action : dictionary.delete(:A)
+          end
+          triggers = value_of(dictionary[:AA])
+          triggers.transform_values! { acting_on_fields_kept(_1) }.compact! if triggers.is_a?(Hash)
         end
       end
+    end
+
+    # A form action without the fields of pages left out, its targets: nil when it named only those, as a reset or a
+    # submission naming no field acts on every field (ISO 32000-1 §12.7.5.2, §12.7.5.3).
+    def acting_on_fields_kept(action)
+      data = value_of(action)
+      return action unless data.is_a?(Hash)
+
+      type = data[:S]
+      key = FIELD_ACTION_TARGETS[type.respond_to?(:value) ? type.value : type.to_s]
+      return action unless key && data.key?(key)
+
+      targets = value_of(data[key])
+      kept = Array(targets).compact
+      return nil if kept.empty?
+
+      data[key] = kept if targets.is_a?(Array)
+      action
     end
 
     def named?(destination)
@@ -742,12 +768,21 @@ module Gamba
       @outline_visited = {}
       items = outlines.is_a?(Hash) ? outline_items(outlines[:First], 0) : []
       @copier.finish
+      keep_field_actions(items)
       if title
         @outline_items << {Title: PDF::Core::ByteString.new(title.encode(Encoding::UTF_16BE).prepend("\uFEFF".encode(Encoding::UTF_16BE)).b), Dest: first_page && [first_page, :Fit], children: items}
       else
         @outline_items.concat(items)
       end
       !items.empty?
+    end
+
+    # Bookmarks' actions, once copied, as acting_on_fields_kept leaves them.
+    def keep_field_actions(items)
+      items.each do |item|
+        item[:A] = acting_on_fields_kept(item[:A]) if item.key?(:A)
+        keep_field_actions(item[:children])
+      end
     end
 
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
