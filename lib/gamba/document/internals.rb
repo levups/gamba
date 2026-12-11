@@ -264,13 +264,13 @@ module Gamba
         end
 
         def render_document
-          output = render_output
+          output = gamba_render_output
           output.is_a?(String) ? output : output.call
         end
 
         # The document finalized, and what writes it: a writer, whose call gives the file's bytes or writes them in
         # pieces to an IO, or for a signed document, the file's bytes, patched once whole.
-        def render_output
+        def gamba_render_output
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
             close_graphics_states

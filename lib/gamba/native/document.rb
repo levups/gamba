@@ -146,9 +146,9 @@ module Gamba
       if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !(Gamba::Prawn::Document === prawn) # rubocop:disable Style/CaseEquality -- a forwarder may answer is_a? for its document
         destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
       elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || !destination.respond_to?(:to_path))
-        prawn.__send__(:render_to, destination)
+        prawn.__send__(:gamba_render_to, destination)
       else
-        prawn.__send__(:render_to_file, destination)
+        prawn.__send__(:gamba_render_to_file, destination)
       end
       self
     end

@@ -179,13 +179,24 @@ module Gamba
 
       def render(*arguments)
         output = arguments.first
-        run_repeaters
+        gamba_run_repeaters
         pdf = render_document
-        output << pdf if output.respond_to?(:<<)
+        if @gamba_render_output&.equal?(output) && output.size.zero?
+          # The StringIO render_file gives a patched render takes the PDF as its string, as Prawn's renderer returns
+          # its output's: held once, not copied.
+          output.string = pdf
+          output.seek(0, IO::SEEK_END)
+        elsif output.respond_to?(:<<)
+          output << pdf
+        end
         pdf
       end
       # Patched by a subclass, an extension or a plugin, render is what render_file writes.
       RENDER = instance_method(:render)
+      # The parameters of a patched render that take the output Prawn's render_file gives it: one it requires, or any
+      # it forwards (*, ...). An optional one may be an option of its own: render_file then calls render as to_s does.
+      OUTPUT_PARAMETER_TYPES = %i[req rest].freeze
+      private_constant :OUTPUT_PARAMETER_TYPES
 
       def svg(data, options = {}, &)
         require "gamba/svg"
@@ -196,7 +207,7 @@ module Gamba
       # document is final and every object serialized, so that an object which cannot be written leaves it as it was;
       # an interruption while writing leaves it partial, as in Prawn. Returns the size written.
       def render_file(filename)
-        render_to_file(filename)
+        gamba_render_to_file(filename)
       end
 
       # Gamba's own API on this document, from the cursor where it stands: gamba { |document| document.text "…" }.
@@ -283,42 +294,50 @@ module Gamba
 
       # Gamba::Document#write to an IO, anything answering write: render_file's pieces, written to it, then flushed. The
       # last pieces are small, and would otherwise wait in the IO's buffer, where a reader of its path cannot see them.
-      def render_to(io)
-        write_output(file_output, io)
+      def gamba_render_to(io)
+        gamba_write_output(gamba_file_output, io)
         io.flush if io.respond_to?(:flush)
         io
       end
 
       # render_file, and Gamba::Document#write to a file name, which a render_file of a subclass does not change. A
       # descriptor is no name: File.open would write it, then close it behind its IO.
-      def render_to_file(filename)
+      def gamba_render_to_file(filename)
         filename = File.path(filename)
-        output = file_output
-        File.open(filename, "wb") { write_output(output, _1) }
+        output = gamba_file_output
+        File.open(filename, "wb") { gamba_write_output(output, _1) }
       end
 
-      # What render_file and render_to write: the document finalized (see render_output), or what render writes when a
-      # subclass, an extension or a plugin has its own render, which Prawn's render_file goes through: into the file,
-      # whatever it returns, or what it returns when it writes nothing. Kernel's method, since a subclass may have one
-      # of its own.
-      def file_output
-        unless Kernel.instance_method(:method).bind_call(self, :render).unbind == RENDER
-          buffer = StringIO.new(+"".b)
-          returned = render(buffer)
-          return (buffer.string.empty? && returned.is_a?(String)) ? returned : buffer.string
+      # What render_file and gamba_render_to write: the document finalized (see gamba_render_output), or, when a
+      # subclass, an extension or a plugin has its own render, what that render gives: the PDF it returns, processed or
+      # not, as File.binwrite of render wrote and to_s gives; else what it wrote to its output, as Prawn's render_file
+      # writes; never an empty file. Kernel's method, since a subclass may have one of its own.
+      def gamba_file_output
+        render_method = Kernel.instance_method(:method).bind_call(self, :render)
+        unless render_method.unbind == RENDER
+          output = @gamba_render_output = StringIO.new(+"".b)
+          begin
+            returned = (render_method.parameters.any? { |type, _| OUTPUT_PARAMETER_TYPES.include?(type) }) ? render(output) : render
+          ensure
+            @gamba_render_output = nil
+          end
+          return returned if returned.is_a?(String) && returned.byteslice(0, 5) == "%PDF-"
+          raise TypeError, "render returned #{returned.class} and wrote nothing: render_file has no PDF to write" if output.size.zero?
+
+          return output.string
         end
 
-        run_repeaters
-        render_output
+        gamba_run_repeaters
+        gamba_render_output
       end
 
       # Returns the size written: a pipe has no position.
-      def write_output(output, io)
+      def gamba_write_output(output, io)
         output.is_a?(String) ? io.write(output) : output.call(io)
       end
 
       # What render does before writing: the watermark's stamps, the repeaters on every page, and the debug overlay.
-      def run_repeaters
+      def gamba_run_repeaters
         @gamba_watermark&.fill_stamps(self)
         (1..page_count).each do |page_number|
           go_to_page(page_number)

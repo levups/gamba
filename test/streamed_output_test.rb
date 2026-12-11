@@ -343,6 +343,125 @@ class StreamedOutputTest < Minitest::Test
     end
   end
 
+  # A render taking no output, or post-processing what it returns, is what render_file and write write, as File.binwrite
+  # of render did; Prawn's render_file would raise on the first and drop the processing of the second.
+  def test_render_file_and_write_take_what_render_returns
+    zero = Class.new(Prawn::Document) do
+      def render
+        draw_text "Stamped", at: [0, 0]
+        super
+      end
+    end
+    processed = Class.new(Prawn::Document) { def render(*) = super + "% processed\n" }
+    [zero, processed].each do |subclass|
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "hello.pdf")
+        subclass.new { text "Hello" }.render_file(path)
+        recorder = Recorder.new
+        Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
+
+        assert_equal subclass.new { text "Hello" }.render, File.binread(path)
+        assert_equal subclass.new { text "Hello" }.render, recorder.bytes
+      end
+    end
+  end
+
+  # An optional argument of a render is its own option, never the output: render_file and write call it as to_s does.
+  def test_render_file_and_write_leave_an_option_of_render_alone
+    subclass = Class.new(Prawn::Document) do
+      def render(options = {})
+        draw_text "Stamped", at: [0, 0] if options.fetch(:stamp, false)
+        super()
+      end
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      subclass.new { text "Hello" }.render_file(path)
+      recorder = Recorder.new
+      Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
+
+      assert_equal subclass.new { text "Hello" }.render, File.binread(path)
+      assert_equal subclass.new { text "Hello" }.render, recorder.bytes
+    end
+  end
+
+  # A render returning a String that is no PDF, a message in UTF-8, has what it wrote written, as Prawn's render_file.
+  def test_render_file_and_write_take_what_render_writes_when_it_returns_a_message
+    subclass = Class.new(Prawn::Document) do
+      def render(*)
+        super
+        "Rapport généré"
+      end
+    end
+    expected = StringIO.new(+"".b).tap { |buffer| subclass.new { text "Hello" }.render(buffer) }.string
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      subclass.new { text "Hello" }.render_file(path)
+      recorder = Recorder.new
+      Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
+
+      assert_equal expected, File.binread(path)
+      assert_equal expected, recorder.bytes
+    end
+  end
+
+  # The output a patched render is given is a StringIO in every way: its position, putc and string are those of the
+  # document written to it.
+  def test_a_patched_render_writes_to_a_whole_string_io
+    subclass = Class.new(Prawn::Document) do
+      def render(*arguments)
+        output = arguments.first || StringIO.new(+"".b)
+        super(output)
+        output << "% appended at #{output.pos}\n"
+        output.putc "X"
+        true
+      end
+    end
+    expected = StringIO.new(+"".b).tap { |buffer| subclass.new { text "Hello" }.render(buffer) }.string
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      subclass.new { text "Hello" }.render_file(path)
+      recorder = Recorder.new
+      Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
+
+      assert_match(/% appended at [1-9]\d*\nX\z/, expected)
+      assert_equal expected, File.binread(path)
+      assert_equal expected, recorder.bytes
+    end
+  end
+
+  # A render that neither returns a PDF nor writes one to its output raises, and leaves the file as it was.
+  def test_a_render_giving_no_pdf_raises
+    subclass = Class.new(Prawn::Document) do
+      def render(output = nil)
+        super
+        true
+      end
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      File.binwrite(path, "before")
+
+      assert_raises(TypeError) { subclass.new { text "Hello" }.render_file(path) }
+      assert_raises(TypeError) { Gamba::Document.new(subclass.new { text "Hello" }).write(path) }
+      assert_equal "before", File.binread(path)
+    end
+  end
+
+  # A subclass's methods of its own do not replace what render_file does: its repeaters are drawn.
+  def test_render_file_draws_repeaters_whatever_methods_a_subclass_has
+    subclass = Class.new(Prawn::Document) do
+      def run_repeaters = nil
+      def file_output = "report.pdf"
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      subclass.new { repeat(:all) { draw_text "Header", at: [0, 700] } and text "Hello" }.render_file(path)
+
+      assert_equal Prawn::Document.new { repeat(:all) { draw_text "Header", at: [0, 700] } and text "Hello" }.render, File.binread(path)
+    end
+  end
+
   # As in Prawn, render_file takes a File or a Tempfile for its path, and writes the whole file there.
   def test_render_file_writes_to_the_path_of_a_file_it_is_given
     Tempfile.create(["hello", ".pdf"]) do |tempfile|
