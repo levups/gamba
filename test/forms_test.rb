@@ -381,10 +381,10 @@ class FormsTest < Minitest::Test
 
   def test_fill_never_stores_a_password
     form = Prawn::Document.new { text_field "pin", at: [0, 700], width: 100, height: 20, password: true }.render
-    filled = Gamba.fill(form, "pin" => "1234")
+    filled = Gamba.fill(form, "pin" => "s3cret")
 
     assert_nil acro_form_fields(filled).first["value"]
-    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b, "1234"
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b, "s3cret"
   end
 
   def test_a_native_field_left_no_width_in_its_row_cannot_fit
