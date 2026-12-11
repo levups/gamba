@@ -59,6 +59,22 @@ class HostileInputTest < Minitest::Test
     GC.enable
   end
 
+  # Groups that do not overlap, listed from the last code down, cost what they cost listed in order.
+  def test_format_12_groups_listed_backwards_cost_what_they_cost_in_order
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    groups = Array.new(100_000) { |index| [index * 2, index * 2, 1] }
+    allocated = [groups, groups.reverse].map do |listed|
+      input = font_with_table("cmap", [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 16 + (listed.size * 12), 0, listed.size].pack("n2N3") + listed.flatten.pack("N*"))
+      before = GC.stat(:total_allocated_objects)
+      font = Gamba::TrueType::File.new(input)
+      assert_equal [1, 0, 1], font.glyph_by_code.values_at(0, 1, 2)
+      GC.stat(:total_allocated_objects) - before
+    end
+
+    assert_operator allocated.last, :<, allocated.first * 1.5
+  end
+
   # 100,000 one-code groups and 200,000 that end before they start: a parsed font keeps a few words per group mapped.
   def test_a_format_12_cmap_of_many_groups_keeps_little_past_its_bytes
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
@@ -324,11 +340,12 @@ class HostileInputTest < Minitest::Test
   end
 
   # What the block returns, and the bytes still held once it has run: what a cached parse keeps.
-  # Build the input before: Ruby scans the stack conservatively, so a temporary made within the block may count as kept. A font shares its input's bytes.
+  # Ruby scans stacks conservatively, so a temporary left on one may count as kept: the input is built before, the
+  # block runs on a thread of its own whose stack is gone by the time it is measured. A font shares its input's bytes.
   def retained_after
     GC.start
     before = ObjectSpace.memsize_of_all
-    kept = yield
+    kept = Thread.new { yield }.value
     GC.start
     [kept, ObjectSpace.memsize_of_all - before]
   end

@@ -15,8 +15,10 @@ module Gamba
         @glyph_count = glyph_count
         @glyph_for = glyph_for
         ranges = ranges.reject { |first, last| last < first }
-        disjoint = ranges.each_cons(2).all? { |(_, last, _), (first, _, _)| last < first }
-        @firsts, @lasts, @values = (disjoint ? ranges : painted(ranges)).transpose.then { _1.empty? ? [[], [], []] : _1 }
+        # Ranges that do not overlap map the same codes in any order; overlapping ones need theirs to tell which wins.
+        sorted = ranges.sort_by(&:first)
+        disjoint = sorted.each_cons(2).all? { |(_, last, _), (first, _, _)| last < first }
+        @firsts, @lasts, @values = (disjoint ? sorted : painted(ranges)).transpose.then { _1.empty? ? [[], [], []] : _1 }
       end
 
       # The glyph of each code, looked up when text first asks for it.
@@ -44,7 +46,7 @@ module Gamba
 
       private
 
-      # Overlapping or unsorted ranges, as only crafted fonts have them, cut at every bound into runs of codes, each
+      # Overlapping ranges, as only crafted fonts have them, cut at every bound into runs of codes, each
       # given to the last range covering it. Painting them costs at most the codes they cover, which
       # File::MAXIMUM_CMAP_CODES bounds.
       def painted(ranges)
