@@ -57,6 +57,10 @@ class SignaturesTest < Minitest::Test
       ["Gamba::Document", :instance, :row] => layout::Row::OPTIONS,
       ["Gamba::Document", :instance, :grid] => layout::Grid::OPTIONS,
       ["Gamba::Document", :instance, :columns] => layout::Columns::OPTIONS,
+      ["Gamba::Document", :instance, :text_field] => layout::TextField::OPTIONS,
+      ["Gamba::Document", :instance, :choice_field] => [:options, *layout::ChoiceField::OPTIONS],
+      ["Gamba::Document", :instance, :check_box] => layout::CheckBox::OPTIONS,
+      ["Gamba::Document", :instance, :radio_button] => [:value, *layout::RadioButton::OPTIONS],
       ["Gamba::Layout::Canvas", :instance, :line] => layout::Canvas::STROKE_OPTIONS,
       ["Gamba::Layout::Canvas", :instance, :rectangle] => layout::Canvas::STROKE_OPTIONS
     }.each do |(class_name, kind, method_name), accepted|

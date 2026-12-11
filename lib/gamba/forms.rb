@@ -12,8 +12,12 @@ module Gamba
     COMB = 1 << 24
     NO_TOGGLE_TO_OFF = 1 << 14
     RADIO = 1 << 15
+    RADIOS_IN_UNISON = 1 << 25
     COMBO = 1 << 17
     EDIT = 1 << 18
+    # What a field holds for all its widgets; the rest of a field written with its widget in one dictionary is the
+    # widget's (ISO 32000-1 §12.7.3.1).
+    FIELD_KEYS = %i[FT Ff T V MaxLen Opt].freeze
     # Annotation flag 3, Print.
     PRINT = 4
     PADDING = 2
@@ -24,17 +28,31 @@ module Gamba
     CHECK = "4"
     BULLET = "l"
 
+    # Checks shared with the native layout's fields (Gamba::Layout::Field), which run them when a box is described.
+    def self.check_name(name)
+      raise ArgumentError, "name is #{name.inspect}: give a non-empty String" unless name.is_a?(String) && !name.empty?
+    end
+
+    def self.check_text(value, comb:, max_length:)
+      raise ArgumentError, "max_length is #{max_length.inspect}: give the number of characters, above 0" if max_length && !(max_length.is_a?(Integer) && max_length.positive?)
+      raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
+      raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
+    end
+
+    def self.check_choice(options, value)
+      raise ArgumentError, "options is #{options.inspect}: give an Array of Strings" unless options.is_a?(Array) && !options.empty? && options.all?(String)
+      raise ArgumentError, "value is #{value.inspect}: one of the options" unless value.nil? || options.include?(value)
+    end
+
     # A text field: one line, or multiline: true; password: true shows asterisks; comb: true spreads max_length
     # characters over as many cells. value is the text shown and sent.
     def text_field(name, at:, width:, height:, value: nil, size: 10, multiline: false, password: false, comb: false, max_length: nil)
-      raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
-      raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
-
+      Forms.check_text(value, comb:, max_length:)
       flags = (multiline ? MULTILINE : 0) | (password ? PASSWORD : 0) | (comb ? COMB : 0)
       field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
       shown = password ? value && ("*" * value.length) : value
-      add_field(name, at, width, height, field) do |form_width, form_height|
+      add_field(name, at, width, height, field, secret: (value if password)) do |form_width, form_height|
         text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length)
       end
     end
@@ -53,23 +71,15 @@ module Gamba
       raise ArgumentError, "buttons is #{buttons.inspect}: give each value its top left corner, {\"yes\" => [x, y]}" unless buttons.is_a?(Hash) && !buttons.empty?
       raise ArgumentError, "selected is #{selected.inspect}: one of #{buttons.keys.inspect}" unless selected.nil? || buttons.key?(selected)
 
-      check_forms_allowed
-      parent = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: selected ? selected.to_s.to_sym : :Off, Kids: [])
-      buttons.each do |value, corner|
-        state = value.to_s.to_sym
-        widget = form_widget(corner, size, size, Parent: parent, AS: (value == selected) ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)})
-        widget.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
-        parent.data[:Kids] << widget
-      end
-      acro_form[:Fields] << parent
-      parent
+      parent = radio_group(name)
+      parent.data[:V] = selected.to_s.to_sym if selected
+      buttons.each { |value, corner| radio_widget(parent, value.to_s.to_sym, corner, size, value == selected) }
+      add_to_form(name, parent)
     end
 
     # A list of options to choose one from: a dropdown, or a list box with list: true. value is the option chosen.
     def choice_field(name, at:, width:, height:, options:, value: nil, size: 10, list: false)
-      raise ArgumentError, "options is #{options.inspect}: give an Array of Strings" unless options.is_a?(Array) && !options.empty? && options.all?(String)
-      raise ArgumentError, "value is #{value.inspect}: one of the options" unless value.nil? || options.include?(value)
-
+      Forms.check_choice(options, value)
       field = {FT: :Ch, Ff: list ? 0 : COMBO, Opt: options.map { field_text(_1) }, DA: text_appearance_setting(size)}
       field[:V] = field_text(value) if value
       add_field(name, at, width, height, field) do |form_width, form_height|
@@ -79,29 +89,144 @@ module Gamba
 
     private
 
+    # What the native layout writes its fields within: a field named like one already written is that field, given
+    # one more widget, so a footer's field is one field across the pages; a different kind of field raises.
+    def joining_fields
+      @joining_fields = true
+      yield
+    ensure
+      @joining_fields = false
+    end
+
+    # One radio button of the group name, which its first button starts: the native layout places them one by one.
+    # A value already in the group raises on the same page; on another, a footer's for instance, it turns on and off
+    # with the first.
+    def add_radio_button(name, value, corner, size, selected)
+      check_forms_allowed
+      state = value.to_sym
+      group = form_fields[name]
+      raise ArgumentError, "a field named #{name.inspect} is already written, and it is not radio buttons: give each field its own name" if group && !radio_group?(group)
+
+      group ||= radio_group(name)
+      same_value = group.data[:Kids].select { _1.data[:AP][:N].key?(state) }
+      drawn = drawn_here(same_value, widget_rectangle(corner, size, size))
+      return drawn if drawn
+      raise ArgumentError, "the radio buttons #{name.inspect} already have a button #{value.inspect} on this page: give each its own value" if same_value.any? { _1.data[:P] == page.dictionary }
+      if selected && ![:Off, state].include?(group.data[:V])
+        raise ArgumentError, "the radio buttons #{name.inspect} already have a button selected, #{group.data[:V].to_s.inspect}: select one"
+      end
+
+      group.data[:Ff] |= RADIOS_IN_UNISON unless same_value.empty?
+      widget = radio_widget(group, state, corner, size, group.data[:V] == state)
+      select_radio(group, state) if selected
+      add_to_form(name, group) unless form_fields.key?(name)
+      widget
+    end
+
+    # The group's value, and each of its buttons on or off by it: those of the value already written included.
+    def select_radio(group, state)
+      group.data[:V] = state
+      group.data[:Kids].each { _1.data[:AS] = _1.data[:AP][:N].key?(state) ? state : :Off }
+    end
+
+    def radio_group?(field)
+      field.data[:FT] == :Btn && field.data[:Ff].to_i.anybits?(RADIO)
+    end
+
+    def radio_group(name)
+      check_forms_allowed
+      ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
+    end
+
+    # The fields of the document by name, the first of a name where Prawn's calls wrote two.
+    def form_fields
+      @form_fields ||= {}
+    end
+
+    def add_to_form(name, field)
+      acro_form[:Fields] << field
+      form_fields[name.to_s] ||= field
+      field
+    end
+
+    def radio_widget(parent, state, corner, size, on)
+      widget = form_widget(corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)})
+      widget.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
+      parent.data[:Kids] << widget
+      widget
+    end
+
     def check_forms_allowed
       raise Prawn::Errors::PdfAViolation, "Gamba writes no form fields under PDF/A yet: leave them out, or fill them in as text" if pdf_a?
       raise tagging_violation, "#{tagging_standard} tags form fields as Form elements, which Gamba does not do yet: leave them out" if tagged?
     end
 
     # The field and its widget in one dictionary, its appearance the block's: a form, or forms by state.
-    def add_field(name, corner, width, height, field)
-      raise ArgumentError, "name is #{name.inspect}: give a non-empty String" unless name.is_a?(String) && !name.empty?
-
+    # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
+    def add_field(name, corner, width, height, field, secret: nil, &)
+      Forms.check_name(name)
       check_forms_allowed
-      widget = form_widget(corner, width, height, T: field_text(name), **field.compact)
+      field = {T: field_text(name), **field.compact}
+      settings = [PDF::Core.pdf_object(field.except(:T)), secret]
+      existing = form_fields[name] if @joining_fields
+      return join_field(name, existing, settings, corner, width, height, field, &) if existing
+
+      widget = form_widget(corner, width, height, **field) { yield(width, height) }
+      settings_by_name[name] = settings unless form_fields.key?(name)
+      add_to_form(name, widget)
+    end
+
+    # What each field of form_fields was written with, its widget's settings included, for those joining it to match:
+    # none for radio buttons.
+    def settings_by_name
+      @settings_by_name ||= {}
+    end
+
+    # One more widget for the field name, unless one is already drawn here.
+    def join_field(name, existing, settings, corner, width, height, field)
+      unless settings_by_name[name] == settings
+        raise ArgumentError, "a field named #{name.inspect} is already written, of another kind or with other settings or value: give each field its own name, or the same settings"
+      end
+
+      drawn = drawn_here(existing.data[:Kids] || [existing], widget_rectangle(corner, width, height))
+      return drawn if drawn
+
       appearance = yield(width, height)
-      widget.data[:AP] = {N: appearance}
-      acro_form[:Fields] << widget
+      parent = existing.data[:Kids] ? existing : split_field(name, existing)
+      widget = form_widget(corner, width, height, Parent: parent, **field.except(*FIELD_KEYS), AP: {N: appearance})
+      parent.data[:Kids] << widget
       widget
     end
 
-    def form_widget(corner, width, height, **entries)
+    # A field written with its widget in one dictionary becomes a field with its widgets as kids.
+    def split_field(name, merged)
+      parent = ref!(merged.data.slice(*FIELD_KEYS).merge(Kids: [merged]))
+      FIELD_KEYS.each { merged.data.delete(_1) }
+      merged.data[:Parent] = parent
+      fields = acro_form[:Fields]
+      fields[fields.index { _1.equal?(merged) }] = parent
+      form_fields[name] = parent
+    end
+
+    # The widget already at rectangle on this page, as when a footer is drawn again for a document rendered twice.
+    def drawn_here(widgets, rectangle)
+      widgets.find { _1.data[:P] == page.dictionary && _1.data[:Rect] == rectangle }
+    end
+
+    def widget_rectangle(corner, width, height)
       x, y = corner
       left = x + bounds.absolute_left
       top = y + bounds.absolute_bottom
-      widget = ref!(Type: :Annot, Subtype: :Widget, Rect: [left, top - height, left + width, top], F: PRINT, P: page.dictionary, **entries)
-      (page.dictionary.data[:Annots] ||= []) << widget
+      [left, top - height, left + width, top]
+    end
+
+    def form_widget(corner, width, height, **entries)
+      widget = ref!(Type: :Annot, Subtype: :Widget, Rect: widget_rectangle(corner, width, height), F: PRINT, P: page.dictionary, **entries)
+      annotations = (page.dictionary.data[:Annots] ||= [])
+      # Drawn where it always was, keeping the bytes Prawn's calls write, but before the widget goes on the page: an
+      # appearance that raises, a value the font cannot draw, leaves no widget there.
+      widget.data[:AP] = {N: yield} if block_given?
+      annotations << widget
       widget
     end
 
@@ -120,10 +245,11 @@ module Gamba
       PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g")
     end
 
-    # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise.
+    # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise. PDFDocEncoding reads the control
+    # characters 0x18-0x1F as accents.
     def field_text(text)
       text = text.to_s
-      return PDF::Core::LiteralString.new(text) if text.ascii_only?
+      return PDF::Core::LiteralString.new(text) if text.ascii_only? && !text.match?(/[\x18-\x1F]/)
 
       PDF::Core::ByteString.new("\xFE\xFF".b + text.encode(::Encoding::UTF_16BE).b)
     end
@@ -172,7 +298,8 @@ module Gamba
       form_xobject(width, height, content, fonts: form_fonts(TEXT_FONT))
     end
 
-    def list_appearance(options, value, width, height, size)
+    # drawn: the text each option shows, when it differs from the option itself.
+    def list_appearance(options, value, width, height, size, drawn: options)
       content = "#{BORDER}\n0.5 0.5 #{PDF::Core.real(width - 1)} #{PDF::Core.real(height - 1)} re S\n/Tx BMC\nq\n1 1 #{PDF::Core.real(width - 2)} #{PDF::Core.real(height - 2)} re W n\n"
       leading = size * 1.15
       options.each_with_index do |option, index|
@@ -182,7 +309,7 @@ module Gamba
         if option == value
           content << "0.6 0.75 0.9 rg\n1 #{PDF::Core.real(top - leading)} #{PDF::Core.real(width - 2)} #{PDF::Core.real(leading)} re f\n"
         end
-        content << "BT\n/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n#{form_string(form_text(option))} Tj\nET\n"
+        content << "BT\n/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n#{form_string(form_text(drawn[index]))} Tj\nET\n"
       end
       content << "Q\nEMC\n"
       form_xobject(width, height, content, fonts: form_fonts(TEXT_FONT))

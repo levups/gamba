@@ -6,6 +6,7 @@ gemspec
 
 group :development, :test do
   gem "brotli", require: false # WOFF 2 fonts need it, and Gamba leaves it optional
+  gem "matrix", require: false # test/svg_matrix_test.rb compares SVG's own matrices with it
   gem "minitest"
   gem "railties" # test/rails boots an application on it
   gem "rake"

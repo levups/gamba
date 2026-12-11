@@ -58,6 +58,15 @@ module Gamba
 
   type combined = pdf | { pdf: pdf, ?pages: Integer | Range[Integer] | Array[Integer], ?rotate: Integer, ?outline: String }
 
+  # A font file, or a hash naming one with the position to read a variable font at.
+  type font_face = String | ::_ToPath | { file: String | ::_ToPath, ?variations: Hash[Symbol | String, Numeric]?, ?instance: String? }
+
+  # An ICC profile: its path, or an IO.
+  type icc_profile = String | ::_ToPath | _Readable
+
+  # The profile a press prints the document with, or a hash naming its printing condition as well.
+  type output_intent = icc_profile | { profile: icc_profile, ?identifier: String?, ?condition: String?, ?registry: String?, ?info: String? }
+
   interface _Readable
     def read: () -> String?
   end
@@ -94,7 +103,8 @@ module Gamba
                       ?info: Hash[Symbol, untyped], ?print_scaling: :none, ?pdf_a: bool | :a | :b | nil, ?pdf: :ua | false | nil, ?lang: String,
                       ?background_pdf: pdf | ::_ToPath | _Downloadable | false | nil, ?background_pdf_page: Integer,
                       ?watermark: String | Hash[Symbol, untyped] | false | nil, ?bleed: Numeric,
-                      ?crop_marks: bool, ?fallback_fonts: Array[String]) ?{ (Gamba::Document document) -> void } -> Gamba::Document
+                      ?crop_marks: bool, ?fallback_fonts: Array[String], ?debug: bool?, ?output_intent: output_intent | false | nil,
+                      ?image_profiles: bool) ?{ (Gamba::Document document) -> void } -> Gamba::Document
 
   def self.eager_load!: () -> void
 
@@ -132,7 +142,7 @@ module Gamba
                 ?keep_with_next: bool, ?role: text_role, ?lang: String, ?overflow: :shrink_to_fit | :shrink_to_line, ?min_size: Numeric,
                 ?hyphenate: bool | String, ?trim: :cap) -> self
 
-    def register_font: (String family, normal: String | ::_ToPath, ?bold: (String | ::_ToPath)?, ?italic: (String | ::_ToPath)?, ?bold_italic: (String | ::_ToPath)?, ?features: Array[Symbol]) -> self
+    def register_font: (String family, normal: font_face, ?bold: font_face?, ?italic: font_face?, ?bold_italic: font_face?, ?features: Array[Symbol]) -> self
 
     def fallback_fonts: (*String families) -> self
 
@@ -247,6 +257,16 @@ module Gamba
                     ?border_color: color_or_none, ?radius: Numeric?, ?numbering: numbering?) { (Gamba::Layout::Container columns) -> void } -> self
 
       def draw: (_Component component) -> self
+
+      def text_field: (String name, ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?height: Numeric?, ?value: String?, ?size: Numeric,
+                       ?multiline: bool, ?password: bool, ?comb: bool, ?max_length: Integer?) -> self
+
+      def choice_field: (String name, options: Array[String], ?width: Numeric?, ?grow: Numeric?, ?keep_with_next: bool, ?height: Numeric?,
+                         ?value: String?, ?size: Numeric, ?list: bool) -> self
+
+      def check_box: (String name, ?width: Numeric?, ?keep_with_next: bool, ?size: Numeric, ?checked: bool) -> self
+
+      def radio_button: (String name, value: String, ?width: Numeric?, ?keep_with_next: bool, ?size: Numeric, ?selected: bool) -> self
     end
 
     class Container
