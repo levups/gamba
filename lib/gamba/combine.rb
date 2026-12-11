@@ -195,7 +195,7 @@ module Gamba
       @copier.finish
       renames = merge_role_map(role_map)
       @pruned = false
-      kept = kids.select { prune_structure(_1, 0) }
+      kept = kids.select { prune_structure(_1, 0).first }
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
@@ -280,29 +280,41 @@ module Gamba
     # Whether an element keeps content on the pages copied: its marked content and objects on pages left out go, then
     # the elements left empty. An element on a page left out, its own or else its parent's, keeps what it holds on pages
     # kept; one that loses content loses the text standing for all of it too.
+    # Returns whether it keeps anything, and whether it lost content of a page left out, beneath it too.
     def prune_structure(element, depth, parent_left_out = false)
       data = value_of(element)
-      return false unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+      return [false, false] unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
 
       left_out = data.key?(:Pg) ? data[:Pg].nil? : parent_left_out
       # An array of kids, inline or indirect, or a single kid.
       kids = value_of(data[:K])
       kids = [data[:K]] unless kids.is_a?(Array)
+      lost = false
       kept = kids.select do |kid|
-        case (content = value_of(kid))
-        when Integer then !left_out
-        when Hash then content_reference?(content) ? kept_content?(content, left_out) : prune_structure(kid, depth + 1, left_out)
-        else false
-        end
+        keep, lost_beneath = prune_kid(kid, depth, left_out)
+        lost ||= lost_beneath
+        keep
       end
-      if kept.size < kids.size
-        # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
-        @pruned = true
-        REPLACEMENT_TEXT_KEYS.each { data.delete(_1) }
-      end
+      # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
+      @pruned ||= kept.size < kids.size
+      REPLACEMENT_TEXT_KEYS.each { data.delete(_1) } if lost
       data.delete(:Pg) if left_out
       data[:K] = kept
-      !kept.empty?
+      [!kept.empty?, lost]
+    end
+
+    # An element's kid as prune_structure answers for an element: whether it stays, and whether content of a page left
+    # out went with it.
+    def prune_kid(kid, depth, left_out)
+      case (content = value_of(kid))
+      when Integer then [!left_out, left_out]
+      when Hash
+        return prune_structure(kid, depth + 1, left_out) unless content_reference?(content)
+
+        keep = kept_content?(content, left_out)
+        [keep, !keep]
+      else [false, false]
+      end
     end
 
     # Whether a marked-content or object reference sits on a page kept, its own or else its element's; one to an

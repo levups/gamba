@@ -465,16 +465,20 @@ d) Tj"
       link_annotation([0, 0, 50, 50], A: {S: :Hide, T: widget})
       link_annotation([50, 0, 100, 50], A: {S: :ResetForm, Fields: [widget]})
       root = ref!(Type: :StructTreeRoot)
-      alice = ref!(Type: :StructElem, S: :P, P: root, Pg: kept, K: 0, Alt: literal.call("alice alt"))
+      # An empty element going takes nothing of the page kept: alice keeps her Alt.
+      alice = ref!(Type: :StructElem, S: :P, P: root, Pg: kept, Alt: literal.call("alice alt"))
+      alice.data[:K] = [0, ref!(Type: :StructElem, S: :Span, P: alice, K: [])]
       section = ref!(Type: :StructElem, S: :Sect, P: root, Pg: left_out)
-      both = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, K: [0, {Type: :MCR, Pg: kept, MCID: 1}], ActualText: literal.call("both pages"))
+      both = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, ActualText: literal.call("both pages"))
+      span = ref!(Type: :StructElem, S: :Span, P: both, K: [0, {Type: :MCR, Pg: kept, MCID: 1}])
+      both.data[:K] = [span]
       alone = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, K: 1, Alt: literal.call("bob alone"))
       inherited = ref!(Type: :StructElem, S: :P, P: section, K: 2, Alt: literal.call("bob inherited"))
       section.data[:K] = [both, alone, inherited]
       link_element = ref!(Type: :StructElem, S: :Link, P: root, K: [{Type: :OBJR, Obj: link}])
       form = ref!(Type: :StructElem, S: :Form, P: root, K: [{Type: :OBJR, Obj: widget}])
       # Indirect arrays, as Word and Acrobat write them.
-      nums = [0, ref!([alice, both]), 1, ref!([both, alone, inherited])]
+      nums = [0, ref!([alice, span]), 1, ref!([span, alone, inherited])]
       root.data.update(K: [alice, section, link_element, form], ParentTree: ref!(Nums: nums), ParentTreeNextKey: 2)
       kept.data[:StructParents] = 0
       left_out.data[:StructParents] = 1
