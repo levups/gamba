@@ -119,6 +119,9 @@ class SigningTest < Minitest::Test
     assert_raises(Prawn::Errors::PdfUaViolation) { ua.call.sign(certificate:, key:, appearance: {at: [0, 100]}) }
     assert_raises(Prawn::Errors::PdfUaViolation) { ua.call.sign(certificate:, key:, tooltip: "") }
     assert_raises(ArgumentError) { document.sign(certificate:, key:, tooltip: :buyer) }
+    signed = Prawn::Document.new { text "Contract" }.tap { _1.sign(certificate:, key:, tooltip: "Signature de l'acheteur, Zoë".b) }.render
+    assert_equal "u:Signature de l'acheteur, Zoë", PdfObjects.new(signed).of_type("/Annot").first["/TU"]
+    assert_silent { ua.call.sign(certificate:, key:, tooltip: "Signature de Zoë".b) }
   end
 
   def test_a_key_kept_elsewhere_signs_through_a_signer

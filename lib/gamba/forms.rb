@@ -146,6 +146,7 @@ module Gamba
     end
 
     def radio_group(name, tooltip)
+      tooltip = Tagging.text(tooltip)
       check_forms_allowed(name, tooltip)
       group = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
       group.data[:TU] = field_text(tooltip) if tooltip
@@ -190,6 +191,7 @@ module Gamba
     # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
     def add_field(name, corner, width, height, field, tooltip, secret: nil, &)
       Forms.check_name(name)
+      tooltip = Tagging.text(tooltip)
       check_forms_allowed(name, tooltip)
       field = {T: field_text(name), TU: tooltip && field_text(tooltip), **field}.compact
       settings = [PDF::Core.pdf_object(field.except(:T)), secret]

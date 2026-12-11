@@ -28,6 +28,7 @@ module Gamba
     # "Signature of" the certificate's holder unless told.
     def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil, tooltip: nil)
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
+      tooltip = Tagging.text(tooltip)
       Forms.check_tooltip(tooltip)
       require_tooltip("the signature", tooltip) unless tooltip.nil?
 

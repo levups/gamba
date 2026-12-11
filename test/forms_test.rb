@@ -162,6 +162,19 @@ class FormsTest < Minitest::Test
     assert_valid_pdf_ua pdf
   end
 
+  def test_a_tooltip_given_as_utf8_bytes_names_its_field_by_their_text
+    document = dejavu(Gamba.document(pdf: :ua, lang: "fr", info: {Title: "Commande"}))
+    document.text "Commande", role: :h1
+    document.check_box "agree", tooltip: "J'accepte les conditions générales".b
+    document.radio_button "size", value: "s", tooltip: "Taille préférée".b
+    document.prawn.text_field "name", at: [0, 600], width: 200, height: 20, tooltip: "Prénom".b
+    document.prawn.radio_buttons "colour", buttons: {"red" => [0, 560]}, tooltip: "Couleur préférée".b
+    pdf = document.to_s
+
+    assert_equal({"agree" => "J'accepte les conditions générales", "size" => "Taille préférée", "name" => "Prénom", "colour" => "Couleur préférée"}, tooltips(pdf))
+    assert_valid_pdf_ua pdf
+  end
+
   def test_an_untagged_field_given_a_tooltip_gets_only_its_tu
     plain = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20 }.render
     named = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, tooltip: "Your name" }.render

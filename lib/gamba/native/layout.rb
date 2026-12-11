@@ -1138,7 +1138,7 @@ module Gamba
         super(**)
         check_points(:width, given_width) if given_width
         @name = name
-        @tooltip = tooltip
+        @tooltip = Gamba::Tagging.text(tooltip)
       end
 
       def paint(prawn, left, top, width)
