@@ -525,6 +525,7 @@ d) Tj"
       link_annotation([0, 0, 50, 50], A: reset.call.merge(Next: uri.call("after-reset")))
       link_annotation([50, 0, 100, 50], A: uri.call("before-reset").merge(Next: reset.call))
       link_annotation([100, 0, 150, 50], A: uri.call("before-array").merge(Next: [reset.call, uri.call("in-array")]))
+      link_annotation([200, 0, 250, 50], A: reset.call.merge(Next: [nil, 5, widget, uri.call("past-no-action")]))
       link_annotation([150, 0, 200, 50], A: reset.call.merge(Flags: ref!(1)))
       shared = kept.data[:Annots].last
       left_out.data[:Annots] << shared
@@ -537,6 +538,13 @@ d) Tj"
       link = ref!(Type: :StructElem, S: :Link, P: root, Pg: left_out, K: [{Type: :OBJR, Obj: shared}])
       root.data.update(K: [link], ParentTree: ref!(Nums: [0, link]), ParentTreeNextKey: 1)
       @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+      # A bookmark to the page left out, kept for the bookmark it held, goes once that one goes.
+      outlines = ref!(Type: :Outlines, Count: 1)
+      section = ref!(Title: literal.call("Bob section"), Parent: outlines, Dest: [left_out, :Fit])
+      child = ref!(Title: literal.call("Reset bob"), Parent: section, A: reset.call)
+      section.data.update(First: child, Last: child, Count: 1)
+      outlines.data.update(First: section, Last: section)
+      @root.data[:Outlines] = outlines
     end.render
 
     combined = Gamba.combine([{pdf: tagged, pages: [1]}])
@@ -544,10 +552,11 @@ d) Tj"
     objects = PdfObjects.new(combined)
     page = objects.value(objects.pages.first)
 
-    %w[after-reset before-reset before-array in-array].each { assert_includes written, _1 }
-    ["bob_field", "bob value", "null", "/StructParent ", "/AA"].each { refute_includes written, _1 }
+    %w[after-reset before-reset before-array in-array past-no-action].each { assert_includes written, _1 }
+    ["bob_field", "bob value", "null", "/StructParent ", "/AA", "Bob section", "Reset bob"].each { refute_includes written, _1 }
     actions = page["/Annots"].map { objects.value(objects.value(_1)["/A"])&.fetch("/S") }
-    assert_equal [nil, "/URI", "/URI", "/URI", "/ResetForm"], actions
+    assert_equal [nil, "/URI", "/URI", "/URI", "/URI", "/ResetForm"], actions
+    assert_nil objects.catalog["/Outlines"]
   end
 
   def test_unknown_options_are_refused

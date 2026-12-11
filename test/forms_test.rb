@@ -119,6 +119,31 @@ class FormsTest < Minitest::Test
     end
   end
 
+  # Of a flattened field's widgets, only one still on its page keeps its appearance, here one without a /Subtype that
+  # viewers still show, masked; one on no page is not written at all.
+  def test_a_flattened_field_leaves_its_appearance_only_where_it_shows
+    form = Prawn::Document.new do
+      text_field "secret", at: [0, 550], width: 120, height: 20, value: "hunter2", password: true
+      page = state.page.dictionary
+      widget = page.data[:Annots].last
+      field = ref!(FT: :Tx, T: PDF::Core::LiteralString.new("secret"), Ff: widget.data[:Ff], DA: widget.data[:DA])
+      shown = ref!(Type: :Annot, Rect: [0, 400, 120, 420], F: 4, P: page, Parent: field)
+      nowhere = ref!(Type: :Annot, Subtype: :Widget, Rect: [0, 300, 120, 320], F: 4, Parent: field)
+      field.data[:Kids] = [widget, shown, nowhere]
+      widget.data.update(Parent: field).delete(:T)
+      page.data[:Annots] << shown
+      acro_form[:Fields].map! { _1.equal?(widget) ? field : _1 }
+    end.render
+
+    flat = Gamba.fill(form, {"secret" => "swordfish"}, flatten: true)
+    written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
+    objects = qpdf_objects(flat).values.map { _1["value"] }.grep(Hash)
+
+    ["swordfish", "hunter2"].each { refute_includes written, _1 }
+    assert objects.find { _1["/Rect"] == [0, 400, 120, 420] }.key?("/AP")
+    assert_nil objects.find { _1["/Rect"] == [0, 300, 120, 320] }
+  end
+
   # A /Form element holding only a flattened widget goes with it, its parent tree key too, and the next key stays past
   # those left. A widget not flattened, for want of a /Subtype, keeps its appearance.
   def test_flattening_leaves_no_empty_element_and_spares_what_it_did_not_draw

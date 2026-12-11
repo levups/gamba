@@ -753,8 +753,8 @@ module Gamba
       return acts_on_fields_kept?(dictionary) ? [action] : [] if visited.key?(dictionary)
 
       visited[dictionary] = true
-      following = chained_actions(dictionary)
-      kept = following.flat_map { actions_kept(_1, depth + 1, visited) }
+      following = next_entries(dictionary)
+      kept = chained_actions(dictionary).flat_map { actions_kept(_1, depth + 1, visited) }
       if kept.empty? && !following.empty?
         dictionary.delete(:Next)
       elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
@@ -763,8 +763,13 @@ module Gamba
       acts_on_fields_kept?(dictionary) ? [action] : chained_actions(dictionary)
     end
 
-    # The actions chained after an action: one, or an array of them.
+    # The actions chained after an action: what /Next names that is an action, nothing left out or of another kind.
     def chained_actions(dictionary)
+      next_entries(dictionary).select { value_of(_1).is_a?(Hash) }
+    end
+
+    # What /Next names: one entry, or an array of them.
+    def next_entries(dictionary)
       following = value_of(dictionary[:Next])
       following.is_a?(Array) ? following : [dictionary[:Next]].compact
     end
@@ -851,13 +856,13 @@ module Gamba
     end
 
     # Bookmarks' actions, once copied, as acting_on_fields_kept leaves them; a bookmark left leading nowhere goes,
-    # unless it holds others.
+    # unless it still holds others. One that never led anywhere, a title alone, stays.
     def keep_field_actions(items)
       items.each do |item|
         keep_field_actions(item[:children])
         item[:A] = acting_on_fields_kept(item[:A]) if item.key?(:A)
       end
-      items.reject! { |item| item.key?(:A) && !item[:A] && !item[:Dest] && item[:children].empty? }
+      items.reject! { |item| (item.key?(:A) || item.key?(:Dest)) && !item[:A] && !item[:Dest] && item[:children].empty? }
     end
 
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
