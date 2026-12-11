@@ -47,20 +47,18 @@ module Gamba
       end
 
       def layer_glyphs(glyph)
-        first_layer, count = @layer_range_by_glyph.fetch(glyph)
-        @layers[first_layer, count].map(&:glyph)
+        layers_of(glyph).map(&:glyph)
       end
 
-      # The layers of a colour glyph, bottom first, as PDF painting operators in font units. Layers in the text's
-      # colour set none, and so fill with the colour the text is drawn in; [[path operators, alpha], …] lets the
-      # caller add a graphics state for translucent colours.
+      # The layers of a colour glyph, bottom first, as PDF painting operators in font units, and the alphas of its
+      # translucent colours, for which the caller adds a graphics state. Layers in the text's colour set none, and so
+      # fill with the colour the text is drawn in.
       def procedure(glyph)
         @procedure_by_glyph[glyph] ||= begin
           operators = +""
           alphas = []
           glyph_path = GlyphPath.new(@file, [MAXIMUM_POINTS_PER_GLYPH, @points_left].min)
-          first_layer, count = @layer_range_by_glyph.fetch(glyph)
-          @layers[first_layer, count].each do |layer|
+          layers_of(glyph).each do |layer|
             path = glyph_path.operators(layer.glyph)
             next if path.empty?
 
@@ -71,7 +69,7 @@ module Gamba
               red, green, blue, alpha = color
               next if alpha.zero?
 
-              operators << "q\n" << [red, green, blue].map { PDF::Core.real(_1 / 255.0) }.join(" ") << " rg\n"
+              operators << "q\n" << PDF::Core.real_params([red, green, blue].map { _1 / 255.0 }) << " rg\n"
               if alpha < OPAQUE
                 operators << "/A#{alpha} gs\n"
                 alphas << alpha
@@ -80,13 +78,18 @@ module Gamba
             end
           end
           @points_left -= glyph_path.points_drawn
-          [operators.freeze, alphas.uniq.freeze]
+          [operators.freeze, alphas.freeze]
         end
       rescue *File::MALFORMED_FONT_ERRORS => exception
         raise Error, "Malformed font: colour glyph #{glyph}: #{exception.message}"
       end
 
       private
+
+      def layers_of(glyph)
+        first_layer, count = @layer_range_by_glyph.fetch(glyph)
+        @layers[first_layer, count]
+      end
 
       # The palette's colours as [red, green, blue, alpha]; CPAL stores them blue first.
       def read_palette(cpal, palette)
@@ -134,8 +137,10 @@ module Gamba
     end
 
     # A glyph's TrueType outline as PDF path operators, in font units: its quadratic curves turned into the cubic
-    # ones PDF draws, its components placed by their offsets and transforms.
+    # ones PDF draws, its components placed as the glyf table places them.
     class GlyphPath
+      include Glyf
+
       attr_reader :points_drawn
 
       # Past budget points, glyphs and components counting one each, drawing raises.
@@ -147,26 +152,23 @@ module Gamba
 
       def operators(glyph)
         path = +""
-        append(path, glyph, [1, 0, 0, 1, 0, 0], 0)
+        contours(glyph, 0).each { append_contour(path, _1) }
         path
       end
 
       private
 
-      def append(path, glyph, matrix, depth)
+      # The glyph's contours, each a list of [x, y, on curve] in the glyph's units.
+      def contours(glyph, depth)
         raise Error, "Malformed font: its composite glyphs nest more than #{Instance::MAXIMUM_COMPONENT_DEPTH} deep" if depth > Instance::MAXIMUM_COMPONENT_DEPTH
 
         # Before the empty glyph returns: components naming one would otherwise multiply for free.
         spend(1)
         data = @file.glyph_data(glyph)
-        return if data.bytesize < 10
+        return [] if data.bytesize < 10
 
         contour_count = data.unpack1("s>")
-        if contour_count.negative?
-          append_components(path, data, matrix, depth)
-        else
-          append_contours(path, data, contour_count, matrix)
-        end
+        contour_count.negative? ? component_contours(data, depth) : simple_contours(data, contour_count)
       end
 
       def spend(points)
@@ -174,19 +176,35 @@ module Gamba
         raise Error, "Malformed font: its colour glyphs draw more than #{ColorGlyphs::MAXIMUM_POINTS_PER_GLYPH} points each, or #{ColorGlyphs::MAXIMUM_POINTS} in all" if @points_drawn > @budget
       end
 
-      def append_contours(path, data, contour_count, matrix)
+      def simple_contours(data, contour_count)
         end_points = data.unpack("@10 n#{contour_count}")
         raise Error, "contour ends out of order" unless end_points.each_cons(2).all? { |first, last| first < last }
-        return if contour_count.zero?
+        return [] if contour_count.zero?
 
         spend(end_points.last + 1)
         flags, xs, ys = read_points(data, 10 + (contour_count * 2), end_points.last + 1)
-        a, b, c, d, e, f = matrix
-        points = xs.each_index.map { |index| [(a * xs[index]) + (c * ys[index]) + e, (b * xs[index]) + (d * ys[index]) + f, flags[index].anybits?(Instance::ON_CURVE)] }
+        points = xs.each_index.map { |index| [xs[index], ys[index], flags[index].anybits?(ON_CURVE)] }
         start = 0
-        end_points.each do |last|
-          append_contour(path, points[start..last])
+        end_points.map do |last|
+          contour = points[start..last]
           start = last + 1
+          contour
+        end
+      end
+
+      # Each component's contours transformed, then offset; a component matching points counts the composite's points
+      # in the order of its contours so far.
+      def component_contours(data, depth)
+        composite_points = []
+        read_components(data, @file.glyph_count).flat_map do |component|
+          flags = component[:flags]
+          matrix = transform_matrix(flags, component[:transform])
+          a, b, c, d = matrix
+          transformed = contours(component[:glyph], depth + 1).map { |contour| contour.map { |x, y, on| [(a * x) + (c * y), (b * x) + (d * y), on] } }
+          x_offset, y_offset = component_offset(flags, component[:arguments], matrix, composite_points, transformed.flatten(1))
+          placed = transformed.map { |contour| contour.map { |x, y, on| [x + x_offset, y + y_offset, on] } }
+          placed.each { composite_points.concat(_1) }
+          placed
         end
       end
 
@@ -238,96 +256,6 @@ module Gamba
       def coordinate(value)
         rounded = value.round(2)
         (rounded == rounded.to_i) ? rounded.to_i.to_s : rounded.to_f.to_s
-      end
-
-      # Flags, then x coordinates, then y coordinates, each stored as a difference from the point before.
-      def read_points(data, position, point_count)
-        instruction_length = data.unpack1("@#{position} n") or raise Error, "simple glyph truncated"
-        position += 2 + instruction_length
-        flags = []
-        while flags.size < point_count
-          flag = data.getbyte(position) or raise Error, "simple glyph truncated in its flags"
-          position += 1
-          repeat = 1
-          if flag.anybits?(Instance::REPEAT)
-            repeat += data.getbyte(position) || raise(Error, "simple glyph truncated in its flags")
-            position += 1
-          end
-          repeat.times { flags << flag }
-        end
-        flags = flags.first(point_count)
-        xs, position = read_coordinates(data, position, flags, Instance::X_SHORT, Instance::X_SAME_OR_POSITIVE)
-        ys, = read_coordinates(data, position, flags, Instance::Y_SHORT, Instance::Y_SAME_OR_POSITIVE)
-        [flags, xs, ys]
-      end
-
-      def read_coordinates(data, position, flags, short, same_or_positive)
-        value = 0
-        coordinates = flags.map do |flag|
-          if flag.anybits?(short)
-            byte = data.getbyte(position) or raise Error, "simple glyph truncated in its coordinates"
-            position += 1
-            value += flag.anybits?(same_or_positive) ? byte : -byte
-          elsif flag.nobits?(same_or_positive)
-            value += data.unpack1("@#{position} s>") || raise(Error, "simple glyph truncated in its coordinates")
-            position += 2
-          end
-          value
-        end
-        [coordinates, position]
-      end
-
-      # Each component's transform, then its offset, composed with the matrix of the glyph that holds it. Components
-      # placed by matching points instead of an offset are drawn at the origin.
-      def append_components(path, data, matrix, depth)
-        position = 10
-        loop do
-          raise Error, "composite glyph truncated" if position + 4 > data.bytesize
-
-          flags, component = data.unpack("@#{position} n2")
-          raise Error, "component #{component} beyond the font's #{@file.glyph_count} glyphs" if component >= @file.glyph_count
-
-          position += 4
-          arguments = data.unpack("@#{position} #{argument_directive(flags)}")
-          position += flags.anybits?(Instance::ARGUMENTS_ARE_WORDS) ? 4 : 2
-          size = transform_size(flags)
-          transform = data.byteslice(position, size)
-          raise Error, "composite glyph truncated" if arguments.any?(nil) || transform.nil? || transform.bytesize < size
-
-          position += size
-          x_offset, y_offset = flags.anybits?(Instance::ARGUMENTS_ARE_XY_VALUES) ? arguments : [0, 0]
-          append(path, component, compose(matrix, [*transform_matrix(flags, transform), x_offset, y_offset]), depth + 1)
-          break if flags.nobits?(Instance::MORE_COMPONENTS)
-        end
-      end
-
-      def argument_directive(flags)
-        directives = flags.anybits?(Instance::ARGUMENTS_ARE_XY_VALUES) ? %w[s>2 c2] : %w[n2 C2]
-        directives[flags.anybits?(Instance::ARGUMENTS_ARE_WORDS) ? 0 : 1]
-      end
-
-      def transform_size(flags)
-        if flags.anybits?(Instance::HAS_SCALE) then 2
-        elsif flags.anybits?(Instance::HAS_X_AND_Y_SCALE) then 4
-        elsif flags.anybits?(Instance::HAS_TWO_BY_TWO) then 8
-        else 0
-        end
-      end
-
-      def transform_matrix(flags, transform)
-        values = transform.unpack("s>*").map { _1 / Instance::F2DOT14 }
-        if flags.anybits?(Instance::HAS_SCALE) then [values[0], 0, 0, values[0]]
-        elsif flags.anybits?(Instance::HAS_X_AND_Y_SCALE) then [values[0], 0, 0, values[1]]
-        elsif flags.anybits?(Instance::HAS_TWO_BY_TWO) then values
-        else [1, 0, 0, 1]
-        end
-      end
-
-      # The component's matrix, then the outer one: a point goes through the inner transform first.
-      def compose(outer, inner)
-        a, b, c, d, e, f = outer
-        ia, ib, ic, id, ie, iff = inner
-        [(ia * a) + (ib * c), (ia * b) + (ib * d), (ic * a) + (id * c), (ic * b) + (id * d), (ie * a) + (iff * c) + e, (ie * b) + (iff * d) + f]
       end
     end
   end

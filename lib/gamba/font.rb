@@ -88,12 +88,11 @@ module Gamba
         # false, as `bold && {wght: 700}` gives, is left out as nil is: the same font, under the same key.
         options = options.except(:variations) if options[:variations] == false
         options = options.except(:instance) if options[:instance] == false
-        key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}"
+        key = "#{family}:#{name}:#{options[:font] || 0}:#{Array(options[:features]).join(",")}:#{options[:palette]}"
         if options[:variations] || options[:instance]
           TrueType::Instance.check_arguments(options[:variations], options[:instance])
           key = "#{key}:#{TrueType::Instance.cache_key(options[:variations])}:#{options[:instance]}"
         end
-        key = "#{key}:palette #{options[:palette]}" unless options[:palette].nil?
         return font_registry[key] = name if name.is_a?(Prawn::Font)
 
         font_registry[key] ||= Font.load(self, name, options.merge(family:))

@@ -146,8 +146,8 @@
         </div>
       </article>
       <article id="register-font" class="reference-entry">
-        <h3 class="reference-signature"><code>document.register_font(family, normal:, bold: …, italic: …, bold_italic: …, features: …)</code></h3>
-        <p>A font family from its files, for <code>font:</code>. Its ligatures and kerning are on; <code>features: []</code> turns them off. <a href="guide.html#fonts">More in the guide</a>.</p>
+        <h3 class="reference-signature"><code>document.register_font(family, normal:, bold: …, italic: …, bold_italic: …, features: …, palette: …)</code></h3>
+        <p>A font family from its files, for <code>font:</code>. Its ligatures and kerning are on; <code>features: []</code> turns them off. Emoji of a COLR colour font draw in its first palette's colours; <code>palette: nil</code> draws them in the text's colour. <a href="guide.html#fonts">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">register_font</span> <span class="s2">"DejaVuSans"</span><span class="p">,</span> <span class="ss">normal: </span><span class="s2">"DejaVuSans.ttf"</span><span class="p">,</span> <span class="ss">bold: </span><span class="s2">"DejaVuSans-Bold.ttf"</span>
 <span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Office ﬁles, 25 € — fin"</span><span class="p">,</span> <span class="ss">font: </span><span class="s2">"DejaVuSans"</span><span class="p">,</span> <span class="ss">size: </span><span class="mi">16</span>

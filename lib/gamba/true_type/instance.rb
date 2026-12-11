@@ -7,32 +7,15 @@ module Gamba
     # Glyphs are moved when first read, and lose their hinting, which variable fonts adjust through tables this
     # does not apply.
     class Instance
+      include Glyf
+
       Axis = Data.define(:tag, :minimum, :default, :maximum)
       Named = Data.define(:name, :coordinates, :postscript_name_id)
 
       # The tables a static instance no longer has: variations, and the hinting they would have varied.
       DROPPED_TABLES = ["fvar", "gvar", "avar", "HVAR", "VVAR", "MVAR", "STAT", "cvar", "cvt ", "fpgm", "prep"].freeze
-      F2DOT14 = 16_384.0
       FIXED = 65_536.0
       PHANTOM_POINT_COUNT = 4
-      # Simple glyph flags (OpenType 'glyf' table).
-      ON_CURVE = 0x01
-      X_SHORT = 0x02
-      Y_SHORT = 0x04
-      REPEAT = 0x08
-      X_SAME_OR_POSITIVE = 0x10
-      Y_SAME_OR_POSITIVE = 0x20
-      OVERLAP_SIMPLE = 0x40
-      # Composite glyph flags.
-      ARGUMENTS_ARE_WORDS = 0x0001
-      ARGUMENTS_ARE_XY_VALUES = 0x0002
-      HAS_SCALE = 0x0008
-      MORE_COMPONENTS = 0x0020
-      HAS_X_AND_Y_SCALE = 0x0040
-      HAS_TWO_BY_TWO = 0x0080
-      HAS_INSTRUCTIONS = 0x0100
-      SCALED_COMPONENT_OFFSET = 0x0800
-      UNSCALED_COMPONENT_OFFSET = 0x1000
       # Tuple variation flags (OpenType 'gvar' table).
       SHARED_POINT_NUMBERS = 0x8000
       TUPLE_COUNT_MASK = 0x0FFF
@@ -318,7 +301,7 @@ module Gamba
         data = instanced_outline(glyph, depth).fetch(:data)
         contour_count = (data.bytesize >= 10) ? data.unpack1("s>") : 0
         if contour_count.negative?
-          components = read_components(data)
+          components = read_components(data, @file.glyph_count)
           count_points(components.size)
           components.each_with_object([]) { |component, points| points.concat(component_points(component, component[:flags], component[:arguments], points, depth)) }
         elsif contour_count.zero?
@@ -345,43 +328,6 @@ module Gamba
         bounds = point_count.zero? ? [0, 0, 0, 0] : [xs.min, ys.min, xs.max, ys.max]
         encoded = encode_simple(contour_count, end_points, flags, xs, ys, bounds)
         {data: encoded, **phantom_metrics(glyph, default_x_min, bounds[0], deltas, point_count)}
-      end
-
-      # Flags, then x coordinates, then y coordinates, each stored as a difference from the point before.
-      def read_points(data, position, point_count)
-        instruction_length = data.unpack1("@#{position} n")
-        position += 2 + instruction_length
-        flags = []
-        while flags.size < point_count
-          flag = data.getbyte(position) or raise Error, "simple glyph truncated in its flags"
-          position += 1
-          repeat = 1
-          if flag.anybits?(REPEAT)
-            repeat += data.getbyte(position) || raise(Error, "simple glyph truncated in its flags")
-            position += 1
-          end
-          repeat.times { flags << flag }
-        end
-        flags = flags.first(point_count)
-        xs, position = read_coordinates(data, position, flags, X_SHORT, X_SAME_OR_POSITIVE)
-        ys, = read_coordinates(data, position, flags, Y_SHORT, Y_SAME_OR_POSITIVE)
-        [flags, xs, ys]
-      end
-
-      def read_coordinates(data, position, flags, short, same_or_positive)
-        value = 0
-        coordinates = flags.map do |flag|
-          if flag.anybits?(short)
-            byte = data.getbyte(position) or raise Error, "simple glyph truncated in its coordinates"
-            position += 1
-            value += flag.anybits?(same_or_positive) ? byte : -byte
-          elsif flag.nobits?(same_or_positive)
-            value += data.unpack1("@#{position} s>") || raise(Error, "simple glyph truncated in its coordinates")
-            position += 2
-          end
-          value
-        end
-        [coordinates, position]
       end
 
       def encode_simple(contour_count, end_points, flags, xs, ys, bounds)
@@ -419,7 +365,7 @@ module Gamba
       # Each component's offset is a point that moves. Its bounds are those of its components' points, transformed and
       # moved, as fontTools computes them.
       def composite_outline(glyph, data, depth)
-        components = read_components(data)
+        components = read_components(data, @file.glyph_count)
         offsets = components.map { |component| component[:flags].anybits?(ARGUMENTS_ARE_XY_VALUES) ? component[:arguments] : [0, 0] }
         deltas = glyph_deltas(glyph, nil, offsets)
         points = []
@@ -450,68 +396,16 @@ module Gamba
         {data: encoded, **phantom_metrics(glyph, data.unpack1("@2 s>"), bounds[0], deltas, components.size)}
       end
 
-      def read_components(data)
-        components = []
-        position = 10
-        loop do
-          raise Error, "composite glyph truncated" if position + 4 > data.bytesize
-
-          flags, component_glyph = data.unpack("@#{position} n2")
-          raise Error, "component #{component_glyph} beyond the font's #{@file.glyph_count} glyphs" if component_glyph >= @file.glyph_count
-
-          position += 4
-          arguments = data.unpack("@#{position} #{argument_directive(flags)}")
-          position += flags.anybits?(ARGUMENTS_ARE_WORDS) ? 4 : 2
-          transform_size = if flags.anybits?(HAS_SCALE) then 2
-          elsif flags.anybits?(HAS_X_AND_Y_SCALE) then 4
-          elsif flags.anybits?(HAS_TWO_BY_TWO) then 8
-          else 0
-          end
-          transform = data.byteslice(position, transform_size)
-          raise Error, "composite glyph truncated" if arguments.any?(nil) || transform.bytesize < transform_size
-
-          position += transform_size
-          components << {flags:, glyph: component_glyph, arguments:, transform:}
-          break if flags.nobits?(MORE_COMPONENTS)
-        end
-        components
-      end
-
-      # Offsets are signed, point numbers (to match points instead) unsigned; words or bytes.
-      def argument_directive(flags)
-        directives = flags.anybits?(ARGUMENTS_ARE_XY_VALUES) ? %w[s>2 c2] : %w[n2 C2]
-        directives[flags.anybits?(ARGUMENTS_ARE_WORDS) ? 0 : 1]
-      end
-
-      # The component's moved points, transformed, then offset: by its arguments, scaled too when its flags say so, or
-      # so that its point matches the composite's point they name. Each level of nested components moves its points
+      # The component's moved points, transformed, then offset. Each level of nested components moves its points
       # again, and counts them again.
       def component_points(component, flags, arguments, composite_points, depth)
-        a, b, c, d = transform_matrix(flags, component[:transform])
+        matrix = transform_matrix(flags, component[:transform])
+        a, b, c, d = matrix
         points = moved_points(component[:glyph], depth + 1)
         count_points(points.size)
         transformed = points.map { |x, y| [(a * x) + (c * y), (b * x) + (d * y)] }
-        if flags.anybits?(ARGUMENTS_ARE_XY_VALUES)
-          x_offset, y_offset = arguments
-          x_offset, y_offset = (a * x_offset) + (c * y_offset), (b * x_offset) + (d * y_offset) if flags.anybits?(SCALED_COMPONENT_OFFSET) && flags.nobits?(UNSCALED_COMPONENT_OFFSET)
-        else
-          composite_point = composite_points[arguments[0]]
-          component_point = transformed[arguments[1]]
-          raise Error, "a component matches its point #{arguments[1]} to point #{arguments[0]}, and one does not exist" unless composite_point && component_point
-
-          x_offset = composite_point[0] - component_point[0]
-          y_offset = composite_point[1] - component_point[1]
-        end
+        x_offset, y_offset = component_offset(flags, arguments, matrix, composite_points, transformed)
         transformed.map { |x, y| [x + x_offset, y + y_offset] }
-      end
-
-      def transform_matrix(flags, transform)
-        values = transform.unpack("s>*").map { _1 / F2DOT14 }
-        if flags.anybits?(HAS_SCALE) then [values[0], 0, 0, values[0]]
-        elsif flags.anybits?(HAS_X_AND_Y_SCALE) then [values[0], 0, 0, values[1]]
-        elsif flags.anybits?(HAS_TWO_BY_TWO) then values
-        else [1, 0, 0, 1]
-        end
       end
 
       # The phantom points, after the outline's: the first at x_min - lsb, the second an advance to its right. Once

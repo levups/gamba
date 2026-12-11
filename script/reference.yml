@@ -116,7 +116,8 @@
       alt: "A line in DejaVu Sans, the fi of files joined as a ligature, then a line in DejaVu Sans Bold"
       text: >-
         A font family from its files, for <code>font:</code>. Its ligatures and kerning are on; <code>features:
-        []</code> turns them off.
+        []</code> turns them off. Emoji of a COLR colour font draw in its first palette's colours; <code>palette:
+        nil</code> draws them in the text's colour.
       example: |
         document.register_font "DejaVuSans", normal: "DejaVuSans.ttf", bold: "DejaVuSans-Bold.ttf"
         document.text "Office ﬁles, 25 € — fin", font: "DejaVuSans", size: 16

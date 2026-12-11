@@ -1614,9 +1614,9 @@ document.text "Delivery", style: :heading
 document.text "Within three working days."
 ```
 
-#### `document.register_font(family, normal:, bold: …, italic: …, bold_italic: …, features: …)`
+#### `document.register_font(family, normal:, bold: …, italic: …, bold_italic: …, features: …, palette: …)`
 
-A font family from its files, for `font:`. Its ligatures and kerning are on; `features: []` turns them off. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
+A font family from its files, for `font:`. Its ligatures and kerning are on; `features: []` turns them off. Emoji of a COLR colour font draw in its first palette's colours; `palette: nil` draws them in the text's colour. [More in the guide](https://levups.github.io/gamba/guide.html#fonts).
 
 ```ruby
 document.register_font "DejaVuSans", normal: "DejaVuSans.ttf", bold: "DejaVuSans-Bold.ttf"

@@ -60,7 +60,7 @@ module Gamba
           @ascender = Integer(@ttf.ascent * scale_factor)
           @descender = Integer(@ttf.descent * scale_factor)
           @line_gap = Integer(@ttf.line_gap * scale_factor)
-          @color_glyphs = @ttf.color_glyphs(options[:palette]) unless options[:palette].nil?
+          read_color_glyphs(options[:palette]) unless options[:palette].nil?
         end
 
         def unicode?
@@ -97,7 +97,7 @@ module Gamba
 
         def encode_text(text, options = {})
           text = text.chomp
-          return encode_with_color_glyphs(text, options) if @color_glyphs && text.each_codepoint.any? { @color_glyphs.color?(cmap[_1]) }
+          return encode_with_color_glyphs(text, options) if @color_pattern&.match?(text)
 
           encode_outlines(text, options)
         end
@@ -361,15 +361,27 @@ module Gamba
           encode_shaped(text.codepoints, options[:kerning])
         end
 
+        # A font whose characters map to no colour glyph, such as one with only COLR version 1 glyphs, draws as one
+        # without COLR. Surrogates never reach a text, and are no character a pattern takes.
+        def read_color_glyphs(palette)
+          color_glyphs = @ttf.color_glyphs(palette) or return
+          codes = cmap.filter_map { |code, glyph| code if color_glyphs.color?(glyph) && !code.between?(0xD800, 0xDFFF) }
+          return if codes.empty?
+
+          @color_glyphs = color_glyphs
+          @color_pattern = Regexp.new("[#{codes.map { format("\\u{%X}", _1) }.join}]")
+          @color_location_by_code = {}
+          @code_by_byte_by_color_subset = {}
+        end
+
         # Colour glyphs go to Type 3 fonts, whose glyphs paint their layers; the text between them is encoded as
         # usual, with neither kerning nor ligatures across an emoji.
         def encode_with_color_glyphs(text, options)
-          text.each_codepoint.slice_when { |left, right| color_code?(left) != color_code?(right) }.flat_map do |codes|
-            next encode_outlines(codes.pack("U*"), options) unless color_code?(codes.first)
+          text.each_codepoint.chunk { color_code?(_1) }.flat_map do |color, codes|
+            next encode_outlines(codes.pack("U*"), options) unless color
 
-            codes.each_with_object([]) do |code, parts|
-              subset, byte = color_location(code)
-              (parts.last && parts.last[0] == subset) ? parts.last[1] << byte : parts << [subset, byte.chr(::Encoding::BINARY)]
+            codes.map { color_location(_1) }.chunk_while { |left, right| left[0] == right[0] }.map do |locations|
+              [locations[0][0], locations.map(&:last).pack("C*")]
             end
           end
         end
@@ -381,13 +393,14 @@ module Gamba
         # Each character its own code, so that it extracts as itself, from 33: Tw spaces byte 32 of simple fonts.
         # Type 3 fonts of 223 glyphs each, named c0, c1…
         def color_location(code)
-          (@color_location_by_code ||= {})[code] ||= begin
-            @glyph_by_code_by_color_subset ||= []
-            @glyph_by_code_by_color_subset << {} if @glyph_by_code_by_color_subset.empty? || @glyph_by_code_by_color_subset.last.size == COLOR_CODES.size
-            glyph_by_code = @glyph_by_code_by_color_subset.last
-            byte = COLOR_CODES.begin + glyph_by_code.size
-            glyph_by_code[byte] = [cmap[code], code]
-            [:"c#{@glyph_by_code_by_color_subset.size - 1}", byte]
+          @color_location_by_code[code] ||= begin
+            code_by_byte = @code_by_byte_by_color_subset.values.last
+            if code_by_byte.nil? || code_by_byte.size == COLOR_CODES.size
+              code_by_byte = @code_by_byte_by_color_subset[:"c#{@code_by_byte_by_color_subset.size}"] = {}
+            end
+            byte = COLOR_CODES.begin + code_by_byte.size
+            code_by_byte[byte] = code
+            [:"c#{@code_by_byte_by_color_subset.size - 1}", byte]
           end
         end
 
@@ -429,41 +442,39 @@ module Gamba
 
         def register_color(subset)
           reference = @document.ref!(Type: :Font, Subtype: :Type3)
-          @document.before_render { embed_color(reference, @glyph_by_code_by_color_subset[Integer(subset.to_s.delete_prefix("c"))]) }
+          @document.before_render { embed_color(reference, @code_by_byte_by_color_subset.fetch(subset)) }
           reference
         end
 
         # Glyph space is text space in thousandths, as for the outline fonts, so widths are those text measured with;
         # each glyph's paths, in font units, are scaled to it.
-        def embed_color(reference, glyph_by_code)
+        def embed_color(reference, code_by_byte)
           scale = (scale_factor == 1) ? "" : "#{PDF::Core.real(scale_factor)} 0 0 #{PDF::Core.real(scale_factor)} 0 0 cm\n"
+          glyphs = code_by_byte.values.map { cmap[_1] }
+          names = glyphs.map { :"g#{_1}" }
+          widths = glyphs.map { Integer(@ttf.advance_widths[_1] * scale_factor) }
           alphas = []
           procedure_by_name = {}
-          names = []
-          widths = []
-          glyph_by_code.each_value do |glyph, _code|
-            width = Integer(@ttf.advance_widths[glyph] * scale_factor)
-            widths << width
-            names << :"g#{glyph}"
-            procedure_by_name[:"g#{glyph}"] ||= begin
+          glyphs.each_with_index do |glyph, index|
+            procedure_by_name[names[index]] ||= begin
               operators, glyph_alphas = @color_glyphs.procedure(glyph)
               alphas.concat(glyph_alphas)
-              @document.ref!({}, "#{width} 0 d0\n#{scale}#{operators}")
+              @document.ref!({}, "#{widths[index]} 0 d0\n#{scale}#{operators}")
             end
           end
           resources = {}
           resources[:ExtGState] = alphas.uniq.to_h { |alpha| [:"A#{alpha}", {Type: :ExtGState, ca: alpha / 255.0}] } if alphas.any?
-          first_code, last_code = glyph_by_code.keys.minmax
-          font_bbox = embedded_bbox { color_extremes(glyph_by_code.values.map(&:first)) }
+          first_code, last_code = code_by_byte.keys.minmax
+          font_bbox = embedded_bbox { color_extremes(glyphs) }
           # Tagged PDF requires a Type 3 font's descriptor (ISO 32000-1 table 112); readers take its line height from it.
           descriptor = @document.ref!(
-            Type: :FontDescriptor, FontName: :"#{subset_tag_for(glyph_by_code.values.map(&:first))}+#{basename.delete("\0")[0, 33]}",
+            Type: :FontDescriptor, FontName: :"#{subset_tag_for(glyphs)}+#{basename.delete("\0")[0, 33]}",
             FontBBox: font_bbox, Flags: SYMBOLIC_FLAG, StemV: stem_v, ItalicAngle: 0, Ascent: @ascender, Descent: @descender, CapHeight: cap_height
           )
           reference.data.update(
             FontBBox: font_bbox, FontMatrix: [0.001, 0, 0, 0.001, 0, 0], FontDescriptor: descriptor, CharProcs: procedure_by_name, Resources: resources,
             Encoding: {Type: :Encoding, Differences: [first_code, *names]}, FirstChar: first_code, LastChar: last_code, Widths: widths,
-            ToUnicode: @document.ref!({}, to_unicode_cmap(glyph_by_code.transform_values(&:last), code_bytes: 1))
+            ToUnicode: @document.ref!({}, to_unicode_cmap(code_by_byte, code_bytes: 1))
           )
         end
 

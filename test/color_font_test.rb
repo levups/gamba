@@ -181,27 +181,64 @@ class ColorFontTest < Minitest::Test
     end
   end
 
+  # Components placed as the glyf table says: an offset scaled by the component's transform when SCALED_COMPONENT_OFFSET
+  # asks for it, and a component matching one of its points to one of the composite's.
+  def test_components_are_placed_by_scaled_offsets_and_matched_points
+    layer = heart_layer_glyph
+    scaled, unscaled, matched, offset = spare_glyphs(4, layer)
+    composite = ->(*components) { [-1, 0, 0, 0, 0].pack("s>5") + components.join }
+    half = [8192].pack("s>")
+    path = font_with_glyphs(
+      scaled => composite.call([0x080B, layer, 400, 0].pack("n2 s>2") + half),
+      unscaled => composite.call([0x000B, layer, 200, 0].pack("n2 s>2") + half),
+      matched => composite.call([0x0023, layer, 300, 50].pack("n2 s>2"), [0x0000, layer, 0, 0].pack("n2 C2")),
+      offset => composite.call([0x0023, layer, 300, 50].pack("n2 s>2"), [0x0003, layer, 300, 50].pack("n2 s>2"))
+    )
+    file = Gamba::TrueType::File.new(File.binread(path))
+    operators = ->(glyph) { Gamba::TrueType::GlyphPath.new(file, 100_000).operators(glyph) }
+
+    assert_equal operators.call(unscaled), operators.call(scaled)
+    assert_equal operators.call(offset), operators.call(matched)
+  end
+
   private
 
   # A copy of the fixture whose heart layer's glyph lists `count` times a composite that lists `count` times an empty
-  # glyph, the glyf table rewritten with long offsets.
+  # glyph.
   def font_with_fan_out(count)
+    layer = heart_layer_glyph
+    composite, empty = spare_glyphs(2, layer)
+    fan_out = ->(component) { [-1, 0, 0, 512, 512].pack("s>5") + Array.new(count) { |index| [(index < count - 1) ? 0x22 : 0x02, component, 0, 0].pack("n2 c2") }.join }
+    font_with_glyphs(layer => fan_out.call(composite), composite => fan_out.call(empty), empty => "".b)
+  end
+
+  def tables_of(bytes)
+    Array.new(bytes.unpack1("@4 n")) { bytes.unpack("@#{12 + (_1 * 16)} a4 x4 N2") }.to_h { |tag, offset, length| [tag, bytes.byteslice(offset, length)] }
+  end
+
+  # The glyph the heart's first COLR layer draws.
+  def heart_layer_glyph
     bytes = File.binread(EMOJI)
-    tables = Array.new(bytes.unpack1("@4 n")) { bytes.unpack("@#{12 + (_1 * 16)} a4 x4 N2") }.to_h { |tag, offset, length| [tag, bytes.byteslice(offset, length)] }
-    glyph_count = tables["maxp"].unpack1("@4 n")
-    short = tables["head"].unpack1("@50 s>").zero?
-    offsets = short ? tables["loca"].unpack("n*").map { _1 * 2 } : tables["loca"].unpack("N*")
-    glyphs = Array.new(glyph_count) { |glyph| tables["glyf"].byteslice(offsets[glyph], offsets[glyph + 1] - offsets[glyph]) }
-    colr = tables["COLR"]
+    colr = tables_of(bytes)["COLR"]
     heart = Gamba::TrueType::File.new(bytes).glyph_by_code[HEART.ord]
     base_count, base_offset, layer_offset = colr.unpack("@2 n N2")
     first_layer = Array.new(base_count) { colr.unpack("@#{base_offset + (_1 * 6)} n2") }.assoc(heart).last
-    layer = colr.unpack1("@#{layer_offset + (first_layer * 4)} n")
-    composite, empty = ((1...glyph_count).to_a - [layer, heart]).last(2)
-    fan_out = ->(component) { [-1, 0, 0, 512, 512].pack("s>5") + Array.new(count) { |index| [(index < count - 1) ? 0x22 : 0x02, component, 0, 0].pack("n2 c2") }.join }
-    glyphs[layer] = fan_out.call(composite)
-    glyphs[composite] = fan_out.call(empty)
-    glyphs[empty] = "".b
+    colr.unpack1("@#{layer_offset + (first_layer * 4)} n")
+  end
+
+  # Glyphs of the fixture that neither the heart nor this layer draws, free to rewrite.
+  def spare_glyphs(count, layer)
+    file = Gamba::TrueType::File.new(File.binread(EMOJI))
+    ((1...file.glyph_count).to_a - [layer, file.glyph_by_code[HEART.ord]]).last(count)
+  end
+
+  # A copy of the fixture with these glyphs' glyf data replaced, the glyf table rewritten with long offsets.
+  def font_with_glyphs(data_by_glyph)
+    tables = tables_of(File.binread(EMOJI))
+    glyph_count = tables["maxp"].unpack1("@4 n")
+    short = tables["head"].unpack1("@50 s>").zero?
+    offsets = short ? tables["loca"].unpack("n*").map { _1 * 2 } : tables["loca"].unpack("N*")
+    glyphs = Array.new(glyph_count) { |glyph| data_by_glyph.fetch(glyph) { tables["glyf"].byteslice(offsets[glyph], offsets[glyph + 1] - offsets[glyph]) } }
     glyf = glyphs.map { _1 + ("\x00".b * (_1.bytesize % 2)) }
     tables["loca"] = glyf.each_with_object([0]) { |glyph, locations| locations << (locations.last + glyph.bytesize) }.pack("N*")
     tables["glyf"] = glyf.join
