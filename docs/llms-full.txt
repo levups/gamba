@@ -128,6 +128,13 @@ Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per 
 font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
+A variable font embeds as the static font of the position asked, by its axes or by the name of an instance:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
+```
+
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
 `document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
 
@@ -277,7 +284,8 @@ quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks 
 and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
 goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
 `name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
-file stays tagged; what sat on pages left out goes.
+file stays tagged; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once
+and in order, so is the merged file, titled as the first source; pages picked or split stay tagged but claim nothing.
 
 ## Files your users send
 
@@ -803,7 +811,7 @@ The [migration page](https://levups.github.io/gamba/migration.html) takes one in
 | `outline.define` | Headings, `role: :h1` to `:h6`, make the bookmarks |
 | `image`, `pdf_page`, `svg`, `qr_code`, `data_matrix`, `barcode`, `factur_x`, `sign` | The same names on the document; `align` for `position`, and `svg` takes a path as well as the markup |
 
-Lines and rectangles at fixed places, out of the flow, go on `document.canvas`: points are `[x, y]` from the page’s bottom left corner, as in the PDF, and each stroke takes a `line_width` (1 unless told), a `color`, a `dash` (the length of a dash, or `[dash, space]`) and an `opacity`. What it draws decorates the page: an artifact in a [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf), which readers skip. Text at a fixed position (`text_box`, `draw_text`), form fields and encryption have no native call yet. They go through `document.prawn` in a native document:
+Lines and rectangles at fixed places, out of the flow, go on `document.canvas`: points are `[x, y]` from the page’s bottom left corner, as in the PDF, and each stroke takes a `line_width` (1 unless told), a `color`, a `dash` (the length of a dash, or `[dash, space]`) and an `opacity`. What it draws decorates the page: an artifact in a [tagged document](https://levups.github.io/gamba/guide.html#tagged-pdf), which readers skip. Text at a fixed position (`text_box`, `draw_text`) and encryption have no native call yet. They go through `document.prawn` in a native document:
 
 ```ruby
 Gamba.document(page_size: "A4") do |document|
@@ -870,6 +878,25 @@ font_families.update("Inter" => {normal: {file: "Inter.ttf", features: %i[liga k
 font_families.update("Inter Tabular" => {normal: {file: "Inter.ttf", features: %i[tnum]}})
 font("Inter Tabular") { text "1,024.50" }
 ```
+
+#### Variable fonts
+
+A variable TrueType font holds every weight, or width, in one file. `variations:` picks a position on its axes, `instance:` one of the instances it names, and the font is embedded as the static font of that position, named after it (`Inter-SemiBold`, or `Inter_650wght` between instances). A family takes them per face, as a hash with the file (`{file: "InterVariable.ttf", instance: "Bold"}`), in `font_families` and in each face of Gamba’s `register_font`; `font` refuses them with a family’s name, whose bold or italic text would otherwise come out at the default position:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+text "Semibold and a half"
+font "InterVariable.ttf", instance: "SemiBold"
+text "Semibold"
+```
+
+```ruby
+document.register_font "Inter", normal: {file: "InterVariable.ttf", variations: {wght: 400}}, bold: {file: "InterVariable.ttf", instance: "Bold"}
+document.style :default, font: "Inter"
+document.text "Heading in bold", weight: :bold
+```
+
+Glyphs and advances move as the font’s `gvar` and `HVAR` tables move them, the axes mapped through its `avar`: the same outlines as fontTools’ instancer gives, and pages that draw like the foundry’s own static font. A value past an axis is clamped to it, as CSS clamps `font-variation-settings`. An axis or an instance the font lacks raises `Gamba::TrueType::Error` naming those it has, and so does a font that is not variable. Only the glyphs a document draws are moved, when it first draws them. `features:` applies to an instance as to a static font: `font "InterVariable.ttf", instance: "Bold", features: %i[tnum]`, and in Gamba’s API `register_font`’s own `features:`, to each of its faces. The instance drops the font’s hinting, which its variations do not adjust. Its vertical metrics (`MVAR`), the variations of its GPOS kerning, the glyphs its GSUB swaps past a weight or width (`FeatureVariations`, such as a dollar sign without its bar) and `Font#bbox` stay the default instance’s; the embedded font’s own box is that of the glyphs it draws. Variable fonts with CFF 2 outlines, and those whose `avar` is version 2, raise saying so.
 
 #### Hyphenation
 
@@ -952,7 +979,7 @@ With `page_size`, a name such as `"A4"` or `[width, height]` in points, each pag
 | `rotate` | A clockwise turn in degrees, a multiple of 90: `90`, `180`, `270`, or `-90` for a counterclockwise one |
 | `outline` | A title the source’s bookmarks go under |
 
-What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so PDF/UA files combine into a tagged file, though not one that claims PDF/UA or PDF/A: the title and the metadata stay behind; what sat on pages left out goes.
+What the pages carry comes along. Bookmarks, links and named destinations land on the copies of their pages, and a bookmark to a page left out goes. Form fields on the pages copied keep their values, a field named like one of an earlier source renamed `name_2`, `name_3`… Tagged sources keep their structure, under one root in the order of the sources, so tagged files combine into a tagged file; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once and in order, so is the combined file, titled as the first source: picking pages can break what PDF/UA asks of tables, lists and headings, so pages picked or split stay tagged but claim nothing. PDF/A is not carried over.
 
 `Gamba.split` cuts a PDF into parts of `every` pages, 1 by default, the last one shorter, each written as `Gamba.combine` writes it. `Gamba.page_count` counts the pages of a PDF.
 
@@ -1018,7 +1045,23 @@ choice_field "country", at: [0, 610], width: 120, height: 20, options: %w[France
 
 Each field draws its value with an appearance of its own, in Helvetica, its check marks and dots as paths, so every viewer shows it the same way without regenerating it. A value Helvetica cannot draw raises `Prawn::Errors::IncompatibleStringEncoding` rather than leave the box empty. PDF/A and tagged documents refuse fields for now, with a named violation.
 
-`Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
+A native document places fields as boxes, where the layout puts them: `text_field` and `choice_field` take the width of their box unless told, one line high, three for a multiline text field, as many as its options for a list box; `check_box` and `radio_button` are as wide as their `size`, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them, so each can sit beside its label. A field named like one already written is that field again, with the same settings and value, or raises: a field in a footer is one field with a box on every page, initials filled in once. A field that does not fit goes to the next page, like an image.
+
+```ruby
+document.row(gap: 6) do |row|
+  row.text "Name", width: 80
+  row.text_field "name", value: "Alice Martin"
+end
+document.row(gap: 4) do |row|
+  row.radio_button "size", value: "s"
+  row.text "Small", width: 40
+  row.radio_button "size", value: "m", selected: true
+  row.text "Medium"
+end
+document.choice_field "country", options: %w[France Belgique], width: 150
+```
+
+`Gamba.fill` sets the fields of an existing form, by full name: a text or a choice takes its value, a check box `true` or `false`, radio buttons the state to turn on. Their appearances are drawn anew as above, a password as asterisks and not stored, and the form’s JavaScript actions are dropped. With `flatten: true`, the values are drawn into the pages and no field is left to edit.
 
 ```ruby
 Gamba.fill(File.binread("order.pdf"), "name" => "Alice Martin", "terms" => true, flatten: true)
@@ -1439,7 +1482,7 @@ end.write("totals.pdf")
 
 ### What still goes through Prawn
 
-Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions, form fields and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
+Links are spans, or `inline_format: true`, and lines and rectangles go on `document.canvas`. Text boxes at fixed positions and encryption have no native call yet: `document.prawn` gives a native document all of Prawn’s API, and what it draws takes its place in the flow. Prawn’s table of arrays stays at `document.prawn.table`, and a native table’s block receives the `Prawn::Table` for spans and single cells.
 
 The [guide](https://levups.github.io/gamba/guide.html#native) describes how the native calls fit together, the [reference](https://levups.github.io/gamba/reference.html) shows each one with its options and what it draws, and `test/contract/gamba.yml` lists each public method with its signature: a change there is a decision, never an accident.
 
@@ -1787,9 +1830,44 @@ document.stack(padding: 8, background: brand) { |band| band.text "Printed in one
 
 ### Forms, invoices and signatures
 
+#### `document.text_field(name, **options)` `container.text_field(name, **options)` `document.check_box(name, **options)` `container.check_box(name, **options)` `document.radio_button(name, value:, **options)` `container.radio_button(name, value:, **options)` `document.choice_field(name, options:, **settings)` `container.choice_field(name, options:, **settings)`
+
+Fields a reader fills in, placed as boxes where the layout puts them: a text or choice field takes the width of its box, one line high, a check box or radio button its `size`, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them; a field named like one already written is that field again. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
+
+text_field
+
+`width` `grow` `keep_with_next` `height` `value` `size` `multiline` `password` `comb` `max_length`
+
+check_box
+
+`width` `keep_with_next` `size` `checked`
+
+radio_button
+
+`width` `keep_with_next` `size` `selected`
+
+choice_field
+
+`width` `grow` `keep_with_next` `height` `value` `size` `list`
+
+```ruby
+document.stack(gap: 8) do |form|
+  form.row(gap: 6) do |row|
+    row.text "Name", width: 40
+    row.text_field "name", value: "Alice Martin"
+  end
+  form.row(gap: 4) do |row|
+    row.radio_button "size", value: "s"
+    row.text "Small", width: 40
+    row.radio_button "size", value: "m", selected: true
+    row.text "Medium"
+  end
+end
+```
+
 #### `pdf.text_field(name, at:, width:, height:, value: …, size: …, multiline: …, password: …, comb: …, max_length: …)` `pdf.check_box(name, at:, size: …, checked: …)` `pdf.radio_buttons(name, buttons:, size: …, selected: …)` `pdf.choice_field(name, at:, width:, height:, options:, value: …, size: …, list: …)`
 
-Fields a reader fills in, placed like Prawn’s boxes, `at:` being the top left corner in the current bounding box. Reach them from native code through `document.prawn`. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
+Fields a reader fills in, placed like Prawn’s boxes, `at:` being the top left corner in the current bounding box. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
 
 ```ruby
 Prawn::Document.new(page_size: [360, 90], margin: 18) do

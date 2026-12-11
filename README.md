@@ -128,6 +128,13 @@ Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per 
 font "Inter.ttf", features: %i[liga kern tnum smcp]
 ```
 
+A variable font embeds as the static font of the position asked, by its axes or by the name of an instance:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
+```
+
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
 `document.fallback_fonts`, and web fonts in WOFF load like the TrueType or OpenType font they hold:
 
@@ -277,7 +284,8 @@ quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks 
 and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
 goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
 `name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
-file stays tagged; what sat on pages left out goes.
+file stays tagged; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once
+and in order, so is the merged file, titled as the first source; pages picked or split stay tagged but claim nothing.
 
 ## Files your users send
 
