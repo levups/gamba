@@ -251,12 +251,13 @@ module Gamba
         widget = ref!(Type: :Annot, Subtype: :Widget, Rect: widget_rectangle(corner, width, height), F: PRINT, P: page.dictionary, **entries)
         annotations = (page.dictionary.data[:Annots] ||= [])
         # Drawn where it always was, keeping the bytes Prawn's calls write, but before the widget goes on the page
-        # and in the structure: an appearance that raises, a value the font cannot draw, leaves no widget there,
-        # its object emptied.
+        # and in the structure: an appearance that raises, a value the font cannot draw, leaves no widget there. A
+        # tagged document empties its object, whose tooltip a reader would find; an untagged one writes what main
+        # writes.
         begin
           widget.data[:AP] = {N: yield} if block_given?
         rescue
-          widget.data.clear
+          widget.data.clear if tagged?
           raise
         end
         annotations << widget

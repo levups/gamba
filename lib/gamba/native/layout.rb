@@ -1595,6 +1595,7 @@ module Gamba
       # In a line of a grid, the background and the border reach down to the bottom of the line, unless the stack
       # has a height of its own.
       def paint(prawn, left, top, width, stretched_height = nil)
+        check_header_fields(prawn)
         box_height = box_height(prawn, width, stretched_height)
         decorate(prawn, left, top, width, box_height || height(prawn, width))
         room = shrinking_room(prawn, width)

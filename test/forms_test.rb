@@ -116,6 +116,14 @@ class FormsTest < Minitest::Test
           stack.text "Alice"
         end
       end
+      assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
+        ua.call.stack(**options) do |outer|
+          outer.stack(header: true) do |stack|
+            stack.row { _1.check_box "all", tooltip: "Select all" }
+            stack.text "Alice"
+          end
+        end
+      end
     end
 
     helvetica = ua.call.tap { _1.register_font "Helvetica", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf") }
