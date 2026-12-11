@@ -4,6 +4,7 @@ require_relative "test_helper"
 require "open3"
 require "gamba/prawn"
 require_relative "support/pdf_objects"
+require_relative "../bench/native_bench"
 
 # Signed documents, verified by Poppler's pdfsig: the whole file but the signature is signed, a changed byte
 # breaks it, and the chain given travels with it.
@@ -76,6 +77,85 @@ class SigningTest < Minitest::Test
     assert_raises(ArgumentError) { Prawn::Document.new.sign(certificate:, key:, appearance: {page: 1}) }
     assert_raises(ArgumentError) { Prawn::Document.new.tap { _1.sign(certificate:, key:, appearance: {page: 3, at: [0, 100]}) }.render }
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).sign(certificate:, key:, appearance: {at: [0, 100]}) }
+  end
+
+  def test_a_tagged_document_reads_its_signature_last_in_a_form_element_named_after_the_signer
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    key, certificate = self_signed("Alice Martin")
+
+    [{pdf: :ua}, {pdf: :ua, pdf_a: :a}].each do |levels|
+      document = Gamba.document(lang: "en", info: {Title: "Contract"}, **levels)
+      document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
+      document.style :default, font: "DejaVu"
+      document.text "Contract", role: :h1
+      document.sign(certificate:, key:)
+      pdf = document.to_s
+      objects = PdfObjects.new(pdf)
+      widget = objects.of_type("/Annot").first
+      root = objects.value(objects.value(objects.catalog["/StructTreeRoot"])["/K"].first)
+      form = objects.value(root["/K"].last)
+
+      assert_match(/Signature is Valid/, pdfsig(pdf))
+      assert_equal ["/Form", widget], [form["/S"], objects.value(objects.value(form["/K"].first)["/Obj"])]
+      assert_equal form, objects.value(objects.parent_tree.fetch(widget["/StructParent"]))
+      assert_equal "u:Signature of Alice Martin", widget["/TU"]
+      if system("which verapdf", out: File::NULL)
+        assert_nil Gamba::PdfCheck.pdf_a_failure(pdf, flavour: "ua1")
+        assert_nil Gamba::PdfCheck.pdf_a_failure(pdf, flavour: "3a") if levels[:pdf_a]
+      end
+    end
+  end
+
+  def test_a_tagged_signature_names_its_signer_in_words_a_reader_can_say
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    key = OpenSSL::PKey::RSA.new(2048)
+    {[["CN", "Zoë Martin"], ["O", "Example"]] => "u:Signature of Zoë Martin", [["O", "Société Example"]] => "u:Signature of O=Société Example"}.each do |entries, tooltip|
+      certificate = certificate("Alice", key.public_key, nil, key)
+      certificate.subject = OpenSSL::X509::Name.new(entries.map { [*_1, OpenSSL::ASN1::UTF8STRING] })
+      certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+      document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
+      document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
+      document.style :default, font: "DejaVu"
+      document.text "Contract", role: :h1
+      document.sign(certificate:, key:)
+
+      assert_equal tooltip, PdfObjects.new(document.to_s).of_type("/Annot").first["/TU"]
+    end
+  end
+
+  def test_a_tagged_document_rendered_again_still_reads_its_signature_last
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    key, certificate = self_signed("Alice Martin")
+    document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
+    document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
+    document.style :default, font: "DejaVu"
+    document.text "Contract", role: :h1
+    document.sign(certificate:, key:)
+    document.to_s
+    document.text "Signed by Alice Martin"
+    objects = PdfObjects.new(document.to_s)
+    root = objects.value(objects.value(objects.catalog["/StructTreeRoot"])["/K"].first)
+
+    assert_equal %w[/H1 /P /Form], root["/K"].map { objects.value(_1)["/S"] }
+  end
+
+  def test_a_signature_tooltip_names_its_field_and_a_visible_one_is_refused_under_pdf_ua
+    key, certificate = self_signed("Alice Martin")
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, tooltip: "Signature of the buyer")
+    objects = PdfObjects.new(document.render)
+
+    assert_equal "u:Signature of the buyer", objects.of_type("/Annot").first["/TU"]
+    assert_nil objects.of_type("/Annot").first["/StructParent"]
+    refute_includes Prawn::Document.new { text "Contract" }.tap { _1.sign(certificate:, key:) }.render, "/TU"
+    ua = -> { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"}) }
+    assert_raises(Prawn::Errors::PdfUaViolation) { ua.call.sign(certificate:, key:, appearance: {at: [0, 100]}) }
+    assert_raises(Prawn::Errors::PdfUaViolation) { ua.call.sign(certificate:, key:, tooltip: "") }
+    assert_raises(ArgumentError) { document.sign(certificate:, key:, tooltip: :buyer) }
+    signed = Prawn::Document.new { text "Contract" }.tap { _1.sign(certificate:, key:, tooltip: "Signature de l'acheteur, Zoë".b) }.render
+    assert_equal "u:Signature de l'acheteur, Zoë", PdfObjects.new(signed).of_type("/Annot").first["/TU"]
+    assert_silent { ua.call.sign(certificate:, key:, tooltip: "Signature de Zoë".b) }
+    assert_match(/tooltip is/, assert_raises(ArgumentError) { document.sign(certificate:, key:, tooltip: "Sign\xE9".b) }.message)
   end
 
   def test_a_key_kept_elsewhere_signs_through_a_signer

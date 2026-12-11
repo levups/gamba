@@ -258,6 +258,10 @@ module Gamba
         width
       end
 
+      # The first form field in this box, itself included, nil when it holds none.
+      def field
+      end
+
       # The least of this box that can start a page of page_height: all of it, unless it can be split.
       def first_height(prawn, width, _page_height)
         height(prawn, width)
@@ -528,8 +532,8 @@ module Gamba
           loop do
             at = relative(prawn, left, cursor.y)
             # Measured already, by a box kept with this one: its lines serve again. The rest of a paragraph is
-            # measured anew: Prawn's box hands back the line it cut without its soft hyphens, so it may wrap in more
-            # lines than it took before the break.
+            # measured anew, as it will be drawn: its widows, orphans and fit on the page come from its own lines,
+            # not from those it took before the break.
             probe = fragments.equal?(@fragments) ? measured_box(prawn, width) : laid_out(prawn, fragments, width)
             height = height_for_this_page(probe, cursor)
             if height.zero?
@@ -1119,24 +1123,30 @@ module Gamba
     end
 
     # A form field (Gamba::Forms) as a box: placed by the layout like any other, the field written where it lands.
-    # Fields have no role: a tagged document refuses them, as Prawn's do.
+    # Fields take no role: a tagged document reads each in a Form element of its own, as Prawn's.
     class Field < Node
-      OPTIONS = %i[width grow keep_with_next].freeze
+      OPTIONS = %i[width grow keep_with_next tooltip].freeze
       ROLES = [].freeze
       KIND = "a form field"
       DEFAULT_SIZE = 10
       # A line of Helvetica as the field's appearance spaces it.
       LEADING = 1.15
 
-      def initialize(name, **)
+      def initialize(name, tooltip: nil, **)
         Gamba::Forms.check_name(name)
+        tooltip = Gamba::Forms.tooltip(tooltip)
         super(**)
         check_points(:width, given_width) if given_width
         @name = name
+        @tooltip = tooltip
       end
 
       def paint(prawn, left, top, width)
         prawn.send(:joining_fields) { write(prawn, relative(prawn, left, top), width) }
+      end
+
+      def field
+        self
       end
 
       private
@@ -1191,7 +1201,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.text_field(@name, at: corner, width:, height: @height, **@options)
+        prawn.text_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options)
       end
     end
 
@@ -1211,7 +1221,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.choice_field(@name, at: corner, width:, height: @height, **@options)
+        prawn.choice_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options)
       end
     end
 
@@ -1255,7 +1265,7 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.check_box(@name, at: corner, size: @height, checked: @checked)
+        prawn.check_box(@name, at: corner, size: @height, checked: @checked, tooltip: @tooltip)
       end
     end
 
@@ -1276,7 +1286,7 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.send(:add_radio_button, @name, @value, corner, @height, @selected)
+        prawn.send(:add_radio_button, @name, @value, corner, @height, @selected, @tooltip)
       end
 
       def description
@@ -1430,6 +1440,10 @@ module Gamba
         @children = []
       end
 
+      def field
+        @children.lazy.filter_map(&:field).first
+      end
+
       def text(content, style: nil, width: nil, grow: nil, **attributes)
         add(Text.new(width:, grow:, prawn: @styles.prawn, **@styles.text_arguments(content, style, attributes)))
       end
@@ -1581,6 +1595,7 @@ module Gamba
       # In a line of a grid, the background and the border reach down to the bottom of the line, unless the stack
       # has a height of its own.
       def paint(prawn, left, top, width, stretched_height = nil)
+        check_header_fields(prawn)
         box_height = box_height(prawn, width, stretched_height)
         decorate(prawn, left, top, width, box_height || height(prawn, width))
         room = shrinking_room(prawn, width)
@@ -1598,6 +1613,7 @@ module Gamba
       # a page, unless it opens this one or its start would not fit one anyway, and breaks as if it were not kept.
       # A background or a border is drawn on each page around what it holds of the stack.
       def flow(prawn, cursor, left, width)
+        check_header_fields(prawn)
         page_height = cursor.page_height
         return super if moves_whole?(prawn, width, page_height) || (decorated? && cursor.fits?(height(prawn, width)))
 
@@ -1676,6 +1692,15 @@ module Gamba
         keep_with_what_follows(prawn, cursor, width, index)
         cursor.opening = (index.zero? && opening) || (index.positive? && kept_with_next?(index - 1))
         child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
+      end
+
+      # A tagged document reads a header's copies as artifacts, which hold no form field: one in the header raises
+      # before the stack is drawn, whether or not it grows to another page.
+      def check_header_fields(prawn)
+        return unless repeats_header? && prawn.tagged? && (field = @children.first.field)
+
+        raise prawn.send(:tagging_violation), "#{prawn.send(:tagging_standard)} reads a stack's header again on each page as an " \
+          "artifact, which holds no form field, and #{field.send(:description)} is in one: place it below the header"
       end
 
       # A header leaves room on a page for what follows it.

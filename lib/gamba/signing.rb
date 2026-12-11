@@ -24,14 +24,18 @@ module Gamba
     # makes it PAdES B-T: nothing leaves the process without it. reason, location and contact are shown by viewers.
     # appearance: {page:, at: [x, y], width:, height:, size:} shows the signature in a box, at: its top left corner in
     # points from the page's lower left one: the signer, the time, the reason and the location, in Helvetica.
-    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
+    # tooltip: names the field for screen readers; a tagged document reads it last, in a Form element, named
+    # "Signature of" the certificate's holder unless told.
+    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil, tooltip: nil)
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
-      raise tagging_violation, "#{tagging_standard} tags signature fields as Form elements, which Gamba does not do yet" if tagged?
+      tooltip = Forms.tooltip(tooltip)
+      require_tooltip("the signature", tooltip) unless tooltip.nil?
 
       box = appearance && Signing.box(appearance)
       raise Prawn::Errors::PdfAViolation, "PDF/A embeds every font, and a visible signature draws in Helvetica: sign without appearance" if box && pdf_a?
+      raise Prawn::Errors::PdfUaViolation, "PDF/UA embeds every font, and a visible signature draws in Helvetica: sign without appearance" if box && pdf_ua?
 
-      @signing = signing.merge(appearance: box)
+      @signing = signing.merge(appearance: box, tooltip:)
       self
     end
 
@@ -82,14 +86,26 @@ module Gamba
 
     # The signer, the time and what viewers show of the signature, one per line in the box.
     def self.appearance_text(signing)
-      lines = ["Signed by #{common_name(signing[:certificate]) || signing[:certificate].subject}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      lines = ["Signed by #{signer_name(signing[:certificate])}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
     end
 
+    # The certificate's common name as text: OpenSSL gives a UTF8String's bytes as binary.
     def self.common_name(certificate)
-      certificate.subject.to_a.find { _1.first == "CN" }&.at(1)
+      Tagging.text(certificate.subject.to_a.find { _1.first == "CN" }&.at(1))
+    end
+
+    def self.signer_name(certificate)
+      common_name(certificate) || certificate.subject
+    end
+
+    # The signer as a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253), never its escaped
+    # bytes.
+    def self.spoken_signer_name(certificate)
+      name = common_name(certificate)
+      (name && (name.encoding != Encoding::BINARY || name.ascii_only?)) ? name : certificate.subject.to_utf8
     end
 
     def self.text(text)
@@ -132,20 +148,33 @@ module Gamba
     private
 
     # The signature dictionary, its placeholders filled once the file is written, and its field on the first page.
+    # A tagged document reads the field last, after content added since an earlier render too.
     def prepare_signature
       raise ArgumentError, "a document to sign needs a page" if pages.empty?
 
+      signature = signature_reference
+      if tagged?
+        kids = @tagging.first.kids
+        kids.push(kids.delete(@signature_form)) unless kids.last.equal?(@signature_form)
+      end
+      signature
+    end
+
+    def signature_reference
       @signature_reference ||= begin
         signing = @signing
         signature = ref!(Signing.dictionary(signing))
         box = signing[:appearance]
         raise ArgumentError, "appearance page is #{box[:page]}: the document has #{pages.size}" if box && box[:page] > pages.size
 
-        first_page = pages[(box ? box[:page] : 1) - 1].dictionary
+        signed_page = pages[(box ? box[:page] : 1) - 1]
         widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(signature_field_name), V: signature,
-          Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: first_page)
+          Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: signed_page.dictionary)
         widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
-        (first_page.data[:Annots] ||= []) << widget
+        tooltip = signing[:tooltip] || ("Signature of #{Signing.spoken_signer_name(signing[:certificate])}" if tagged?)
+        widget.data[:TU] = field_text(tooltip) if tooltip
+        structure_annotation(@signature_form = Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
+        (signed_page.dictionary.data[:Annots] ||= []) << widget
         form = (@root.data[:AcroForm] ||= ref!(Fields: [])).data
         (form[:Fields] ||= []) << widget
         form[:SigFlags] = SIGNATURES_EXIST_APPEND_ONLY

@@ -43,6 +43,11 @@ module Gamba
         (@fonts_by_name ||= {})[name] ||= Prawn::Document.new.find_font(name)
       end
 
+      # Appearances drawn into an existing file, which Gamba does not hold to PDF/UA.
+      def pdf_ua?
+        false
+      end
+
       def text(value, width, height, size, multiline:, cells:)
         text_field_appearance(value, width, height, size, multiline:, cells:)
       end
