@@ -107,8 +107,8 @@ class HostileInputTest < Minitest::Test
     skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
 
     glyph_by_code = Gamba::TrueType::File.new(File.binread(FONT)).glyph_by_code
-    (0xF0000...0xF8000).each { glyph_by_code[_1] }
     glyph_by_code["A".ord]
+    (0xF0000...0xF8000).each { glyph_by_code[_1] }
 
     assert glyph_by_code.key?("A".ord)
   end
