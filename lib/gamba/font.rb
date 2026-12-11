@@ -104,6 +104,12 @@ module Gamba
 
       private
 
+      # Whether a font of the page already takes the identifiers F<number>.<subset>.
+      def font_number_taken?(number)
+        prefix = "F#{number}."
+        page.fonts.keys.any? { _1.to_s.start_with?(prefix) }
+      end
+
       def width_of_string(string, options = {})
         font_metric_cache.width_of(string, options)
       end
@@ -235,7 +241,7 @@ module Gamba
 
       def generate_unique_id
         font_count = @document.font_registry.size + 1
-        font_count += 1 until @document.page.fonts.keys.none? { _1.to_s.start_with?("F#{font_count}.") }
+        font_count += 1 while @document.send(:font_number_taken?, font_count)
         :"F#{font_count}"
       end
 

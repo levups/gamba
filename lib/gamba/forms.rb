@@ -67,7 +67,10 @@ module Gamba
         @current = 0
       end
 
+      # A line break left in one line of text shows as a space, as Helvetica's draws nothing: the font's glyph 0
+      # would show a box, and PDF/A and PDF/UA refuse it.
       def show(text, size)
+        text = text.tr(LINE_BREAKS, "  ") if text.match?(/[\r\n]/)
         @font.encode_text(text).map do |subset, bytes|
           switch = (subset == @current) ? "" : "/#{use(subset)} #{PDF::Core.real(size)} Tf\n"
           @current = subset

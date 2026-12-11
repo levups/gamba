@@ -20,11 +20,12 @@ module Gamba
 
     # A document lending a font file its loading and subsetting: the objects the font embeds are written by the
     # block, into the filled PDF, once every value is drawn. taken: font names the form uses already, which the
-    # font's skip.
+    # font's skip, by the numbers of those named F<number>.<subset>, as the font's own are: looked up in a set, a
+    # crafted form naming thousands of fonts costs no more than one.
     class FontHost < Prawn::Document
       def initialize(taken, &reference)
         super(&nil)
-        taken.each { page.fonts[_1] = true }
+        @taken_numbers = taken.filter_map { _1.to_s[/\AF(\d+)\./, 1]&.to_i }.to_set
         @reference = reference
         @embedding = []
       end
@@ -39,6 +40,12 @@ module Gamba
 
       def embed_fonts
         @embedding.each(&:call)
+      end
+
+      private
+
+      def font_number_taken?(number)
+        @taken_numbers&.include?(number) || super
       end
     end
 
@@ -134,23 +141,53 @@ module Gamba
     # Filled in an embedded font, the form keeps what the source claims and asks of viewers: its XMP metadata, where
     # PDF/A and PDF/UA are declared, the output intents and the file identifier PDF/A asks for, and its viewer
     # preferences. In Helvetica, which is not embedded, those claims would be false, as they would be for flattened
-    # values, drawn outside the structure tree: the filled PDF goes without them, as a combined one.
+    # values, drawn outside the structure tree: the filled PDF goes without them, as a combined one. So it does when
+    # the copy cannot keep them true (claims_kept?). The information dictionary comes along, which the XMP mirrors.
     def copy_source(pdf:, **)
       version = super
-      return version unless @font && !@flatten
+      return version unless @font && !@flatten && claims_kept?
 
       @kept_catalog = @reader.catalog.slice(:Metadata, :OutputIntents, :ViewerPreferences).transform_values { @copier.copy(_1) }
+      # PDF/A reads the metadata stream unfiltered, as Gamba writes its own.
+      @kept_catalog[:Metadata].uncompressed = true if @kept_catalog[:Metadata].respond_to?(:uncompressed=)
+      info = @reader.resolve(@reader.trailer[:Info])
+      @kept_info = info.transform_values { @copier.copy(_1) } if info.is_a?(Hash)
       @copier.finish
       version
+    end
+
+    # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
+    # (Factur-X's invoice), which the copy leaves out, or it claims PDF/A-1, whose file structure, without object
+    # streams, the copy does not write.
+    def claims_kept?
+      catalog = @reader.catalog
+      names = @reader.resolve(catalog[:Names])
+      return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
+
+      !pdf_a_1?(catalog)
+    end
+
+    def pdf_a_1?(catalog)
+      metadata = @reader.resolve(catalog[:Metadata])
+      return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
+
+      xml = @reader.decoded(metadata)
+      xml.bytesize <= MAX_XMP_BYTES && xml.b.match?(/pdfaid:part(?:\s*=\s*["']\s*1\s*["']|\s*>\s*1\s*<)/)
     end
 
     def identified?
       !@kept_catalog.nil?
     end
 
+    def finish_info(info)
+      info.data.replace(@kept_info) if @kept_info
+    end
+
     # A filled form makes no PDF/UA claim of its own: in an embedded font, it keeps the source's metadata, and its
-    # claim with it; in Helvetica, it claims nothing.
-    def note_pdf_ua(_reader, _tagged, _bookmarks)
+    # claim with it; in Helvetica, it claims nothing. whole is false when a tagged source's structure did not come
+    # over whole.
+    def note_pdf_ua(_reader, whole, _bookmarks)
+      @whole_structure = whole
     end
 
     def finish_catalog(root)
@@ -257,14 +294,29 @@ module Gamba
     def each_widget(field)
       dictionary = field[:dictionary]
       if @appearances.font && dictionary.key?(:DA) && !field[:widgets].any? { _1.equal?(dictionary) }
-        dictionary[:DA] = @appearances.setting(font_size(field, dictionary))
+        dictionary[:DA] = embedded_default_appearance(field, dictionary)
       end
       field[:widgets].each do |widget|
         left, bottom, right, top = rectangle(widget)
         size = font_size(field, widget)
-        widget[:DA] = @appearances.setting(size) if @appearances.font
+        widget[:DA] = embedded_default_appearance(field, widget) if @appearances.font
         yield widget, (right - left).abs, (top - bottom).abs, size
       end
+    end
+
+    # The default appearance the field had, its font the embedded one: its size, 0 for one that fits the box, and
+    # its colour stay for what readers type. One with no font to replace, or too long to read, is written anew.
+    def embedded_default_appearance(field, holder)
+      setting = @appearances.setting(font_size(field, holder))
+      appearance = (value_of(holder[:DA]) || field[:DA]).to_s.b
+      return setting if appearance.bytesize > MAX_DEFAULT_APPEARANCE_BYTES
+
+      appearance = appearance.gsub(/%[^\r\n]*/, " ")
+      font = nil
+      appearance.scan(%r{/[^\0\t\n\f\r /()<>\[\]{}%]+(?=[\0\t\n\f\r ]+[-+.\d]+[\0\t\n\f\r ]+Tf(?![^\0\t\n\f\r ()<>\[\]{}/%]))}) { font = Regexp.last_match }
+      return setting unless font
+
+      PDF::Core::LiteralString.new(appearance.dup.tap { _1[font.begin(0)...font.end(0)] = setting.to_s[%r{\A/\S+}] })
     end
 
     # The fonts of the form's resources, nil when a crafted file gives none, or not as dictionaries. create: makes

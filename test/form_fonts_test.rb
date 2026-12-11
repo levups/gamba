@@ -29,6 +29,48 @@ class FormFontsTest < Minitest::Test
     assert_valid order_form(pdf_a: true).to_s, "3b"
   end
 
+  def test_fill_in_an_embedded_font_names_it_in_linear_time_past_a_form_naming_thousands_of_fonts
+    font = dejavu_file
+    form = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 100, height: 20
+      fonts = send(:acro_form)[:DR][:Font]
+      (1..20_000).each { fonts[:"F#{_1}.0"] = fonts[:Helv] }
+    end.render
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    filled = Gamba.fill(form, {"name" => "Alice"}, font:)
+
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    assert_match(%r{\A/F20001\.0 }, default_appearances(filled).fetch("name"))
+  end
+
+  def test_fill_in_an_embedded_font_keeps_the_size_and_colour_readers_type_in
+    font = dejavu_file
+    appearances = {"auto" => "/Helv 0 Tf 0 0 1 rg", "sized" => "0.5 g /Helv 12 Tf", "none" => "0 g"}
+    form = Prawn::Document.new do
+      appearances.each_with_index do |(name, appearance), index|
+        text_field(name, at: [0, 700 - (30 * index)], width: 100, height: 20).data[:DA] = PDF::Core::LiteralString.new(appearance)
+      end
+    end.render
+    filled = default_appearances(Gamba.fill(form, appearances.keys.to_h { [_1, "Alice"] }, font:))
+
+    assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, filled.fetch("auto"))
+    assert_match(%r{\A0\.5 g /F1\.0 12 Tf\z}, filled.fetch("sized"))
+    assert_match(%r{\A/F1\.0 10\.0 Tf 0 g\z}, filled.fetch("none"))
+  end
+
+  def test_a_line_break_in_one_line_of_an_embedded_font_shows_as_a_space
+    document = Prawn::Document.new
+    document.text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice\nMartin", font: dejavu_file
+    blank = Prawn::Document.new.tap { _1.text_field "name", at: [0, 700], width: 200, height: 20 }.render
+    filled = Gamba.fill(blank, {"name" => "Alice\nMartin"}, font: dejavu_file)
+
+    [document.render, filled].each do |pdf|
+      shown = output("qpdf", "--qdf", "--object-streams=disable", write(pdf), "-").b.scan(/^\((.*?)\) Tj$/m).flatten
+
+      assert_equal ["Alice Martin"], shown
+    end
+  end
+
   def test_font_names_the_font_of_a_field_in_any_document
     document = Prawn::Document.new
     document.font_families["DejaVu"] = {normal: dejavu_file}
@@ -95,6 +137,24 @@ class FormFontsTest < Minitest::Test
     assert_valid filled, "ua1"
     refute Gamba::PdfCheck.pdf_a_failure(Gamba.fill(blank, "name" => "Alice"), flavour: "ua1").nil?, "a fill in Helvetica is not PDF/UA"
     assert_raises_with(ArgumentError, /TrueType or OpenType/) { Gamba.fill(blank, {"name" => "Alice"}, font: "Courier") }
+  end
+
+  def test_a_filled_form_keeps_its_source_claims_only_where_they_stay_true
+    blank = order_form(pdf_a: true, lang: "en", info: {Title: "Order", Author: "Alice"}, values: false).to_s
+    filled = Gamba.fill(blank, {"name" => "Ελένη"}, font: dejavu_file)
+    objects = PdfObjects.new(filled)
+
+    assert_equal ["Order", "Alice"], objects.info.values_at("/Title", "/Author").map { _1.delete_prefix("u:") }
+    assert_includes filled.b, "<pdfaid:part>3</pdfaid:part>", "the metadata stream stays unfiltered"
+
+    part_one = blank.b.sub("<pdfaid:part>3</pdfaid:part>", "<pdfaid:part>1</pdfaid:part>")
+    invoice = order_form(pdf_a: true, lang: "en", info: {Title: "Order"}, values: false).tap { _1.factur_x("<rsm:CrossIndustryInvoice/>") }.to_s
+    [part_one, invoice].each do |source|
+      catalog = PdfObjects.new(Gamba.fill(source, {"name" => "Ελένη"}, font: dejavu_file)).catalog
+
+      refute catalog.key?("/Metadata")
+      refute catalog.key?("/OutputIntents")
+    end
   end
 
   def test_a_pdf_a_form_filled_in_an_embedded_font_stays_pdf_a
