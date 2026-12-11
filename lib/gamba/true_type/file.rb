@@ -21,8 +21,10 @@ module Gamba
       MALFORMED_FONT_ERRORS = [ArgumentError, TypeError, RangeError, NoMethodError, FloatDomainError].freeze
       MAXIMUM_CODE_POINT = 0x10FFFF
       # Codes a cmap may walk, overlaps included: four times the 16-bit range for format 4, the Unicode range for
-      # format 12. Valid fonts walk each code once; past these, crafted ranges would hold the parse for minutes.
+      # format 12. Valid fonts cover each code once; past these, crafted overlapping ranges would hold the parse.
       MAXIMUM_CMAP_CODES = {4 => 0x40000, 12 => MAXIMUM_CODE_POINT + 1}.freeze
+      # A format 12 group's glyphs, from what its codes add to give them.
+      GROUP_GLYPH = ->(glyph_delta, code) { glyph_delta + code }
 
       Header = Data.define(:units_per_em, :x_min, :y_min, :x_max, :y_max, :index_to_location_format)
 
@@ -449,7 +451,6 @@ module Gamba
       end
 
       def parse_cmap(cmap, format, offset)
-        glyph_by_code = {}
         case format
         when 4
           segment_count = cmap.unpack1("@#{offset + 6} n") / 2
@@ -459,44 +460,66 @@ module Gamba
           deltas = cmap.unpack("@#{starts_offset + (segment_count * 2)} n#{segment_count}")
           range_offsets_offset = starts_offset + (segment_count * 4)
           range_offsets = cmap.unpack("@#{range_offsets_offset} n#{segment_count}")
-          check_cmap_size(format, starts.zip(ends))
-          segment_count.times do |segment|
-            (starts[segment]..ends[segment]).each do |code|
-              glyph =
-                if range_offsets[segment].zero?
-                  (code + deltas[segment]) & 0xFFFF
-                else
-                  glyph_offset = range_offsets_offset + (segment * 2) + range_offsets[segment] + ((code - starts[segment]) * 2)
-                  raw = cmap.unpack1("@#{glyph_offset} n").to_i
-                  raw.zero? ? 0 : (raw + deltas[segment]) & 0xFFFF
-                end
-              glyph_by_code[code] = glyph
-            end
-          end
+          segments = starts.zip(ends).each_with_index.map { |(first, last), segment| [first, last, segment] }
+          check_cmap_size(format, segments)
+          check_cmap_segments(cmap.bytesize, segments, deltas, range_offsets, range_offsets_offset)
+          glyph_for = segment_glyphs(cmap.bytesize, starts, deltas, range_offsets, range_offsets_offset)
+          Cmap.new(segments, glyph_count, glyph_for).glyph_by_code
         when 6
           first_code, count = cmap.unpack("@#{offset + 6} n2")
           count = [count, (cmap.bytesize - offset - 10) / 2].min
-          cmap.unpack("@#{offset + 10} n#{count}").each_with_index { |glyph, index| glyph_by_code[first_code + index] = glyph }
+          glyphs_from(first_code, cmap.unpack("@#{offset + 10} n#{count}"))
         when 10
           first_code, count = cmap.unpack("@#{offset + 12} N2")
           count = [count, (cmap.bytesize - offset - 20) / 2].min
-          cmap.unpack("@#{offset + 20} n#{count}").each_with_index { |glyph, index| glyph_by_code[first_code + index] = glyph }
+          glyphs_from(first_code, cmap.unpack("@#{offset + 20} n#{count}"))
         when 12
           group_count = [cmap.unpack1("@#{offset + 12} N"), (cmap.bytesize - offset - 16) / 12].min
-          groups = cmap.unpack("@#{offset + 16} N#{group_count * 3}").each_slice(3).to_a
-          check_cmap_size(format, groups.map { |start_code, end_code| [start_code, [end_code, MAXIMUM_CODE_POINT].min] })
-          groups.each do |start_code, end_code, start_glyph|
-            (start_code..[end_code, MAXIMUM_CODE_POINT].min).each { |code| glyph_by_code[code] = start_glyph + (code - start_code) }
+          groups = cmap.unpack("@#{offset + 16} N#{group_count * 3}").each_slice(3)
+          ranges = groups.map { |start_code, end_code, start_glyph| [start_code, [end_code, MAXIMUM_CODE_POINT].min, start_glyph - start_code] }
+          check_cmap_size(format, ranges)
+          Cmap.new(ranges, glyph_count, GROUP_GLYPH).glyph_by_code
+        end
+      end
+
+      # A cached font keeps the arrays this reads, not the cmap table: a byteslice of the font, which may copy it.
+      def segment_glyphs(cmap_size, starts, deltas, range_offsets, range_offsets_offset)
+        cmap_start = @location_by_tag["cmap"][0]
+        lambda do |segment, code|
+          if range_offsets[segment].zero?
+            (code + deltas[segment]) & 0xFFFF
+          else
+            glyph_offset = segment_glyph_offset(range_offsets_offset, segment, range_offsets[segment], code - starts[segment])
+            # Read from the cmap table alone, a glyph index cut by its end reads as none.
+            raw = (glyph_offset + 2 <= cmap_size) ? @bytes.unpack1("@#{cmap_start + glyph_offset} n") : 0
+            raw.zero? ? 0 : (raw + deltas[segment]) & 0xFFFF
           end
         end
-        glyph_by_code.each { |code, glyph| glyph_by_code[code] = 0 if glyph >= glyph_count }
-        glyph_by_code.default = 0
-        glyph_by_code.freeze
+      end
+
+      def segment_glyph_offset(range_offsets_offset, segment, range_offset, index)
+        range_offsets_offset + (segment * 2) + range_offset + (index * 2)
+      end
+
+      def glyphs_from(first_code, glyphs)
+        Cmap.new([[first_code, first_code + glyphs.size - 1, first_code]], glyph_count, ->(first, code) { glyphs[code - first] }).glyph_by_code
       end
 
       def check_cmap_size(format, ranges)
         codes = ranges.sum { |first, last| (last >= first) ? last - first + 1 : 0 }
         raise Error, "Malformed font: its cmap maps #{codes} codes" if codes > MAXIMUM_CMAP_CODES.fetch(format)
+      end
+
+      # Codes are looked up as text meets them: a segment that would read past the subtable raises now, not then.
+      def check_cmap_segments(cmap_size, segments, deltas, range_offsets, range_offsets_offset)
+        outside = segments.each_with_index.any? do |(first, last), segment|
+          next false if last < first
+
+          range_offset = range_offsets[segment]
+          deltas[segment].nil? || range_offset.nil? ||
+            (range_offset.nonzero? && segment_glyph_offset(range_offsets_offset, segment, range_offset, last - first) > cmap_size)
+        end
+        raise Error, "Malformed font: its cmap segments lie outside its table" if outside
       end
     end
   end
