@@ -448,15 +448,15 @@ d) Tj"
     ["bob body", "bob alt", "bob actual", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
   end
 
-  # An element on a page left out keeps what it marks on a page kept; object references naming no page, and actions of
-  # a page kept naming a field of a page left out, lead nowhere.
+  # An element on a page left out keeps what it marks on a page kept, but not the text standing for all it marked;
+  # object references naming no page, and actions of a page kept naming a field of a page left out, lead nowhere.
   def test_nothing_of_a_page_left_out_is_reached_through_what_is_kept
     literal = ->(text) { PDF::Core::LiteralString.new(text) }
     tagged = Prawn::Document.new do
       add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (alice kept) Tj ET EMC /P <</MCID 1>> BDC EMC"
       kept = state.page.dictionary
       start_new_page
-      add_content "/P <</MCID 0>> BDC EMC /P <</MCID 1>> BDC EMC"
+      add_content "/P <</MCID 0>> BDC EMC /P <</MCID 1>> BDC EMC /P <</MCID 2>> BDC EMC"
       left_out = state.page.dictionary
       link_annotation([100, 200, 300, 400], A: {Type: :Action, S: :URI, URI: literal.call("https://example.com/bob-link")})
       text_field "bob_field", at: [0, 600], width: 100, height: 20, value: "bob value"
@@ -469,19 +469,25 @@ d) Tj"
       section = ref!(Type: :StructElem, S: :Sect, P: root, Pg: left_out)
       both = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, K: [0, {Type: :MCR, Pg: kept, MCID: 1}], ActualText: literal.call("both pages"))
       alone = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, K: 1, Alt: literal.call("bob alone"))
-      section.data[:K] = [both, alone]
+      inherited = ref!(Type: :StructElem, S: :P, P: section, K: 2, Alt: literal.call("bob inherited"))
+      section.data[:K] = [both, alone, inherited]
       link_element = ref!(Type: :StructElem, S: :Link, P: root, K: [{Type: :OBJR, Obj: link}])
       form = ref!(Type: :StructElem, S: :Form, P: root, K: [{Type: :OBJR, Obj: widget}])
-      root.data.update(K: [alice, section, link_element, form], ParentTree: ref!(Nums: [0, [alice, both], 1, [both, alone]]), ParentTreeNextKey: 2)
+      # Indirect arrays, as Word and Acrobat write them.
+      nums = [0, ref!([alice, both]), 1, ref!([both, alone, inherited])]
+      root.data.update(K: [alice, section, link_element, form], ParentTree: ref!(Nums: nums), ParentTreeNextKey: 2)
       kept.data[:StructParents] = 0
       left_out.data[:StructParents] = 1
       @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
     end.render
 
-    written = qpdf(Gamba.combine([{pdf: tagged, pages: [1]}]), %w[--qdf --object-streams=disable --preserve-unreferenced])
+    combined = Gamba.combine([{pdf: tagged, pages: [1]}])
+    written = qpdf(combined, %w[--qdf --object-streams=disable --preserve-unreferenced])
+    objects = PdfObjects.new(combined)
 
-    ["alice alt", "both pages", "/Hide", "/ResetForm"].each { assert_includes written, _1 }
-    ["bob alone", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
+    assert_equal 2, objects.value(objects.parent_tree.fetch(0)).compact.size
+    ["alice alt", "/Hide", "/ResetForm"].each { assert_includes written, _1 }
+    ["both pages", "bob alone", "bob inherited", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
   end
 
   def test_unknown_options_are_refused

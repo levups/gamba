@@ -11,6 +11,9 @@ module Gamba
 
     BOXES = %i[MediaBox CropBox BleedBox TrimBox ArtBox].freeze
     SOURCE_KEYS = %i[pdf pages rotate outline].freeze
+    # What a structure element says of all its content (ISO 32000-1 table 323): title, alternate description,
+    # replacement text, expansion of an abbreviation.
+    REPLACEMENT_TEXT_KEYS = %i[T Alt ActualText E].freeze
     # Outline items and name tree nodes followed, at most: real files hold far fewer, crafted ones loop.
     MAX_OUTLINE_ITEMS = 100_000
     MAX_NAME_TREE_DEPTH = 64
@@ -204,12 +207,19 @@ module Gamba
     end
 
     # A parent tree entry of the source naming an element pruned names nothing instead, so that the element is not
-    # written; an MCID keeps its place in its page's array.
+    # written; an MCID keeps its place in its page's array, direct or indirect.
     def forget_pruned_parents(first_entry, elements)
       nums = @structure[:nums]
       (first_entry + 1).step(nums.size - 1, 2) do |index|
         parent = nums[index]
-        nums[index] = parent.is_a?(Array) ? parent.map { _1 if elements.key?(value_of(_1)) } : (parent if elements.key?(value_of(parent)))
+        entries = value_of(parent)
+        if !entries.is_a?(Array)
+          nums[index] = nil unless elements.key?(entries)
+        elsif parent.is_a?(PDF::Core::Reference)
+          parent.data = entries.map { _1 if elements.key?(value_of(_1)) }
+        else
+          nums[index] = entries.map { _1 if elements.key?(value_of(_1)) }
+        end
       end
     end
 
@@ -268,24 +278,28 @@ module Gamba
     end
 
     # Whether an element keeps content on the pages copied: its marked content and objects on pages left out go, then
-    # the elements left empty. An element on a page left out keeps what it holds on pages kept.
-    def prune_structure(element, depth)
+    # the elements left empty. An element on a page left out, its own or else its parent's, keeps what it holds on pages
+    # kept; one that loses content loses the text standing for all of it too.
+    def prune_structure(element, depth, parent_left_out = false)
       data = value_of(element)
       return false unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
 
-      left_out = data.key?(:Pg) && data[:Pg].nil?
+      left_out = data.key?(:Pg) ? data[:Pg].nil? : parent_left_out
       # An array of kids, inline or indirect, or a single kid.
       kids = value_of(data[:K])
       kids = [data[:K]] unless kids.is_a?(Array)
       kept = kids.select do |kid|
         case (content = value_of(kid))
         when Integer then !left_out
-        when Hash then content_reference?(content) ? kept_content?(content, left_out) : prune_structure(kid, depth + 1)
+        when Hash then content_reference?(content) ? kept_content?(content, left_out) : prune_structure(kid, depth + 1, left_out)
         else false
         end
       end
-      # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
-      @pruned ||= kept.size < kids.size
+      if kept.size < kids.size
+        # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
+        @pruned = true
+        REPLACEMENT_TEXT_KEYS.each { data.delete(_1) }
+      end
       data.delete(:Pg) if left_out
       data[:K] = kept
       !kept.empty?
