@@ -128,6 +128,12 @@
   prawn_raises: REXML::ParseException
   examples:
     - svg_css_selector_xpath_cannot_write
+- bug: An SVG gradient repeated or reflected through a transform that flattens it, such as a horizontal line's gradient sized on its bounding box, raises ExceptionForMatrix::ErrNotRegular
+  proof: 'SVG 1.1 §13.2.2: "When the geometry of the applicable element has no width or no height and objectBoundingBox is specified, then the given effect (e.g., a gradient or a filter) will be ignored", and a gradientTransform such as scale(0) or matrix(1 0 0 0 0 0) maps the gradient onto a line or a point, which covers no area; Chrome 158 paints nothing for any of them, a horizontal line with an objectBoundingBox gradient repeated or padded, scale(0) reflected or padded, matrix(1 0 0 0 0 0) repeated. prawn-svg draws the same gradients padded without raising, and inverts the matrix only to count the repetitions. Gamba paints them as padded ones, which leave nothing on the page, and draws the rest of the SVG'
+  prawn_issue:
+  prawn_raises: ExceptionForMatrix::ErrNotRegular
+  examples:
+    - svg_gradient_repeated_without_area
 - bug: An SVG gradient in userSpaceOnUse that leaves out x1, y1, x2 or y2, or fx and fy with cx and cy, writes null into its shading's /Coords
   proof: 'SVG 1.1 §13.2.2 defaults x1, y1 and y2 to 0% and x2 to 100%, and §13.2.3 cx, cy and r to 50% and fx and fy to cx and cy, percentages of the viewport in userSpaceOnUse; ISO 32000-1 §8.7.4.5.3 and §8.7.4.5.4, Tables 80 and 81, make /Coords an array of numbers. prawn-svg defaults them only in objectBoundingBox, and readers draw its null as 0: a linear gradient without x2 runs along the wrong axis, or collapses, and a radial one without cx draws a cone from the top left corner. Gamba gives them their defaults, as browsers draw them'
   prawn_issue:
@@ -136,16 +142,42 @@
   differences:
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
+- bug: An SVG viewBox holding fewer than four numbers, such as an empty one, raises NoMethodError
+  proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba reads them as 0, as prawn-svg reads a viewBox of words, and draws what prawn-svg draws with such a viewBox: the document and a marker are refused with a warning, and a nested svg or symbol draws at scale 1 within its clip'
+  prawn_issue:
+  prawn_raises: NoMethodError
+  examples:
+    - svg_view_box_short_of_four_numbers
+- bug: A nested SVG viewport of zero or negative size raises TypeError on a length in percent inside it, or when its viewBox gives it no size at all
+  proof: 'SVG 1.1 §7.10 resolves a percentage length that is neither horizontal nor vertical against the diagonal of the viewport; prawn-svg leaves such a viewport without a diagonal and fails on the first percentage resolved against it, though it draws everything else inside it. Gamba computes the diagonal for every viewport. A nested svg whose viewBox has a zero or negative width or height, and that has no width or height of its own, has no size: prawn-svg fails clipping to it, and Gamba clips to an empty rectangle, drawing nothing, as SVG 1.1 §7.7 has it: such a viewBox "disables rendering of the element"'
+  prawn_issue:
+  prawn_raises: TypeError
+  examples:
+    - svg_viewport_of_zero_width_with_percentages
 - bug: A date in a time zone with minutes, such as India's +05:30, is written with :00 minutes, half an hour off
   proof: 'ISO 32000-1 §7.9.4: a date string ends with the offset from UT as O HH '' mm, "mm shall be the absolute value of the offset from UT in minutes"; Prawn chops the minutes of %z and writes ''00'''
   prawn_issue:
   examples: []
+- bug: Text holding bytes its encoding cannot read, such as truncated UTF-8, raises ArgumentError in a TrueType font, with inline formatting or with indent_paragraphs
+  proof: 'Prawn documents Prawn::Errors::IncompatibleStringEncoding as "raised when [...] the user attempts to add text that isn''t compatible with UTF-8 to their document", and its built-in fonts raise it for such text; Prawn::Fonts::TTF#normalize_encoding encodes UTF-8 into UTF-8, which Ruby does without checking the bytes, so they reach String#scan, and the inline format parser and the paragraph splitter of indent_paragraphs hand them to String#gsub and String#scan first. Gamba raises IncompatibleStringEncoding naming the first bytes it cannot read, in every font; the error is raised and no PDF written, so no example renders it'
+  prawn_issue:
+  examples: []
+- bug: The line a text box cannot hold goes back to the text for the next box without its soft hyphens and zero-width spaces, and right to left text reversed
+  proof: 'Prawn documents a text box as returning "Any text that did not print under the current settings", and its manual''s line wrapping chapter says "Soft hyphens can be used to indicate where words can be hyphenated" and the zero width space "serves to mark word boundaries"; Prawn::Text::Formatted::Arranger#repack_unretrieved gives back each fragment of that line as drawn, the breaks inside it dropped and right to left text reversed, which the next box then breaks between any two letters, or reverses back. Gamba gives back the text as it was given'
+  prawn_issue:
+  examples:
+    - text_box_excess_keeps_soft_hyphens
+  differences:
+    - 'page 1: glyph 14 is ["-", "Helvetica", 12.0, 83.89, 84.62] instead of ["n", "Helvetica", 12.0, 83.89, 84.62]'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
 - bug: Wrapped text with a positive character spacing runs past the right edge of its box, or past the left one aligned right
   proof: 'ISO 32000-1 §9.3.2 adds the character spacing to the displacement of every glyph, the last one of a word too, and Prawn documents :width as the width of the box its text is wrapped in; Prawn::Text::Formatted::LineWrap measures a line word by word with width_of, which counts the spacing between the glyphs of a word only, so each word on a line is a spacing short and a line takes words that do not fit. Gamba counts a positive spacing after each word before the next one of the same fragment, and none after a soft hyphen dropped within the line; a negative one only breaks lines a little early, inside the box, and stays as in Prawn'
   prawn_issue:
   prawn_switch: ORACLE_CHARACTER_SPACING_BETWEEN_WORDS
   examples:
     - character_spacing_wrapped_lines
+    - character_spacing_wrapped_block_onto_existing_page
     - text-kerning_and_character_spacing-1
     - text_state_across_page_break
     - text_state_page_numbers

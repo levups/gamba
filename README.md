@@ -122,10 +122,17 @@ Text, styles, components, stacks, rows, grids, tables, images, SVGs, codes, head
 semantic roles and signatures are there today; forms and complex scripts come next
 ([the plan](https://github.com/levups/gamba/issues/69)).
 
-Ligatures and kerning from OpenType fonts, per font:
+Ligatures, kerning, tabular figures and small capitals from OpenType fonts, per font:
 
 ```ruby
-font "Inter.ttf", features: %i[liga kern]
+font "Inter.ttf", features: %i[liga kern tnum smcp]
+```
+
+A variable font embeds as the static font of the position asked, by its axes or by the name of an instance:
+
+```ruby
+font "InterVariable.ttf", variations: {wght: 650}
+document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
 ```
 
 Characters a font lacks, such as Greek in a Latin font, come from the families named by `fallback_fonts:` or
@@ -233,11 +240,12 @@ Gamba.sign(contract_pdf, certificate:, key:) # an existing PDF, its bytes and si
 Gamba.sign(payslip_pdf, certificate:, key:, password: "owner", appearance: {at: [360, 140]}) # encrypted, visible
 ```
 
-Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, and the
-press's ICC profile as output intent:
+Print-ready files: spot colours, a brand's ink at any tint, a bleed with crop marks around the trimmed page, the
+press's ICC profile as output intent, and images that keep their own ICC profile:
 
 ```ruby
-Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc") do
+Prawn::Document.new(page_size: [255, 156], bleed: 9, crop_marks: true, output_intent: "PSOcoated_v3.icc",
+                    image_profiles: true) do
   fill_color spot_color("PANTONE 185 C", cmyk: [0, 91, 76, 0], tint: 0.4)
 end
 ```
@@ -284,7 +292,8 @@ quarter turn clockwise, or two, or three) and `outline:`, a title its bookmarks 
 and links and bookmarks land on the copies of their pages, named destinations included; a bookmark to a page left out
 goes. Form fields on the pages copied come along, a field named like one of an earlier source renamed `name_2`,
 `name_3`… so both keep their values. Tagged sources keep their structure, under one root in order, so the merged
-file stays tagged; what sat on pages left out goes.
+file stays tagged; what sat on pages left out goes. When every source is PDF/UA and given whole, all its pages once
+and in order, so is the merged file, titled as the first source; pages picked or split stay tagged but claim nothing.
 
 ## Files your users send
 

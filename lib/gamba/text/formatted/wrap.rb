@@ -183,7 +183,7 @@ module Gamba
             line_extent = @baseline_y.zero? ? @ascender + @descender : @descender + @line_height + @leading
             return true if @baseline_y.abs + line_extent <= @height + HEIGHT_TOLERANCE
 
-            @arranger.repack_unretrieved(keep_breaks: @paragraph_justified)
+            @arranger.repack_unretrieved
             false
           end
 

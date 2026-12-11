@@ -106,11 +106,6 @@ module Gamba
             @text = process_text(@original_text)
           end
 
-          def include_trailing_white_space!
-            @format_state.delete(:exclude_trailing_white_space)
-            @text = process_text(@original_text)
-          end
-
           def space_count
             @text.count(" ")
           end
