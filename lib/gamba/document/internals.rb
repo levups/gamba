@@ -264,6 +264,13 @@ module Gamba
         end
 
         def render_document
+          output = gamba_render_output
+          output.is_a?(String) ? output : output.call
+        end
+
+        # The document finalized, and what writes it: a writer, whose call gives the file's bytes or writes them in
+        # pieces to an IO, or for a signed document, the file's bytes, patched once whole.
+        def gamba_render_output
           pages.each_with_index do |page, index|
             go_to_page(index + 1)
             close_graphics_states
@@ -278,9 +285,9 @@ module Gamba
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
           signature = prepare_signature if @signing && !tagged?
-          pdf = PDF::Core::Writer.call(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
+          writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          signature ? sign_written(pdf) : pdf
+          signature ? sign_written(writer.call) : writer.prepare
         end
       end
     end

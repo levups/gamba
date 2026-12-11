@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest/md5"
+require "stringio"
 require "zlib"
 
 module Gamba
@@ -26,7 +27,9 @@ module Gamba
           @info = info
           @version = [version, MINIMUM_VERSION].max
           @trailer = trailer
-          return unless encryption || identified
+          # document_digest serializes every object.
+          @serialized = encryption || identified
+          return unless @serialized
 
           file_identifier = PDF::Core::ByteString.new(document_digest(encryption&.identifier_secret))
           @trailer = trailer.merge(ID: [file_identifier, file_identifier])
@@ -40,41 +43,56 @@ module Gamba
           @trailer[:Encrypt] = @encryption_reference
         end
 
-        def call
-          output = "%PDF-#{version}\n".b << BINARY_MARKER
-          location_by_identifier = {}
-
-          stream_objects, packed_objects = objects.partition(&:stream?)
-          stream_objects.each do |reference|
-            location_by_identifier[reference.identifier] = [1, output.bytesize]
-            output << indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
+        # Returns the file's bytes, or writes them in pieces to destination, anything answering write (a File, a socket,
+        # a Rack stream), and returns the size written: each stream goes out as soon as it is compressed, and the file is
+        # never held whole in memory. Offsets are counted, since a pipe or a socket has no position. Every object is
+        # serialized first (see prepare), so that one which cannot be leaves the destination as it was.
+        def call(destination = nil)
+          prepare unless @location_by_identifier
+          @destination = destination || StringIO.new(+"".b)
+          @offset = 0
+          emit("%PDF-#{version}\n".b << BINARY_MARKER)
+          @stream_objects.each do |reference|
+            @location_by_identifier[reference.identifier] = [1, @offset]
+            emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
+          end
+          @loose.each do |identifier, bytes|
+            @location_by_identifier[identifier] = [1, @offset]
+            emit(bytes)
+          end
+          if @object_stream
+            @location_by_identifier[@object_stream_identifier] = [1, @offset]
+            emit_indirect_stream(@object_stream_identifier, *@object_stream)
           end
 
+          cross_reference_identifier = @object_stream_identifier + 1
+          @location_by_identifier[cross_reference_identifier] = [1, @offset]
+          emit_cross_reference_stream(cross_reference_identifier, @location_by_identifier)
+          destination ? @offset : @destination.string
+        end
+
+        # Serializes every object, the only step that can fail on a document's content, so that call can open its
+        # destination afterwards: an error then leaves a file as it was, and a Rack stream gets no start of a PDF.
+        # Returns the writer.
+        def prepare
+          @location_by_identifier = {}
+          @stream_objects, packed_objects = objects.partition(&:stream?)
           # 2026-11, macOS 27.2: Apple's PDFKit and Core Graphics (Preview, Safari, Quick Look) open no encrypted file
           # whose catalog is in an object stream.
-          if @encryption_key
-            packed_objects.delete(root)
-            location_by_identifier[root.identifier] = [1, output.bytesize]
-            output << "#{root.identifier} 0 obj\n#{PDF::Core.serialize(encrypted_strings(root.data, root.identifier))}\nendobj\n"
-            location_by_identifier[@encryption_reference.identifier] = [1, output.bytesize]
-            output << "#{@encryption_reference.identifier} 0 obj\n#{PDF::Core.serialize(@encryption_reference.data)}\nendobj\n"
-          end
+          loose = @encryption_key ? {root => encrypted_strings(root.data, root.identifier), @encryption_reference => @encryption_reference.data} : {}
+          @unpacked.each { loose[_1] = unpacked_data(_1) }
+          packed_objects -= loose.keys
+          @loose = loose.map { |reference, data| [reference.identifier, "#{reference.identifier} 0 obj\n#{PDF::Core.serialize(data)}\nendobj\n"] }
+          @object_stream_identifier = objects.size + (@encryption_reference ? 2 : 1)
+          @object_stream = object_stream(@object_stream_identifier, packed_objects, @location_by_identifier) unless packed_objects.empty?
+          @stream_objects.each do |reference|
+            raise TypeError, "object #{reference.identifier} has bytes, so its value is a dictionary: a Hash, not #{reference.data.class}" unless reference.data.is_a?(Hash)
+            raise TypeError, "the bytes of object #{reference.identifier} are a String, not #{reference.stream.class}" unless reference.stream.is_a?(String)
 
-          @unpacked.each do |reference|
-            packed_objects.delete(reference)
-            location_by_identifier[reference.identifier] = [1, output.bytesize]
-            output << "#{reference.identifier} 0 obj\n#{PDF::Core.serialize(unpacked_data(reference))}\nendobj\n"
+            PDF::Core.serialize(reference.data) unless @serialized
           end
-
-          object_stream_identifier = objects.size + (@encryption_reference ? 2 : 1)
-          unless packed_objects.empty?
-            location_by_identifier[object_stream_identifier] = [1, output.bytesize]
-            output << object_stream(object_stream_identifier, packed_objects, location_by_identifier)
-          end
-
-          cross_reference_identifier = object_stream_identifier + 1
-          location_by_identifier[cross_reference_identifier] = [1, output.bytesize]
-          output << cross_reference_stream(cross_reference_identifier, location_by_identifier)
+          PDF::Core.serialize(trailer)
+          self
         end
 
         private
@@ -117,9 +135,15 @@ module Gamba
           @encryption.encrypt(bytes, @encryption_key, identifier)
         end
 
+        # Every piece binary, so that a Rack body or anything else joining them can: an XMP stream is UTF-8.
+        def emit(bytes)
+          @offset += bytes.bytesize
+          @destination.write((bytes.encoding == Encoding::BINARY) ? bytes : bytes.b)
+        end
+
         # Streams and the strings of their dictionary are encrypted, the stream once compressed; the cross-reference
         # stream never is (ISO 32000-1 §7.5.8.4).
-        def indirect_stream(identifier, dictionary, bytes, encrypted: true, compressed: true)
+        def emit_indirect_stream(identifier, dictionary, bytes, encrypted: true, compressed: true)
           compressed &&= dictionary[:Filter].nil?
           bytes = Zlib::Deflate.deflate(bytes) if compressed
           if @encryption_key && encrypted
@@ -128,9 +152,12 @@ module Gamba
           end
           dictionary = dictionary.merge(Length: bytes.bytesize)
           dictionary[:Filter] = :FlateDecode if compressed
-          "#{identifier} 0 obj\n#{PDF::Core.serialize(dictionary)}\nstream\n".b << bytes.b << "\nendstream\nendobj\n"
+          emit("#{identifier} 0 obj\n#{PDF::Core.serialize(dictionary)}\nstream\n")
+          emit(bytes)
+          emit("\nendstream\nendobj\n")
         end
 
+        # The object stream's dictionary and contents, each reference located in it.
         def object_stream(identifier, references, location_by_identifier)
           offsets = +""
           body = +""
@@ -139,12 +166,11 @@ module Gamba
             offsets << "#{reference.identifier} #{body.bytesize} "
             body << PDF::Core.serialize(reference.data) << "\n"
           end
-          dictionary = {Type: :ObjStm, N: references.size, First: offsets.bytesize}
-          indirect_stream(identifier, dictionary, offsets << body)
+          [{Type: :ObjStm, N: references.size, First: offsets.bytesize}, offsets << body]
         end
 
         # Each row is one byte of type, then the offset or the object stream, then the generation or the index.
-        def cross_reference_stream(identifier, location_by_identifier)
+        def emit_cross_reference_stream(identifier, location_by_identifier)
           size = identifier + 1
           offset_width = [(location_by_identifier.values.map { _1[1] }.max.bit_length + 7) / 8, 1].max
           rows = (+"\x00".b) << ("\x00" * offset_width).b << "\xFF\xFF".b
@@ -153,7 +179,8 @@ module Gamba
             rows << type.chr << [field].pack("Q>").byteslice(8 - offset_width, offset_width) << [generation_or_index.to_i].pack("n")
           end
           dictionary = {Type: :XRef, Size: size, W: [1, offset_width, 2], Root: root, Info: info}.merge(trailer)
-          indirect_stream(identifier, dictionary, rows, encrypted: false) << "startxref\n#{location_by_identifier.fetch(identifier)[1]}\n%%EOF\n"
+          emit_indirect_stream(identifier, dictionary, rows, encrypted: false)
+          emit("startxref\n#{location_by_identifier.fetch(identifier)[1]}\n%%EOF\n")
         end
       end
     end
