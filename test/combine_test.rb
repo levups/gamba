@@ -462,10 +462,13 @@ d) Tj"
       text_field "bob_field", at: [0, 600], width: 100, height: 20, value: "bob value"
       link, widget = left_out.data[:Annots]
       go_to_page 1
-      # Left with no field, a reset would reset them all: it goes, but one naming a field still there stays.
+      # Left with no field, a reset would reset them all: it goes, but one naming a field still there stays, as does
+      # one that named none, and one resetting all fields but those named.
       link_annotation([0, 0, 50, 50], A: {S: :Hide, T: widget})
       link_annotation([50, 0, 100, 50], A: {S: :ResetForm, Fields: [widget]})
       link_annotation([100, 0, 150, 50], A: {S: :SubmitForm, F: literal.call("https://example.com/form"), Fields: [widget, literal.call("alice_field")]})
+      link_annotation([150, 0, 200, 50], A: {S: :SubmitForm, F: literal.call("https://example.com/every-field"), Fields: []})
+      link_annotation([200, 0, 250, 50], A: {S: :ResetForm, Flags: 1, Fields: [widget], Next: {S: :URI, URI: literal.call("https://example.com/all-but")}})
       outlines = ref!(Type: :Outlines, Count: 1)
       item = ref!(Title: literal.call("Reset"), Parent: outlines, A: ref!(S: :ResetForm, Fields: [widget]))
       outlines.data.update(First: item, Last: item)
@@ -496,8 +499,11 @@ d) Tj"
     objects = PdfObjects.new(combined)
 
     assert_equal 2, objects.value(objects.parent_tree.fetch(0)).compact.size
-    ["alice alt", "/SubmitForm", "(alice_field)"].each { assert_includes written, _1 }
-    ["both pages", "bob alone", "bob inherited", "bob-link", "bob_field", "bob value", "/Hide", "/ResetForm", "null"].each { refute_includes written, _1 }
+    ["alice alt", "(alice_field)", "every-field", "all-but", "/Flags 1"].each { assert_includes written, _1 }
+    ["both pages", "bob alone", "bob inherited", "bob-link", "bob_field", "bob value", "/Hide", "null"].each { refute_includes written, _1 }
+    actions = objects.value(objects.pages.first)["/Annots"].map { objects.value(objects.value(_1)["/A"])&.fetch("/S") }
+    assert_equal [nil, nil, "/SubmitForm", "/SubmitForm", "/ResetForm"], actions
+    assert_nil objects.catalog["/Outlines"]
   end
 
   def test_unknown_options_are_refused

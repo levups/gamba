@@ -653,9 +653,15 @@ module Gamba
       Array(@reader.resolve(form[:Fields])).each { field_kept?(_1, kept, 0, visited) } if form.is_a?(Hash)
     end
 
+    # An /Annots array the pages share is walked once.
     def annotation_numbers(pages)
+      walked = {}
       pages.each_with_object({}) do |(_reference, page), numbers|
-        Array(@reader.resolve(page[:Annots])).each { numbers[_1.number] = true if _1.is_a?(PDF::Core::Reader::Ref) }
+        annotations = page[:Annots]
+        next if annotations.is_a?(PDF::Core::Reader::Ref) && walked.key?(annotations.number)
+
+        walked[annotations.number] = true if annotations.is_a?(PDF::Core::Reader::Ref)
+        Array(@reader.resolve(annotations)).each { numbers[_1.number] = true if _1.is_a?(PDF::Core::Reader::Ref) }
       end
     end
 
@@ -698,7 +704,8 @@ module Gamba
     end
 
     # A form action without the fields of pages left out, its targets: nil when it named only those, as a reset or a
-    # submission naming no field acts on every field (ISO 32000-1 §12.7.5.2, §12.7.5.3).
+    # submission naming no field acts on every field (ISO 32000-1 §12.7.5.2, §12.7.5.3). One that named none already,
+    # or acts on every field but those named (the Include/Exclude flag, bit 1), stays.
     def acting_on_fields_kept(action)
       data = value_of(action)
       return action unless data.is_a?(Hash)
@@ -707,11 +714,16 @@ module Gamba
       key = FIELD_ACTION_TARGETS[type.respond_to?(:value) ? type.value : type.to_s]
       return action unless key && data.key?(key)
 
-      targets = value_of(data[key])
-      kept = Array(targets).compact
-      return nil if kept.empty?
+      targets = data[key]
+      targets = targets.data if targets.is_a?(PDF::Core::Reference) && targets.data.is_a?(Array)
+      targets = [targets] unless targets.is_a?(Array)
+      return action if targets.empty?
 
-      data[key] = kept if targets.is_a?(Array)
+      kept = targets.compact
+      excluding = key == :Fields && data[:Flags].is_a?(Integer) && data[:Flags].odd?
+      return nil if kept.empty? && !excluding
+
+      data[key] = kept unless kept.size == targets.size
       action
     end
 
@@ -777,12 +789,14 @@ module Gamba
       !items.empty?
     end
 
-    # Bookmarks' actions, once copied, as acting_on_fields_kept leaves them.
+    # Bookmarks' actions, once copied, as acting_on_fields_kept leaves them; a bookmark left leading nowhere goes,
+    # unless it holds others.
     def keep_field_actions(items)
       items.each do |item|
-        item[:A] = acting_on_fields_kept(item[:A]) if item.key?(:A)
         keep_field_actions(item[:children])
+        item[:A] = acting_on_fields_kept(item[:A]) if item.key?(:A)
       end
+      items.reject! { |item| item.key?(:A) && !item[:A] && !item[:Dest] && item[:children].empty? }
     end
 
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.
