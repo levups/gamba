@@ -219,6 +219,10 @@ module Gamba
         raise tagging_violation, "#{tagging_standard} reads each form field with the content, and #{description} is in an " \
           "artifact or a figure: place it in a box of the content"
       end
+      if @running_repeaters
+        raise tagging_violation, "#{tagging_standard} reads each form field once, where it stands among the content, and " \
+          "#{description} is drawn again on each page by a repeater: place it in a box of the content"
+      end
 
       check_list_nesting(:Form)
       reference = yield

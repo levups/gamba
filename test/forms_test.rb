@@ -105,6 +105,9 @@ class FormsTest < Minitest::Test
     assert_raises_with(Prawn::Errors::PdfUaViolation, /tooltip/) { ua.call.radio_button "size", value: "s" }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.stack(role: :artifact) { _1.check_box "agree", tooltip: "Agree" } }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.tap { |d| d.footer { _1.text_field "initials", tooltip: "Initials" } }.to_s }
+    repeated = ua.call.tap { |d| d.text "Order", role: :h1 }
+    repeated.prawn.repeat(:all, dynamic: true) { repeated.prawn.text_field "initials", at: [0, 50], width: 50, height: 20, tooltip: "Initials" }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /by a repeater/) { repeated.to_s }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list items/) { ua.call.stack(role: :list) { _1.check_box "agree", tooltip: "Agree" } }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { ua.call.text_field "name", tooltip: "Name", value: "Alice" }
     assert_raises(Prawn::Errors::PdfAViolation) { Gamba.document(pdf_a: :a, lang: "en").prawn.check_box "agree", at: [0, 700], tooltip: "Agree" }

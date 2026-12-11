@@ -180,9 +180,15 @@ module Gamba
       def render(*arguments)
         output = arguments.first
         @gamba_watermark&.fill_stamps(self)
-        (1..page_count).each do |page_number|
-          go_to_page(page_number)
-          repeaters.each { _1.run(page_number) }
+        begin
+          # A tagged document refuses a form field there (Tagging#tag_widget): it would be read once per page.
+          @running_repeaters = true
+          (1..page_count).each do |page_number|
+            go_to_page(page_number)
+            repeaters.each { _1.run(page_number) }
+          end
+        ensure
+          @running_repeaters = false
         end
         @debug_overlay&.draw
         pdf = render_document
