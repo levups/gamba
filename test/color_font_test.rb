@@ -265,6 +265,20 @@ class ColorFontTest < Minitest::Test
     assert_raises(Gamba::TrueType::Error) { Prawn::Document.new { font(truncated_layer, palette: 0) { text "AVA" } }.render }
   end
 
+  # A base glyph record of no layers paints nothing: its character keeps its plain outline.
+  def test_a_colour_glyph_of_no_layers_draws_its_outline
+    bytes = File.binread(DEJAVU)
+    a, v = Gamba::TrueType::File.new(bytes).glyph_by_code.values_at("A".ord, "V".ord).sort
+    tables = tables_of(bytes)
+    tables["COLR"] = [0, 2, 14, 26, 1, a, 0, 0, v, 0, 1, v, 0].pack("n2 N2 n n6 n2")
+    tables["CPAL"] = [0, 1, 1, 1, 14, 0, 68, 46, 221, 255].pack("n4 N n C4")
+    path = write_font(Gamba::TrueType::Subset.assemble(tables))
+
+    document = Prawn::Document.new
+    document.font(path, palette: 0)
+    assert_equal [0, :c0, 0], document.font.encode_text("AVA").map(&:first)
+  end
+
   # A format 10 cmap maps 32-bit codes, past Unicode: none can be typed, so none draws in colour.
   def test_codes_past_unicode_are_no_colour_glyphs
     tables = tables_of(File.binread(EMOJI))

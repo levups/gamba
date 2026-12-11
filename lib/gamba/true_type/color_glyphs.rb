@@ -152,11 +152,12 @@ module Gamba
 
           Layer.new(glyph:, color:)
         end
-        ranges = colr.unpack("@#{base_offset} n#{base_count * 3}").each_slice(3).to_h do |glyph, first_layer, count|
+        # A glyph of no layers would paint nothing: it keeps its outline.
+        ranges = colr.unpack("@#{base_offset} n#{base_count * 3}").each_slice(3).filter_map do |glyph, first_layer, count|
           raise Error, "Malformed font: a COLR glyph's layers lie past its #{layer_count} layers" if first_layer + count > layer_count
 
-          [glyph, [first_layer, count].freeze]
-        end
+          [glyph, [first_layer, count].freeze] if count.positive?
+        end.to_h
         [layers, ranges]
       end
     end
