@@ -38,6 +38,14 @@ module Gamba
       UnknownOutlineTitle = Class.new(StandardError)
       UnrecognizedTableContent = Class.new(StandardError)
       UnsupportedImageType = Class.new(StandardError)
+
+      # For text holding bytes its own encoding cannot read, such as truncated UTF-8.
+      def self.invalid_text(text)
+        invalid_bytes = text.each_char.find { |character| !character.valid_encoding? }
+        IncompatibleStringEncoding.new("Your document includes text that is not valid #{text.encoding}: " \
+          "#{invalid_bytes.inspect} is not a character in it. Fix the encoding where the text comes from, " \
+          "or remove such bytes with String#scrub.")
+      end
     end
   end
 end

@@ -356,12 +356,47 @@
 - section: Forms, invoices and signatures
   id: compliance
   entries:
+    - id: native-form-fields
+      methods:
+        - "Gamba::Document#text_field"
+        - "Gamba::Layout::Container#text_field"
+        - "Gamba::Document#check_box"
+        - "Gamba::Layout::Container#check_box"
+        - "Gamba::Document#radio_button"
+        - "Gamba::Layout::Container#radio_button"
+        - "Gamba::Document#choice_field"
+        - "Gamba::Layout::Container#choice_field"
+      alt: "Name beside a text field holding Alice Martin, then two radio buttons labelled Small and Medium, Medium chosen"
+      text: >-
+        Fields a reader fills in, placed as boxes where the layout puts them: a text or choice field takes the width of
+        its box, one line high, a check box or radio button its <code>size</code>, 12 unless told. Radio buttons of one
+        name form one field, whatever boxes hold them; a field named like one already written is that field again.
+      options:
+        "text_field": Gamba::Layout::TextField::OPTIONS
+        "check_box": Gamba::Layout::CheckBox::OPTIONS
+        "radio_button": Gamba::Layout::RadioButton::OPTIONS
+        "choice_field": Gamba::Layout::ChoiceField::OPTIONS
+      example: |
+        document.stack(gap: 8) do |form|
+          form.row(gap: 6) do |row|
+            row.text "Name", width: 40
+            row.text_field "name", value: "Alice Martin"
+          end
+          form.row(gap: 4) do |row|
+            row.radio_button "size", value: "s"
+            row.text "Small", width: 40
+            row.radio_button "size", value: "m", selected: true
+            row.text "Medium"
+          end
+        end
+      page: [360, 88]
+      guide: forms
     - id: form-fields
       methods: ["Prawn::Document#text_field", "Prawn::Document#check_box", "Prawn::Document#radio_buttons", "Prawn::Document#choice_field"]
       alt: "A text field holding Alice Martin, a ticked check box, two radio buttons with the second chosen, and a field holding France"
       text: >-
         Fields a reader fills in, placed like Prawn’s boxes, <code>at:</code> being the top left corner in the current
-        bounding box. Reach them from native code through <code>document.prawn</code>.
+        bounding box.
       example: |
         Prawn::Document.new(page_size: [360, 90], margin: 18) do
           text_field "name", at: [0, 54], width: 200, height: 20, value: "Alice Martin"

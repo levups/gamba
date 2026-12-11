@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
+require "objspace"
 require "timeout"
 
 # Features that swap one glyph for another (GSUB lookup type 1): tabular figures, small capitals. The fixtures are
@@ -223,10 +224,67 @@ class OpenTypeSubstitutionTest < Minitest::Test
     count = 10
     shared = [2, 0xFFFF, *Array.new(0xFFFF) { |glyph| [glyph, glyph, 1] }.flatten].pack("n*")
     subtables = Array.new(count) { |index| [2, 18, 4, 0, 24 * (count - index), 24 * (count - index), 1, 1, 0, 1, 1, 1].pack("n*") }
-    font = FakeFont.new(gsub({"kern" => [0]}, [[2, subtables]]) + shared, {65 => 1}, 40)
-    def font.table(tag) = (gsub if tag == "GPOS")
 
-    assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::OpenTypeLayout.new(font, %i[kern]) }
+    assert_raises(Gamba::TrueType::Error) { kern_layout(gsub({"kern" => [0]}, [[2, subtables]]) + shared) }
+  end
+
+  # Seven pair subtables reading one class definition of every glyph as both their class definitions.
+  def test_pair_subtables_sharing_one_class_definition_hold_it_once
+    count = 7
+    class_definition = [2, 1, 0, 0xFFFF, 1].pack("n*")
+    subtables = Array.new(count) { |index| [2, (18 * (count - index)) + class_definition.bytesize, 4, 0, 18 * (count - index), 18 * (count - index), 1, 1, 0].pack("n*") }
+    table = gsub({"kern" => [0]}, [[2, subtables]]) + class_definition + [1, 1, 5].pack("n*")
+    GC.disable
+    before = GC.stat[:malloc_increase_bytes]
+    kern_layout(table)
+
+    assert_operator GC.stat[:malloc_increase_bytes] - before, :<, 8 << 20
+  ensure
+    GC.enable
+  end
+
+  # 400 pair subtables of ten bytes, each declaring 65,535 pair sets past the end of its table.
+  def test_pair_subtables_declaring_more_pair_sets_than_their_table_holds_raise_at_once
+    count = 400
+    subtables = Array.new(count) { |index| [1, 10 * (count - index), 4, 0, 0xFFFF].pack("n*") }
+    subtables[-1] += [1, 1, 5].pack("n*")
+
+    assert_raises(Gamba::TrueType::Error) { Timeout.timeout(5) { kern_layout(gsub({"kern" => [0]}, [[2, subtables]])) } }
+  end
+
+  # 1,000 first glyphs sharing one pair set of 5,000 records, the last of them naming glyph 7.
+  def test_pairs_of_one_long_pair_set_are_looked_up_at_once
+    covered = 1000
+    records = 5000
+    set = [records, *([0xFFFF, 0] * (records - 1)), 7, -40 & 0xFFFF].pack("n*")
+    subtable = [1, 10 + (2 * covered), 4, 0, covered, *Array.new(covered, 20 + (2 * covered))].pack("n*") + [2, 1, 0, covered - 1, 0].pack("n*") + set
+    layout = kern_layout(gsub({"kern" => [0]}, [[2, [subtable]]]))
+
+    Timeout.timeout(5) { (0...covered).each { |left| (1..24).each { |right| layout.kerning(left, right) } } }
+    assert_equal [-40, nil], [layout.kerning(3, 7), layout.kerning(3, 25)]
+  end
+
+  # A pair set declaring three records where the table holds one.
+  def test_a_pair_set_past_the_end_of_its_table_raises
+    subtable = [1, 12, 4, 0, 1, 18].pack("n*") + coverage([5]) + [3, 7, -40 & 0xFFFF].pack("n*")
+    layout = kern_layout(gsub({"kern" => [0]}, [[2, [subtable]]]))
+
+    assert_raises(Gamba::TrueType::Error) { layout.kerning(5, 9) }
+  end
+
+  # Ten subtables each covering the whole font, in a table padded to afford them: a layout, kept by its document,
+  # keeps none of them.
+  def test_coverages_read_while_building_a_layout_are_not_kept
+    count = 10
+    subtables = Array.new(count) { [1, 6, 1].pack("n3") + [2, 1, 0, 0xFFFF, 0].pack("n*") }
+    table = gsub({"smcp" => [0]}, [[1, subtables]]) + ("\0".b * (1 << 20))
+    GC.start
+    before = ObjectSpace.memsize_of_all
+    layout = layout_for(table, %i[smcp])
+    GC.start
+
+    assert_operator ObjectSpace.memsize_of_all - before, :<, 8 << 20
+    assert_equal 2, layout.glyph_by_code[65]
   end
 
   def test_ligature_sets_naming_one_long_ligature_over_and_over_raise_at_once
@@ -266,6 +324,12 @@ class OpenTypeSubstitutionTest < Minitest::Test
     glyph_by_code = {65 => 1, 66 => 2, 67 => 3, 68 => 4}
     glyph_by_code.default = 0
     Gamba::TrueType::OpenTypeLayout.new(FakeFont.new(table, glyph_by_code.freeze, 40), features)
+  end
+
+  def kern_layout(table)
+    font = FakeFont.new(table, {65 => 1}, 40)
+    def font.table(tag) = (gsub if tag == "GPOS")
+    Gamba::TrueType::OpenTypeLayout.new(font, %i[kern])
   end
 
   # A GSUB table with a latn script whose default language uses every feature, {tag => [lookup index, …]}, and

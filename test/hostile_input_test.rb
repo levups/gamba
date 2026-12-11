@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
+require "objspace"
 require "timeout"
 require "zlib"
 
@@ -41,6 +42,75 @@ class HostileInputTest < Minitest::Test
 
     cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 0, 0, 8].pack("n2N3") + ([0, 0x10FFFF, 1].pack("N3") * 8)
     assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(font_with_table("cmap", cmap)) }
+  end
+
+  # Parsed fonts stay cached: an SVG's @font-face may load dozens of these, each kept for the life of the process.
+  def test_a_format_12_group_mapping_every_code_point_holds_only_the_codes_looked_up
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1].pack("n2N3") + [0, 0x10FFFF, 0].pack("N3")
+    GC.disable
+    before = GC.stat[:malloc_increase_bytes]
+    font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
+
+    assert_operator GC.stat[:malloc_increase_bytes] - before, :<, 4 << 20
+    assert_equal [0, 65, 0], font.glyph_by_code.values_at(0, 65, 0x10FFFF)
+  ensure
+    GC.enable
+  end
+
+  # Groups that do not overlap, listed from the last code down, cost what they cost listed in order.
+  def test_format_12_groups_listed_backwards_cost_what_they_cost_in_order
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    groups = Array.new(100_000) { |index| [index * 2, index * 2, 1] }
+    allocated = [groups, groups.reverse].map do |listed|
+      input = font_with_table("cmap", [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 16 + (listed.size * 12), 0, listed.size].pack("n2N3") + listed.flatten.pack("N*"))
+      before = GC.stat(:total_allocated_objects)
+      font = Gamba::TrueType::File.new(input)
+      assert_equal [1, 0, 1], font.glyph_by_code.values_at(0, 1, 2)
+      GC.stat(:total_allocated_objects) - before
+    end
+
+    assert_operator allocated.last, :<, allocated.first * 1.5
+  end
+
+  # 100,000 one-code groups and 200,000 that end before they start: a parsed font keeps a few words per group mapped.
+  def test_a_format_12_cmap_of_many_groups_keeps_little_past_its_bytes
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    groups = Array.new(100_000) { |index| [index * 2, index * 2, 1] } + Array.new(200_000) { [10, 9, 1] }
+    cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 16 + (groups.size * 12), 0, groups.size].pack("n2N3") + groups.flatten.pack("N*")
+    input = font_with_table("cmap", cmap)
+    font, retained = retained_after { Gamba::TrueType::File.new(input) }
+
+    assert_operator retained, :<, 4 << 20
+    assert_equal [1, 0, 1], font.glyph_by_code.values_at(0, 1, 2)
+  end
+
+  # A format 4 cmap followed by 4 MB of other subtables, then by another table.
+  def test_a_format_4_cmap_keeps_none_of_its_table_past_the_font_bytes
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    subtable = [4, 0, 0, 4, 0, 0, 0, 66, 0xFFFF, 0, 65, 0xFFFF, 0, 1, 4, 0, 36, 37].pack("n18")
+    subtable[2, 2] = [subtable.bytesize].pack("n")
+    cmap = [0, 1, 3, 1, 12].pack("n3 n N") + subtable + ("\0".b * (4 << 20))
+    input = font_with_table("cmap", cmap) + ("\0".b * 16)
+    font, retained = retained_after { Gamba::TrueType::File.new(input) }
+
+    assert_operator retained, :<, 2 << 20
+    assert_equal [36, 37], font.glyph_by_code.values_at(65, 66)
+  end
+
+  # Codes missing from the font, as a fallback check asks of each character, leave room for those it maps.
+  def test_codes_missing_from_a_font_do_not_crowd_out_those_it_maps
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    glyph_by_code = Gamba::TrueType::File.new(File.binread(FONT)).glyph_by_code
+    glyph_by_code["A".ord]
+    (0xF0000...0xF8000).each { glyph_by_code[_1] }
+
+    assert glyph_by_code.key?("A".ord)
   end
 
   def test_a_name_table_with_records_past_its_end_leaves_the_font_usable
@@ -221,6 +291,39 @@ class HostileInputTest < Minitest::Test
     assert_equal [[:bold]], fragments.map { _1[:styles] }.uniq
   end
 
+  def test_text_its_encoding_cannot_read_raises_an_error_naming_the_bytes
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    truncated = "caf\xC3 alice"
+    calls = {
+      text: -> { _1.text truncated },
+      text_box: -> { _1.text_box truncated, at: [0, 700], width: 100 },
+      formatted_text: -> { _1.formatted_text [{text: "alice "}, {text: truncated}] },
+      draw_text: -> { _1.draw_text truncated, at: [0, 0] },
+      width_of: -> { _1.width_of truncated },
+      inline_format: -> { _1.text "<b>#{truncated}</b>", inline_format: true },
+      indent_paragraphs: -> { _1.text truncated, indent_paragraphs: 20 },
+      fallback_fonts: lambda do |document|
+        document.font_families.update("DejaVu" => {normal: FONT})
+        document.text truncated, fallback_fonts: ["DejaVu", "Helvetica"]
+      end
+    }
+    message = 'Your document includes text that is not valid UTF-8: "\xC3" is not a character in it. ' \
+      "Fix the encoding where the text comes from, or remove such bytes with String#scrub."
+    raise_in = ->(font, call) { assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Prawn::Document.new.tap { _1.font font }.then(&call) } }
+    calls.each do |name, call|
+      [FONT, "Helvetica"].each { |font| assert_equal message, raise_in.call(font, call).message, "#{name} in #{font}" }
+    end
+    utf16 = raise_in.call("Helvetica", -> { _1.text "a\x00b".dup.force_encoding(Encoding::UTF_16LE), inline_format: true })
+    assert_includes utf16.message, "not valid UTF-16LE"
+    [FONT, "Helvetica"].each do |font|
+      shift_jis = raise_in.call(font, -> { _1.text "a\x81".dup.force_encoding(Encoding::Shift_JIS) })
+      assert_includes shift_jis.message, 'not valid Shift_JIS: "\x81"', font
+    end
+    # Not text at all: Prawn raises the same.
+    raise_in.call(FONT, -> { _1.formatted_text [{text: :alice}] })
+  end
+
   def test_an_encrypted_identifier_tells_nothing_without_the_password
     invoice = lambda do |amount, password|
       Prawn::Document.new { text "Amount due: #{amount} EUR" }.tap { _1.encrypt_document(user_password: password) }.render
@@ -267,6 +370,17 @@ class HostileInputTest < Minitest::Test
 
   def chunk(type, data)
     [data.bytesize].pack("N") + type + data.b + [Zlib.crc32(type + data.b)].pack("N")
+  end
+
+  # What the block returns, and the bytes still held once it has run: what a cached parse keeps.
+  # Ruby scans stacks conservatively, so a temporary left on one may count as kept: the input is built before, the
+  # block runs on a thread of its own whose stack is gone by the time it is measured. A font shares its input's bytes.
+  def retained_after
+    GC.start
+    before = ObjectSpace.memsize_of_all
+    kept = Thread.new { yield }.value
+    GC.start
+    [kept, ObjectSpace.memsize_of_all - before]
   end
 
   # DejaVu Sans with one table replaced: the directory is rewritten to point at the new bytes, appended last.

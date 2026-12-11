@@ -13,7 +13,7 @@ module Gamba
       raise SkipElementQuietly if attributes["id"].nil?
 
       @parent_gradient = document.gradients[href_attribute[1..]] if href_attribute && href_attribute[0] == "#" # rubocop:disable Performance/ArraySemiInfiniteRangeSlice -- String
-      @transform_matrix = Matrix.identity(3)
+      @transform_matrix = Prawn::SVG::Matrix3.identity
       @wrap = :pad
 
       assert_compatible_prawn_version
@@ -68,11 +68,11 @@ module Gamba
         width = bounding_x2 - bounding_x1
         height = bounding_y1 - bounding_y2
 
-        bounding_box_to_user_space_matrix = Matrix[
-          [width, 0.0, bounding_x1],
-          [0.0, height, document.sizing.output_height - bounding_y1],
-          [0.0, 0.0, 1.0]
-        ]
+        bounding_box_to_user_space_matrix = Prawn::SVG::Matrix3.new(
+          width, 0.0, bounding_x1,
+          0.0, height, document.sizing.output_height - bounding_y1,
+          0.0, 0.0, 1.0
+        )
 
         svg_to_pdf_matrix * bounding_box_to_user_space_matrix * transform_matrix
       else
@@ -81,7 +81,11 @@ module Gamba
     end
 
     def svg_to_pdf_matrix
-      @svg_to_pdf_matrix ||= Matrix[[1.0, 0.0, 0.0], [0.0, -1.0, document.sizing.output_height], [0.0, 0.0, 1.0]]
+      @svg_to_pdf_matrix ||= Prawn::SVG::Matrix3.new(
+        1.0, 0.0, 0.0,
+        0.0, -1.0, document.sizing.output_height,
+        0.0, 0.0, 1.0
+      )
     end
 
     def type

@@ -105,12 +105,14 @@ module Gamba
   module TrueType
     autoload :Error, ::File.expand_path("gamba/true_type/file", __dir__)
     autoload :File, ::File.expand_path("gamba/true_type/file", __dir__)
+    autoload :Cmap, ::File.expand_path("gamba/true_type/cmap", __dir__)
     autoload :Subset, ::File.expand_path("gamba/true_type/subset", __dir__)
     autoload :SimpleSubsets, ::File.expand_path("gamba/true_type/simple_subsets", __dir__)
     autoload :CffSubset, ::File.expand_path("gamba/true_type/cff_subset", __dir__)
     autoload :OpenTypeLayout, ::File.expand_path("gamba/true_type/open_type_layout", __dir__)
     autoload :Woff, ::File.expand_path("gamba/true_type/woff", __dir__)
     autoload :Woff2, ::File.expand_path("gamba/true_type/woff2", __dir__)
+    autoload :Instance, ::File.expand_path("gamba/true_type/instance", __dir__)
   end
 end
 
