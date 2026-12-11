@@ -111,6 +111,7 @@ module Gamba
     autoload :OpenTypeLayout, ::File.expand_path("gamba/true_type/open_type_layout", __dir__)
     autoload :Woff, ::File.expand_path("gamba/true_type/woff", __dir__)
     autoload :Woff2, ::File.expand_path("gamba/true_type/woff2", __dir__)
+    autoload :Instance, ::File.expand_path("gamba/true_type/instance", __dir__)
   end
 end
 

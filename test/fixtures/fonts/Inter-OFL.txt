@@ -1,6 +1,8 @@
 Inter-Subset.otf and Inter-Subset.ttf are subsets of Inter 4.0 (Inter-Regular.otf), made for Gamba's tests with
 fontTools: digits, Latin letters and a few punctuation marks, with the tnum, smcp and c2sc features; the .ttf has its
-outlines converted to quadratic curves. Inter is Copyright (c) 2016-2023 The Inter Project Authors
+outlines converted to quadratic curves. Inter-Variable-Subset.ttf, from Inter 4's variable font, and
+Inter-SemiBold-Subset.otf, from its static SemiBold, are cut with fontTools' pyftsubset to the characters the variable
+font tests draw. Inter is Copyright (c) 2016-2023 The Inter Project Authors
 (https://github.com/rsms/inter), licensed under the SIL Open Font License, Version 1.1, below. It declares no Reserved
 Font Name.
 

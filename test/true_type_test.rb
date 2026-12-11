@@ -3,11 +3,13 @@
 require_relative "test_helper"
 require_relative "support/pdf_objects"
 require "gamba"
-require "zlib"
+require_relative "support/woff_bytes"
 
 # Fonts may come from users: each table format maps as the OpenType specification says, and a malformed font
 # fails with an error, not exhausting memory or reading past its data.
 class TrueTypeTest < Minitest::Test
+  include WoffBytes
+
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
 
   def setup
@@ -77,11 +79,11 @@ class TrueTypeTest < Minitest::Test
 
   # Prawn's encoding, through TTFunk: every subset holds a space, which stays in the subset of the character before it.
   def test_a_space_stays_in_the_subset_of_the_character_before_it
-    font = Prawn::Document.new.font(FONT)
+    font = Gamba::Prawn::Document.new.font(FONT)
 
     assert_equal [[1, "! "], [0, "tea "], [1, "!"]], font.encode_text("€ tea €")
     assert_equal [[0, " "], [1, "! "]], font.encode_text(" € ", kerning: true)
-    assert_equal [[1, "! "], [0, "tea "], [1, "!"]], Prawn::Document.new.font(FONT, features: [:liga]).encode_text("€ tea €")
+    assert_equal [[1, "! "], [0, "tea "], [1, "!"]], Gamba::Prawn::Document.new.font(FONT, features: [:liga]).encode_text("€ tea €")
   end
 
   # As in Prawn, each kerned run is encoded on its own: one starting with a space starts from the first subset.
@@ -93,7 +95,7 @@ class TrueTypeTest < Minitest::Test
       file.write(font_with_table("kern", kern))
       file.close
 
-      assert_equal [[0, "a"], [1, ["!", 48.828125]], [0, " tea"]], Prawn::Document.new.font(file.path).encode_text("a€ tea", kerning: true)
+      assert_equal [[0, "a"], [1, ["!", 48.828125]], [0, " tea"]], Gamba::Prawn::Document.new.font(file.path).encode_text("a€ tea", kerning: true)
     end
   end
 
@@ -154,7 +156,7 @@ class TrueTypeTest < Minitest::Test
     Dir.mktmpdir do |directory|
       woff = File.join(directory, "DejaVuSans.woff")
       File.binwrite(woff, woff_bytes(File.binread(FONT)))
-      draw = ->(font) { Prawn::Document.new { font(font) && text("Hello alice Ελένη café") }.render }
+      draw = ->(font) { Gamba::Prawn::Document.new { font(font) && text("Hello alice Ελένη café") }.render }
 
       assert_equal draw.call(FONT), draw.call(woff)
     end
@@ -182,22 +184,6 @@ class TrueTypeTest < Minitest::Test
   end
 
   private
-
-  # A WOFF 1.0 file of the font's tables, each compressed with zlib where that makes it smaller.
-  def woff_bytes(font)
-    count = font.unpack1("@4 n")
-    tables = (0...count).map { |index| font.unpack("@#{12 + (index * 16)} a4 N N N").then { |tag, checksum, offset, length| [tag, checksum, font.byteslice(offset, length)] } }
-    directory = +"".b
-    body = +"".b
-    tables.each do |tag, checksum, data|
-      packed = Zlib::Deflate.deflate(data, 9)
-      packed = data if packed.bytesize >= data.bytesize
-      directory << [tag, 44 + (20 * count) + body.bytesize, packed.bytesize, data.bytesize, checksum].pack("a4 N4")
-      body << packed << ("\0" * ((4 - (packed.bytesize % 4)) % 4))
-    end
-    sfnt_size = 12 + (16 * count) + tables.sum { |_tag, _checksum, data| (data.bytesize + 3) & ~3 }
-    ["wOFF", font.unpack1("N"), 44 + directory.bytesize + body.bytesize, count, 0, sfnt_size, 1, 0, 0, 0, 0, 0, 0].pack("a4 N N n n N n n N5") + directory + body
-  end
 
   # A "kern" feature for "latn" with one class pair adjustment: glyphs 36, 37 and 38 are classes 1, 2 and 3
   # before glyph 57, class 1, both in format 1 class definitions.
