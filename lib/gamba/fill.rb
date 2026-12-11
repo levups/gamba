@@ -16,7 +16,7 @@ module Gamba
     DEFAULT_SIZE = 10
     # A default appearance names a font, a size and a colour: a few dozen bytes. Past these, its size is the default.
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
-    MAX_FONT_SIZE = 1000
+    MAX_FONT_SIZE_POINTS = 1000
 
     # A document lending a font file its loading and subsetting: the objects the font embeds are written by the
     # block, into the filled PDF, once every value is drawn. taken: font names the form uses already, which the
@@ -88,12 +88,35 @@ module Gamba
         (@fonts_by_name ||= {})[name] ||= Prawn::Document.new.find_font(name)
       end
 
+      # Appearances drawn into an existing file, which Gamba does not hold to PDF/UA or PDF/A.
+      def pdf_ua?
+        false
+      end
+
+      def pdf_a?
+        false
+      end
+
       def text(value, width, height, size, multiline:, cells:)
         text_field_appearance(value, width, height, size, multiline:, cells:, font: @font)
       end
 
+      # A list box shows every option the file gives: a character of another option that the font, Helvetica or
+      # font:, cannot draw shows as "?", and only the value set, the caller's own, raises.
       def list(options, value, width, height, size)
-        list_appearance(options, value, width, height, size, font: @font)
+        list_appearance(options, value, width, height, size, font: @font, drawn: options.map { (_1 == value) ? _1 : drawable(_1) })
+      end
+
+      def drawable(text)
+        embedded = @font && EmbeddedFont.new(@font)
+        text.each_char.map { drawable_character?(_1, embedded) ? _1 : "?" }.join
+      end
+
+      def drawable_character?(character, embedded)
+        form_text(character, embedded)
+        true
+      rescue Prawn::Errors::IncompatibleStringEncoding
+        false
       end
 
       def string(text)
@@ -127,6 +150,11 @@ module Gamba
 
     def identified?
       !@kept_catalog.nil?
+    end
+
+    # A filled form makes no PDF/UA claim of its own: in an embedded font, it keeps the source's metadata, and its
+    # claim with it; in Helvetica, it claims nothing.
+    def note_pdf_ua(_reader, _tagged, _bookmarks)
     end
 
     def finish_catalog(root)
@@ -163,7 +191,7 @@ module Gamba
         next unless dictionary.is_a?(Hash)
 
         partial = dictionary[:T]
-        name = partial ? [prefix, partial.to_s.then { decode(_1) }].reject(&:empty?).join(".") : prefix
+        name = partial ? [prefix, decode_leniently(partial.to_s)].reject(&:empty?).join(".") : prefix
         own = inherited.merge(dictionary.slice(:FT, :Ff, :DA, :Opt, :MaxLen))
         children = Array(value_of(dictionary[:Kids])).select { value_of(_1).is_a?(Hash) && value_of(_1)[:T] }
         if children.empty?
@@ -188,9 +216,17 @@ module Gamba
     def fill_text(field, value)
       flags = field[:Ff].to_i
       text = value.to_s
-      field[:dictionary][:V] = @appearances.string(text)
-      shown = flags.anybits?(Forms::PASSWORD) ? "*" * text.length : text
-      cells = field[:MaxLen] if flags.anybits?(Forms::COMB)
+      password = flags.anybits?(Forms::PASSWORD)
+      # A password is drawn as asterisks and never stored (ISO 32000-1 §12.7.4.3, Table 228), as text_field does.
+      if password
+        field[:dictionary].delete(:V)
+      else
+        field[:dictionary][:V] = @appearances.string(text)
+      end
+      shown = password ? "*" * text.length : text
+      max_length = value_of(field[:MaxLen])
+      # A crafted file's MaxLen may be anything: the value is then drawn on one line, not in cells.
+      cells = max_length if flags.anybits?(Forms::COMB) && max_length.is_a?(Integer) && max_length.positive?
       each_widget(field) do |widget, width, height, size|
         widget[:AP] = {N: @appearances.text(shown, width, height, size, multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end
@@ -212,7 +248,7 @@ module Gamba
     end
 
     def fill_choice(field, value)
-      options = Array(value_of(field[:Opt])).map { decode(Array(value_of(_1)).last.to_s) }
+      options = Array(value_of(field[:Opt])).map { decode_leniently(Array(value_of(_1)).last.to_s) }
       raise ArgumentError, "#{value.inspect} is none of the options, #{options.inspect}" unless options.include?(value.to_s)
 
       field[:dictionary][:V] = @appearances.string(value.to_s)
@@ -257,15 +293,16 @@ module Gamba
     # The size of the widget's default appearance, or its field's, which it inherits (ISO 32000-1 §12.7.3.3); 10
     # where it lets viewers choose.
     # Read token by token, in time linear in its length: a pattern scanning for the number before Tf rescans each
-    # run of digits from every position, quadratic on a crafted one.
+    # run of digits from every position, quadratic on a crafted one. Tokens end at PDF whitespace and delimiters, and
+    # a comment runs to the end of its line (ISO 32000-1 §7.2.2, §7.2.3).
     def font_size(field, widget)
       appearance = (value_of(widget[:DA]) || field[:DA]).to_s.b
       return DEFAULT_SIZE if appearance.bytesize > MAX_DEFAULT_APPEARANCE_BYTES
 
-      tokens = appearance.split
+      tokens = appearance.gsub(/%[^\r\n]*/, " ").scan(%r{/?[^\0\t\n\f\r ()<>\[\]{}/%]+})
       index = tokens.rindex("Tf")
       size = Float(tokens[index - 1].delete_suffix("."), exception: false) if index&.positive?
-      (size&.finite? && size.positive? && size <= MAX_FONT_SIZE) ? size : DEFAULT_SIZE
+      (size&.positive? && size <= MAX_FONT_SIZE_POINTS) ? size : DEFAULT_SIZE
     end
 
     def strip_actions(field)
@@ -331,14 +368,6 @@ module Gamba
       left, right = [values[0] || 0.0, values[2] || 0.0].minmax
       bottom, top = [values[1] || 0.0, values[3] || 0.0].minmax
       [left, bottom, right, top]
-    end
-
-    # A PDF text string as UTF-8: UTF-16 with its byte order mark, PDFDocEncoding read as Latin-1 otherwise.
-    def decode(text)
-      bytes = text.b
-      return bytes.byteslice(2..).force_encoding(Encoding::UTF_16BE).encode(Encoding::UTF_8) if bytes.start_with?("\xFE\xFF".b)
-
-      bytes.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
     end
   end
 end

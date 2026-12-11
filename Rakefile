@@ -27,6 +27,11 @@ task :bench do
   ruby "bench/compare.rb"
 end
 
+desc "Time Gamba.combine merging 500 one-page labels, and its peak memory, without JIT and with YJIT"
+task "bench:combine" do
+  ruby "bench/combine.rb"
+end
+
 namespace :docs do
   desc "Highlight the code blocks of docs/*.html with Rouge"
   task :highlight do
@@ -36,6 +41,16 @@ namespace :docs do
   desc "Fail if a code block of docs/*.html is not highlighted"
   task "highlight:check" do
     ruby "script/highlight_docs.rb", "--check"
+  end
+
+  desc "Write docs/reference.html and its images from script/reference.yml and the code"
+  task :reference do
+    ruby "-Ilib", "script/reference_docs.rb"
+  end
+
+  desc "Fail if docs/reference.html or one of its images is out of date"
+  task "reference:check" do
+    ruby "-Ilib", "script/reference_docs.rb", "--check"
   end
 
   desc "Write docs/llms.txt and docs/llms-full.txt from docs/*.html and the README"

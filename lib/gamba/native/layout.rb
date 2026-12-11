@@ -142,6 +142,7 @@ module Gamba
       end
 
       def draw_header
+        @document.debug_overlay&.outline(@left, outer.absolute_top, @header_width, @header.height(@document, @header_width))
         @header.paint(@document, @left, outer.absolute_top, @header_width)
       end
     end
@@ -181,13 +182,21 @@ module Gamba
       def start_part(top)
         @top = top
         @offset = @document.page.content_stream.bytesize
+        @annotation_count = annotation_count
         @graphic_state = @document.graphic_state.dup
       end
 
+      # A part holding only form fields adds annotations to its page, no content.
       def end_part(bottom, skip_empty: false)
-        return if skip_empty && @document.page.content_stream.bytesize == @offset
+        return if skip_empty && @document.page.content_stream.bytesize == @offset && annotation_count == @annotation_count
 
         @stack.decorate_beneath(@document, @offset, @graphic_state, @left, @top, @box_width, @top - bottom)
+      end
+
+      private
+
+      def annotation_count
+        @document.page.dictionary.data[:Annots]&.size.to_i
       end
     end
 
@@ -266,15 +275,23 @@ module Gamba
       # What a container or the document calls: in a tagged document, the box flows or is painted within its
       # structure element (Gamba::Tagging), or as an artifact.
       def flow_tagged(prawn, cursor, left, width)
-        return flow(prawn, cursor, left, width) unless prawn.tagged?
+        overlay = prawn.debug_overlay
+        return overlay.flow(cursor, left, width) { flow_in_structure(prawn, cursor, left, width) } if overlay
 
-        tag(prawn) { flow(prawn, cursor, left, width) }
+        flow_in_structure(prawn, cursor, left, width)
       end
 
       def paint_tagged(prawn, left, top, width, stretched_height = nil)
+        prawn.debug_overlay&.outline(left, top, width, painted_height(prawn, width, stretched_height))
         return paint_stretched(prawn, left, top, width, stretched_height) unless prawn.tagged?
 
         tag(prawn) { paint_stretched(prawn, left, top, width, stretched_height) }
+      end
+
+      # How high the box is drawn at a place its container chose: a container stretched to a line of a grid is as
+      # high as the line.
+      def painted_height(prawn, width, stretched_height)
+        stretched_height || height(prawn, width)
       end
 
       # A box that cannot be split goes to the next page when the rest of this one is too short for it.
@@ -309,6 +326,12 @@ module Gamba
       # given the room it shrinks in.
       def paint_stretched(prawn, left, top, width, stretched_height)
         stretched_height ? paint(prawn, left, top, width, stretched_height) : paint(prawn, left, top, width)
+      end
+
+      def flow_in_structure(prawn, cursor, left, width)
+        return flow(prawn, cursor, left, width) unless prawn.tagged?
+
+        tag(prawn) { flow(prawn, cursor, left, width) }
       end
 
       def check_lang(lang)
@@ -462,6 +485,11 @@ module Gamba
         box.height - box.descender - trimmed_above(prawn, box, width)
       end
 
+      # A text given room is drawn shrunk to fit it, or else as high as it is, whatever the line it is on.
+      def painted_height(prawn, width, room)
+        height(prawn, width, room)
+      end
+
       # Prawn's text box aligns a text from the top of its first line to the bottom of its last one, but centres
       # it from the top of its first line to the baseline of its last. A trimmed text aligns as high as it is.
       def aligned_height(prawn, width, valign, room = nil)
@@ -501,17 +529,11 @@ module Gamba
 
         with_font(prawn) do
           fragments = @fragments
-          # How high the rest of the paragraph is at most, once a page took its first lines.
-          rest_height = nil
           loop do
             at = relative(prawn, left, cursor.y)
-            # The rest fits whole: no rule can apply, and nothing needs to be wrapped twice.
-            if rest_height && cursor.fits?(rest_height)
-              cursor.y -= advance(located { box(prawn, fragments, at, width, MEASURING_HEIGHT_POINTS).tap(&:render) })
-              break
-            end
-
-            # Measured already, by a box kept with this one: its lines serve again.
+            # Measured already, by a box kept with this one: its lines serve again. The rest of a paragraph is
+            # measured anew, as it will be drawn: its widows, orphans and fit on the page come from its own lines,
+            # not from those it took before the break.
             probe = fragments.equal?(@fragments) ? measured_box(prawn, width) : laid_out(prawn, fragments, width)
             height = height_for_this_page(probe, cursor)
             if height.zero?
@@ -532,8 +554,6 @@ module Gamba
             cursor.y -= advance(box)
             break if unprinted.empty?
 
-            # A first line takes no more than the line spacing it had below the line before it.
-            rest_height = probe.height - height
             fragments = unprinted
             cursor.next_page
           end
@@ -1114,14 +1134,15 @@ module Gamba
 
       def initialize(name, tooltip: nil, **)
         Gamba::Forms.check_name(name)
-        Gamba::Forms.check_tooltip(tooltip)
+        tooltip = Gamba::Forms.tooltip(tooltip)
         super(**)
+        check_points(:width, given_width) if given_width
         @name = name
         @tooltip = tooltip
       end
 
       def paint(prawn, left, top, width)
-        write(prawn, relative(prawn, left, top), width)
+        prawn.send(:joining_fields) { write(prawn, relative(prawn, left, top), width) }
       end
 
       def field
@@ -1130,22 +1151,26 @@ module Gamba
 
       private
 
-      def measure(_prawn, _width)
+      def measure(_prawn, width)
+        raise Prawn::Errors::CannotFit, "#{description} has #{width.round(1)} pt of width left: give the boxes beside it less" unless width.positive?
+
         @height
       end
 
-      def check_size(size)
-        raise ArgumentError, "size is #{size.inspect}: give a font size in points, above 0" unless size.is_a?(Numeric) && size.finite? && size.positive?
+      def check_points(option, value)
+        raise ArgumentError, "#{option} is #{value.inspect}: give a number of points, above 0" unless value.is_a?(Numeric) && value.finite? && value.positive?
+      end
+
+      def check_boolean(option, value)
+        raise ArgumentError, "#{option} is #{value.inspect}: give true or false" unless [true, false].include?(value)
       end
 
       # The height given, or that of lines of text at size within the field's padding; one line gets room above
       # and below, as Prawn's examples draw it.
       def field_height(height, size, lines)
-        if height
-          raise ArgumentError, "height is #{height.inspect}: give a height in points, above 0" unless height.is_a?(Numeric) && height.finite? && height.positive?
-
-          return height
-        end
+        check_points(:size, size)
+        check_points(:height, height) if height
+        return height if height
         return size * 2 if lines == 1
 
         (2 * Gamba::Forms::PADDING) + (lines * size * LEADING)
@@ -1165,8 +1190,10 @@ module Gamba
         super(name, **)
         raise ArgumentError, "value is #{value.inspect}: give a String" unless value.nil? || value.is_a?(String)
 
+        {multiline:, password:, comb:}.each { |option, setting| check_boolean(option, setting) }
         Gamba::Forms.check_text(value, comb:, max_length:)
-        check_size(size)
+        # ISO 32000-1 Table 228: Comb may be set only with Multiline and Password clear.
+        raise ArgumentError, "comb takes neither multiline nor password" if comb && (multiline || password)
         @height = field_height(height, size, multiline ? MULTILINE_LINES : 1)
         @options = {value:, size:, multiline:, password:, comb:, max_length:, font:}
       end
@@ -1174,7 +1201,7 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.send(:joining_fields) { prawn.text_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options) }
+        prawn.text_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options)
       end
     end
 
@@ -1185,8 +1212,8 @@ module Gamba
 
       def initialize(name, options:, height: nil, value: nil, size: DEFAULT_SIZE, list: false, font: nil, **)
         super(name, **)
+        check_boolean(:list, list)
         Gamba::Forms.check_choice(options, value)
-        check_size(size)
         @height = field_height(height, size, list ? options.size : 1)
         @options = {options:, value:, size:, list:, font:}
       end
@@ -1194,19 +1221,20 @@ module Gamba
       private
 
       def write(prawn, corner, width)
-        prawn.send(:joining_fields) { prawn.choice_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options) }
+        prawn.choice_field(@name, at: corner, width:, height: @height, tooltip: @tooltip, **@options)
       end
     end
 
     # A square field as wide and high as its size, drawn at the left of its box.
     class SquareField < Field
-      # As wide as its size: it does not grow.
       OPTIONS = (Field::OPTIONS - %i[grow] + %i[size]).freeze
       DEFAULT_SIZE = 12
 
       def initialize(name, size: DEFAULT_SIZE, **)
         super(name, **)
-        check_size(size)
+        check_points(:size, size)
+        raise ArgumentError, "width is #{given_width.inspect}: #{description} is #{size} pt wide, give at least that" if given_width && given_width < size
+
         @height = size
       end
 
@@ -1214,13 +1242,21 @@ module Gamba
       def width
         super || @height
       end
+
+      private
+
+      def measure(prawn, width)
+        raise Prawn::Errors::CannotFit, "#{description} is #{@height} pt wide, its box #{width.round(1)} pt: give it more room, or a smaller size" if width < @height - FIT_TOLERANCE_POINTS
+
+        super
+      end
     end
 
     class CheckBox < SquareField
       OPTIONS = (SquareField::OPTIONS + %i[checked]).freeze
 
       def initialize(name, checked: false, **)
-        raise ArgumentError, "checked is #{checked.inspect}: give true or false" unless [true, false].include?(checked)
+        check_boolean(:checked, checked)
 
         super(name, **)
         @checked = checked
@@ -1229,7 +1265,7 @@ module Gamba
       private
 
       def write(prawn, corner, _width)
-        prawn.send(:joining_fields) { prawn.check_box(@name, at: corner, size: @height, checked: @checked, tooltip: @tooltip) }
+        prawn.check_box(@name, at: corner, size: @height, checked: @checked, tooltip: @tooltip)
       end
     end
 
@@ -1240,11 +1276,11 @@ module Gamba
       def initialize(name, value:, selected: false, **)
         raise ArgumentError, "value is #{value.inspect}: give the non-empty String the button sends" unless value.is_a?(String) && !value.empty?
         raise ArgumentError, "value is \"Off\": it names the state of a button turned off, give another" if value == "Off"
-        raise ArgumentError, "selected is #{selected.inspect}: give true or false" unless [true, false].include?(selected)
+        check_boolean(:selected, selected)
 
-        super(name, **)
         @value = value
         @selected = selected
+        super(name, **)
       end
 
       private
@@ -1357,14 +1393,6 @@ module Gamba
     end
 
     class Container < Node
-      def field
-        @children.each do |child|
-          found = child.field
-          return found if found
-        end
-        nil
-      end
-
       include Builder
 
       OPTIONS = (Node::OPTIONS + %i[height min_height valign gap padding background border_width border_color radius numbering]).freeze
@@ -1412,6 +1440,10 @@ module Gamba
         @children = []
       end
 
+      def field
+        @children.lazy.filter_map(&:field).first
+      end
+
       def text(content, style: nil, width: nil, grow: nil, **attributes)
         add(Text.new(width:, grow:, prawn: @styles.prawn, **@styles.text_arguments(content, style, attributes)))
       end
@@ -1422,7 +1454,14 @@ module Gamba
         stream = prawn.page.content_stream
         start = stream.bytesize
         decorate(prawn, left, top, width, height, graphic_state)
-        stream.insert(offset, stream.slice!(start..))
+        decoration = stream.slice!(start..)
+        stream.insert(offset, decoration)
+        prawn.debug_overlay&.inserted(offset, decoration.bytesize)
+      end
+
+      # Its decoration's height: told, stretched to a line of a grid, its min_height, or else its content's.
+      def painted_height(prawn, width, stretched_height)
+        box_height(prawn, width, stretched_height) || height(prawn, width)
       end
 
       private
@@ -1556,6 +1595,7 @@ module Gamba
       # In a line of a grid, the background and the border reach down to the bottom of the line, unless the stack
       # has a height of its own.
       def paint(prawn, left, top, width, stretched_height = nil)
+        check_header_fields(prawn)
         box_height = box_height(prawn, width, stretched_height)
         decorate(prawn, left, top, width, box_height || height(prawn, width))
         room = shrinking_room(prawn, width)
@@ -1573,6 +1613,7 @@ module Gamba
       # a page, unless it opens this one or its start would not fit one anyway, and breaks as if it were not kept.
       # A background or a border is drawn on each page around what it holds of the stack.
       def flow(prawn, cursor, left, width)
+        check_header_fields(prawn)
         page_height = cursor.page_height
         return super if moves_whole?(prawn, width, page_height) || (decorated? && cursor.fits?(height(prawn, width)))
 
@@ -1653,14 +1694,18 @@ module Gamba
         child.flow_tagged(prawn, cursor, left + @padding_left, child_width(child, width))
       end
 
-      # A header leaves room on a page for what follows it. A tagged document reads its copies as artifacts, which
-      # hold no form field: one in the header raises before the stack is drawn, not on the page its data grows to.
+      # A tagged document reads a header's copies as artifacts, which hold no form field: one in the header raises
+      # before the stack is drawn, whether or not it grows to another page.
+      def check_header_fields(prawn)
+        return unless repeats_header? && prawn.tagged? && (field = @children.first.field)
+
+        raise prawn.send(:tagging_violation), "#{prawn.send(:tagging_standard)} reads a stack's header again on each page as an " \
+          "artifact, which holds no form field, and #{field.send(:description)} is in one: place it below the header"
+      end
+
+      # A header leaves room on a page for what follows it.
       def header_bounds(prawn, cursor, left, width)
         header = @children.first
-        if prawn.tagged? && (field = header.field)
-          raise prawn.send(:tagging_violation), "#{prawn.send(:tagging_standard)} reads a stack's header again on each page as an " \
-            "artifact, which holds no form field, and #{field.send(:description)} is in one: place it below the header"
-        end
         header_width = child_width(header, width)
         header_height = header.height(prawn, header_width) + @gap
         if header_height >= cursor.page_height
@@ -1762,6 +1807,11 @@ module Gamba
     class Group < Stack
       def push(node)
         add(node)
+      end
+
+      # Gamba's own grouping of boxes kept with the next: debug: true outlines the boxes, not it.
+      def flow_tagged(prawn, cursor, left, width)
+        flow_in_structure(prawn, cursor, left, width)
       end
     end
 

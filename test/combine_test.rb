@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "gamba/prawn"
+require "digest"
 require "timeout"
 require_relative "support/pdf_objects"
 
@@ -30,6 +31,24 @@ class CombineTest < Minitest::Test
     combined = Gamba.combine([alice, bob])
 
     assert_equal rasterized(alice) + rasterized(bob), rasterized(combined)
+  end
+
+  # Sources without outlines, forms or tags combine into the file Gamba 2.2.0 wrote, before those were carried over,
+  # byte for byte. Pinned by each object, its number and its decoded stream rather than by the bytes, which change with
+  # the zlib that compressed them.
+  def test_sources_without_outlines_forms_or_tags_combine_as_before
+    alice = classic_pdf({4 => stream("BT /F1 24 Tf 72 700 Td (alice) Tj ET")})
+    label = classic_pdf({3 => PAGE.sub("612 792", "288 432"), 4 => stream("BT /F1 12 Tf 20 400 Td (bob) Tj ET 10 10 100 50 re S")})
+    combinations = {
+      "4b7dc77b" => [[alice, label, two_rotated_pages_sharing_a_stamp]],
+      "5286c49f" => [[label, alice, two_rotated_pages_sharing_a_stamp], {page_size: LABEL, orientation: :portrait}],
+      "c357743e" => [[two_rotated_pages_sharing_a_stamp, alice], {page_size: "A4", orientation: :landscape}],
+      "a3ae5d07" => [[label] * 20]
+    }
+
+    digests = combinations.values.map { |sources, options| Digest::SHA256.hexdigest(objects_written(Gamba.combine(sources, **options.to_h)))[0, 8] }
+
+    assert_equal combinations.keys, digests
   end
 
   def test_files_qpdf_rewrote_draw_the_same_pages
@@ -657,6 +676,30 @@ d) Tj"
 
   def stream(content)
     "<< /Length #{content.bytesize} >>\nstream\n#{content}\nendstream"
+  end
+
+  # Each object of a PDF by number, its stream decoded and its compressed length left out, then the trailer's root
+  # and information dictionary: what the file says, whatever zlib packed it into.
+  def objects_written(pdf)
+    reader = PDF::Core::Reader.new(pdf)
+    plain = lambda do |value|
+      case value
+      when PDF::Core::Reader::Ref then PDF::Core::Reference.new(value.number, nil)
+      when Hash then value.transform_values(&plain)
+      when Array then value.map(&plain)
+      else value
+      end
+    end
+    containers = %w[ObjStm XRef].map { PDF::Core::Name.new(value: _1) }
+    written = (1...reader.next_object_number).filter_map do |number|
+      value = reader.object(number)
+      next "#{number} #{PDF::Core.serialize(plain.call(value))}" unless value.is_a?(PDF::Core::Reader::Stream)
+      next if containers.include?(value.dictionary[:Type])
+
+      "#{number} #{PDF::Core.serialize(plain.call(value.dictionary.except(:Length, :Filter)))} #{reader.decoded(value)}"
+    end
+    written << "#{reader.version} #{PDF::Core.serialize(plain.call(reader.trailer.slice(:Root, :Info)))}"
+    written.join("\n")
   end
 
   # A PDF 1.4 file with an xref table, as most carriers' label services still write them: catalog 1, pages 2,

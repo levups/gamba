@@ -36,6 +36,14 @@ class PdfObjects
     value(value(@objects.fetch("trailer")["value"]["/Root"]))
   end
 
+  def info
+    value(@objects.fetch("trailer")["value"]["/Info"])
+  end
+
+  def metadata
+    stream(catalog["/Metadata"]).force_encoding(Encoding::UTF_8)
+  end
+
   def pages
     value(catalog["/Pages"])["/Kids"]
   end

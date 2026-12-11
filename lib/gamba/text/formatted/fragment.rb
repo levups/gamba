@@ -8,7 +8,7 @@ module Gamba
         class Fragment
           TRAILING_WHITE_SPACE = /[ \t]\z/
 
-          attr_reader :format_state, :text
+          attr_reader :format_state, :text, :original_text
           attr_writer :width, :word_break_after
           attr_accessor :line_height, :descender, :ascender, :word_spacing, :left, :baseline
 
@@ -103,11 +103,6 @@ module Gamba
             return if @format_state[:direction]
 
             @format_state[:direction] = direction
-            @text = process_text(@original_text)
-          end
-
-          def include_trailing_white_space!
-            @format_state.delete(:exclude_trailing_white_space)
             @text = process_text(@original_text)
           end
 

@@ -207,10 +207,7 @@ module Gamba
           "yet: give a span a link, or leave the annotation out"
       end
 
-      reference = yield
-      link.kids << Tagging::Annotation.new(reference, page)
-      (@tagged_annotations ||= []) << [reference, link, page]
-      reference
+      structure_annotation(link, yield, page)
     end
 
     # A form field's widget annotation, the block's, in a Form element of its own under the current element: what a
@@ -222,18 +219,22 @@ module Gamba
         raise tagging_violation, "#{tagging_standard} reads each form field with the content, and #{description} is in an " \
           "artifact or a figure: place it in a box of the content"
       end
+      if @running_repeaters
+        raise tagging_violation, "#{tagging_standard} reads each form field once, where it stands among the content, and " \
+          "#{description} is drawn again on each page by a repeater: place it in a box of the content"
+      end
 
       check_list_nesting(:Form)
       reference = yield
-      add_widget(Tagging::Element.new(:Form, @tagging.last), reference, page)
+      structure_annotation(Tagging::Element.new(:Form, @tagging.last), reference, page)
     end
 
     private
 
-    # The widget, an OBJR kid of its Form element, mapped back to it by the parent tree.
-    def add_widget(form, reference, page)
-      form.kids << Tagging::Annotation.new(reference, page)
-      (@tagged_annotations ||= []) << [reference, form, page]
+    # The annotation, an OBJR kid of its Link or Form element, mapped back to it by the parent tree.
+    def structure_annotation(element, reference, page)
+      element.kids << Tagging::Annotation.new(reference, page)
+      (@tagged_annotations ||= []) << [reference, element, page]
       reference
     end
 
@@ -427,7 +428,8 @@ module Gamba
       reference.data.replace(Type: :StructElem, S: element.type, P: parent, **element.attributes)
       reference.data[:K] = element.kids.filter_map do |kid|
         case kid
-        when Tagging::Element then structure_reference(kid, reference, references, kept_pages)
+        # A Form element holds one widget, and goes with the page it is on (ISO 14289-1 §7.18.4).
+        when Tagging::Element then structure_reference(kid, reference, references, kept_pages) unless kid.type == :Form && kid.kids.none? { kept_pages[_1.page] }
         when Tagging::Annotation then {Type: :OBJR, Obj: kid.reference, Pg: kid.page.dictionary} if kept_pages[kid.page]
         else
           page, mcid = kid

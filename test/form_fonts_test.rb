@@ -118,6 +118,18 @@ class FormFontsTest < Minitest::Test
     assert_includes output("pdftotext", write(filled), "-"), "Ελένη"
   end
 
+  def test_fill_in_an_embedded_font_shows_each_option_of_a_list_box_the_font_can_draw
+    blank = Prawn::Document.new do
+      widget = choice_field "city", at: [0, 700], width: 200, height: 60, options: %w[Paris Lyon Nice], list: true
+      widget.data[:Opt] = ["Αθήνα", "Ελένη", "x\u{10FFFD}"].map { field_text(_1) }
+    end.render
+    filled = Gamba.fill(blank, {"city" => "Ελένη"}, font: dejavu_file)
+    text = output("pdftotext", write(filled), "-")
+
+    assert_includes text, "Αθήνα"
+    assert_includes text, "x?"
+  end
+
   private
 
   def order_form(values: true, **options)

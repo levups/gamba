@@ -48,12 +48,16 @@ class FormsTest < Minitest::Test
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.text_field "name", at: [0, 700], width: 100, height: 20, value: "Ελένη" }
     assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, comb: true }
     assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, value: "123456", max_length: 5 }
+    [0, -2, 2.5, "5"].each do |max_length|
+      assert_raises(ArgumentError) { document.text_field "code", at: [0, 700], width: 100, height: 20, comb: true, max_length: }
+    end
     assert_raises(ArgumentError) { document.text_field "", at: [0, 700], width: 100, height: 20 }
     assert_raises(ArgumentError) { document.radio_buttons "size", buttons: {"s" => [0, 0]}, selected: "xl" }
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).text_field "name", at: [0, 700], width: 100, height: 20, value: "Alice" }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
     assert_raises(ArgumentError) { document.check_box "agree", at: [0, 700], tooltip: 42 }
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.render), "-").first.b, "/Widget"
   end
 
   def test_a_tagged_form_reads_each_widget_in_a_form_element_named_by_its_tooltip
@@ -101,15 +105,34 @@ class FormsTest < Minitest::Test
     assert_raises_with(Prawn::Errors::PdfUaViolation, /tooltip/) { ua.call.radio_button "size", value: "s" }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.stack(role: :artifact) { _1.check_box "agree", tooltip: "Agree" } }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /artifact or a figure/) { ua.call.tap { |d| d.footer { _1.text_field "initials", tooltip: "Initials" } }.to_s }
+    repeated = ua.call.tap { |d| d.text "Order", role: :h1 }
+    repeated.prawn.repeat(:all, dynamic: true) { repeated.prawn.text_field "initials", at: [0, 50], width: 50, height: 20, tooltip: "Initials" }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /by a repeater/) { repeated.to_s }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list items/) { ua.call.stack(role: :list) { _1.check_box "agree", tooltip: "Agree" } }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name", tooltip: "Name", value: "Alice" }
 
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
-      ua.call.stack(header: true) do |stack|
-        stack.row { _1.check_box "all", tooltip: "Select all" }
-        stack.text "Alice"
+    [{}, {background: "eeeeee"}, {keep_together: true}].each do |options|
+      assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
+        ua.call.stack(header: true, **options) do |stack|
+          stack.row { _1.check_box "all", tooltip: "Select all" }
+          stack.text "Alice"
+        end
+      end
+      assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
+        ua.call.stack(**options) do |outer|
+          outer.stack(header: true) do |stack|
+            stack.row { _1.check_box "all", tooltip: "Select all" }
+            stack.text "Alice"
+          end
+        end
       end
     end
+
+    # A family registered as "Helvetica" is that font, embedded: never the unembedded /Helv.
+    helvetica = ua.call.tap { _1.register_font "Helvetica", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf") }
+    helvetica.text_field "name", tooltip: "Name", value: "Zoë", font: "Helvetica"
+    default_appearance = qpdf_objects(helvetica.to_s).values.filter_map { _1["value"] }.grep(Hash).find { _1["/T"] }.fetch("/DA").delete_prefix("u:")
+    assert_match(%r{\A/F}, default_appearance)
 
     document = ua.call
     document.radio_button "size", value: "s", tooltip: "Size"
@@ -129,6 +152,35 @@ class FormsTest < Minitest::Test
     assert_equal 1, objects.of_type("/StructElem").count { _1["/S"] == "/Form" }
     assert_equal({"agree" => "I agree"}, tooltips(pdf))
     assert_valid_pdf_ua pdf
+  end
+
+  def test_a_deleted_page_takes_its_fields_form_elements_with_it
+    document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}))
+    document.text "Order", role: :h1
+    document.check_box "agree", tooltip: "I agree"
+    document.page_break
+    document.check_box "news", tooltip: "Send me news"
+    document.prawn.delete_page(-1)
+    pdf = document.to_s
+
+    assert_equal 1, PdfObjects.new(pdf).of_type("/StructElem").count { _1["/S"] == "/Form" }
+    assert_valid_pdf_ua pdf
+  end
+
+  def test_a_tooltip_given_as_utf8_bytes_names_its_field_by_their_text
+    document = dejavu(Gamba.document(pdf: :ua, lang: "fr", info: {Title: "Commande"}))
+    document.text "Commande", role: :h1
+    document.check_box "agree", tooltip: "J'accepte les conditions générales".b
+    document.radio_button "size", value: "s", tooltip: "Taille préférée".b
+    document.prawn.text_field "name", at: [0, 600], width: 200, height: 20, tooltip: "Prénom".b
+    document.prawn.radio_buttons "colour", buttons: {"red" => [0, 560]}, tooltip: "Couleur préférée".b
+    pdf = document.to_s
+
+    assert_equal({"agree" => "J'accepte les conditions générales", "size" => "Taille préférée", "name" => "Prénom", "colour" => "Couleur préférée"}, tooltips(pdf))
+    assert_valid_pdf_ua pdf
+    assert_raises_with(ArgumentError, /tooltip is/) { Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, tooltip: "Pr\xE9nom".b } }
+    assert_raises_with(ArgumentError, /tooltip is/) { Prawn::Document.new { radio_buttons "size", buttons: {"s" => [0, 700]}, tooltip: "Taille pr\xE9f\xE9r\xE9e".b } }
+    assert_raises_with(ArgumentError, /tooltip is/) { document.check_box "news", tooltip: "Nouveaut\xE9s".b }
   end
 
   def test_an_untagged_field_given_a_tooltip_gets_only_its_tu
@@ -164,7 +216,8 @@ class FormsTest < Minitest::Test
 
   def test_fill_reads_the_size_of_a_default_appearance_in_linear_time
     sizes = {"/Helv 14 Tf 0 g" => "14.0", "/Helv 7.5 Tf" => "7.5", "/Helv 12. Tf" => "12.0", "/Helv 0 Tf 0 g" => "10.0", "/Helv Tf" => "10.0",
-             "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0"}
+             "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0",
+             "/Helv 14 Tf% font\n0 g" => "14.0", "/Helv 14 Tf\0000 g" => "14.0", "/Helv 14 Tf[]0 d" => "14.0", "/Helv 12 Tf 0 g % 9 Tf" => "12.0"}
     sizes.each do |appearance, expected|
       form = Prawn::Document.new { text_field("name", at: [0, 700], width: 100, height: 20).data[:DA] = PDF::Core::LiteralString.new(appearance) }.render
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -188,6 +241,65 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { Gamba.fill(form, "size" => "xl") }
     assert_raises(ArgumentError) { Gamba.fill(form, "country" => "Spain") }
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.fill(form, "name" => "Ελένη") }
+  end
+
+  def test_fill_draws_a_comb_with_an_unusable_max_length_on_one_line
+    [0, 2.5, PDF::Core::LiteralString.new("5")].each do |max_length|
+      form = Prawn::Document.new { text_field("code", at: [0, 700], width: 100, height: 20, comb: true, max_length: 4).data[:MaxLen] = max_length }.render
+      filled = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(Gamba.fill(form, "code" => "AB")), "-").first.b
+
+      refute_match(/\b(NaN|Inf)\b/, filled, max_length.inspect)
+      assert_includes filled, "(AB) Tj", max_length.inspect
+    end
+  end
+
+  # A control character PDFDocEncoding reads as an accent is written in UTF-16, so the name or option reads back as given.
+  def test_a_field_named_with_a_control_character_is_filled_by_its_name
+    form = Prawn::Document.new do
+      text_field "a\u0018b", at: [0, 700], width: 100, height: 20
+      choice_field "colour", at: [0, 650], width: 100, height: 20, options: ["x\u0019y", "Red"]
+    end.render
+    filled = Gamba.fill(form, "a\u0018b" => "alice", "colour" => "x\u0019y")
+
+    assert_equal({"a\u0018b" => "u:alice", "colour" => "u:x\u0019y"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
+  # Names in PDFDocEncoding read as they mean, and so do names whose UTF-8 does not decode; the bytes it leaves
+  # undefined keep two names apart.
+  def test_fill_reads_field_names_in_pdf_doc_encoding
+    names = {"\x92 mark" => 700, "a\x7F" => 650, "a\xAD" => 600, "\xEF\xBB\xBFa\xE9" => 550, "\xEF\xBB\xBFa\xE8" => 500}
+    form = Prawn::Document.new do
+      names.each_with_index do |(name, y), index|
+        widget = text_field "field#{index}", at: [0, y], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new(name.b)
+      end
+    end.render
+    filled = Gamba.fill(form, "™ mark" => "alice", "a\u007F" => "bob", "a­" => "carol", "ï»¿aé" => "dave", "ï»¿aè" => "erin")
+
+    assert_equal %w[u:alice u:bob u:carol u:dave u:erin], acro_form_fields(filled).map { _1["value"] }.sort
+  end
+
+  # A breve (0x18 in PDFDocEncoding) is not in Helvetica's Windows-1252: another option shows it as "?".
+  def test_a_list_box_draws_an_option_helvetica_cannot_and_sets_another
+    form = Prawn::Document.new do
+      widget = choice_field "colour", at: [0, 700], width: 100, height: 40, options: %w[Red Blue], list: true
+      widget.data[:Opt] = [PDF::Core::LiteralString.new("Red"), PDF::Core::LiteralString.new("x\x18y".b)]
+    end.render
+    filled = Gamba.fill(form, "colour" => "Red")
+
+    assert_equal "u:Red", acro_form_fields(filled).first["value"]
+  end
+
+  # The option set is the one highlighted, not another that draws the same once its breve shows as "?".
+  def test_a_list_box_highlights_only_the_option_set
+    form = Prawn::Document.new do
+      widget = choice_field "colour", at: [0, 700], width: 100, height: 40, options: %w[Red Blue], list: true
+      widget.data[:Opt] = [PDF::Core::LiteralString.new("x?y"), PDF::Core::LiteralString.new("x\x18y".b)]
+    end.render
+    objects = PdfObjects.new(Gamba.fill(form, "colour" => "x?y"))
+    widget = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+
+    assert_equal 1, objects.stream(widget["/AP"]["/N"]).scan(/ re f$/).size
   end
 
   def test_combined_forms_keep_their_fields_renamed_where_two_share_a_name
@@ -264,10 +376,28 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.check_box "agree", grow: 1 }
     assert_raises(ArgumentError) { document.check_box "agree", checked: "yes" }
     assert_raises(ArgumentError) { document.radio_button "size", value: "s", selected: 1 }
+    assert_raises(ArgumentError) { document.text_field "code", comb: true, max_length: 0 }
+    assert_raises(ArgumentError) { document.text_field "name", width: -50 }
+    assert_raises(ArgumentError) { document.check_box "agree", width: 4 }
+    %i[multiline password comb].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :value => "1234", :max_length => 4, option => "no" } }
+    assert_raises(ArgumentError) { document.choice_field "country", options: %w[France], list: 1 }
+    %i[password multiline].each { |option| assert_raises(ArgumentError) { document.text_field "pin", :comb => true, :max_length => 4, option => true } }
 
     document.radio_button "size", value: "s", selected: true
     assert_raises(ArgumentError) { document.radio_button "size", value: "s" }
     assert_raises(ArgumentError) { document.radio_button "size", value: "m", selected: true }
+  end
+
+  def test_a_joining_widget_whose_appearance_raises_leaves_the_field_as_it_was
+    prawn = Prawn::Document.new
+    prawn.send(:joining_fields) do
+      prawn.choice_field "country", at: [0, 700], width: 100, height: 12, options: %w[France Ελλάδα], list: true
+      assert_raises(Prawn::Errors::IncompatibleStringEncoding) { prawn.choice_field "country", at: [0, 600], width: 100, height: 100, options: %w[France Ελλάδα], list: true }
+    end
+    pdf = prawn.render
+
+    assert_equal 1, Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(pdf), "-").first.b.scan("/Widget").size
+    assert_equal [["country", nil]], acro_form_fields(pdf).map { [_1["fullname"], _1["parent"]] }
   end
 
   def test_a_field_in_a_footer_is_one_field_with_a_widget_on_each_page
@@ -341,6 +471,103 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.text_field "name", value: "Bob" }
     assert_raises(ArgumentError) { document.radio_button "name", value: "a" }
     assert_raises(ArgumentError) { document.text_field "size" }
+    assert_raises(ArgumentError) { document.text_field "name", value: "Alice", size: 20 }
+  end
+
+  def test_native_fields_join_a_password_field_only_with_the_same_value
+    document = Gamba.document
+    document.text_field "pin", value: "1234", password: true
+    document.text_field "pin", value: "1234", password: true
+
+    assert_raises(ArgumentError) { document.text_field "pin", value: "987654", password: true }
+  end
+
+  def test_a_native_radio_button_joins_prawns_group_named_by_a_symbol
+    document = Gamba.document
+    document.prawn.radio_buttons :size, buttons: {"s" => [0, 700]}
+    document.radio_button "size", value: "m", selected: true
+
+    assert_equal [["size", "/m"]] * 2, acro_form_fields(document.to_s).map { _1.values_at("fullname", "value") }
+    assert_equal 1, qpdf_objects(document.to_s).values.count { _1.dig("value", "/FT") == "/Btn" }
+  end
+
+  def test_a_native_field_joins_only_the_field_its_name_was_first_given
+    document = Gamba.document
+    document.prawn.radio_buttons "name", buttons: {"a" => [0, 700]}
+    document.prawn.text_field "name", at: [0, 650], width: 100, height: 20
+
+    assert_raises(ArgumentError) { document.text_field "name" }
+  end
+
+  def test_a_square_field_in_a_narrower_box_cannot_fit
+    assert_raises(Prawn::Errors::CannotFit) { Gamba.document.grid(columns: 60) { |grid| 60.times { grid.check_box "agree#{_1}" } } }
+  end
+
+  def test_a_decorated_stack_of_fields_is_decorated_on_each_page
+    document = Gamba.document do |yielded|
+      yielded.stack(border_width: 1, padding: 4, gap: 4) { |stack| 40.times { stack.text_field "field#{_1}" } }
+    end
+    pages = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.to_s), "-").first.b.scan(/^%% Contents for page \d+\n.*?endstream/m)
+
+    assert_equal [true] * 2, pages.map { _1.include?(" re") }
+  end
+
+  def test_fill_never_stores_a_password
+    form = Prawn::Document.new { text_field "pin", at: [0, 700], width: 100, height: 20, password: true }.render
+    filled = Gamba.fill(form, "pin" => "1234")
+
+    assert_nil acro_form_fields(filled).first["value"]
+    refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").first.b, "1234"
+  end
+
+  def test_a_native_field_left_no_width_in_its_row_cannot_fit
+    document = Gamba.document
+
+    assert_raises(Prawn::Errors::CannotFit) do
+      document.row do |row|
+        row.text "Name", width: document.prawn.bounds.width
+        row.text_field "name", value: "Alice"
+      end
+    end
+  end
+
+  # Names are compared as they read, whatever their encoding, so that both fields can still be filled.
+  def test_combined_fields_named_alike_in_other_encodings_are_renamed
+    forms = ["Pr\xE9nom", "\xEF\xBB\xBFPr\xC3\xA9nom", "\xFE\xFF\x00P\x00r\x00\xE9\x00n\x00o\x00m"].map do |name|
+      Prawn::Document.new do
+        widget = text_field "name", at: [0, 700], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new(name.b)
+      end.render
+    end
+    filled = Gamba.fill(Gamba.combine(forms), "Prénom" => "alice", "Prénom_2" => "bob", "Prénom_3" => "carol")
+
+    assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob", "Prénom_3" => "u:carol"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
+  # A control character PDFDocEncoding reads as an accent stays one in the new name.
+  def test_combined_fields_named_with_a_control_character_are_renamed_as_they_read
+    forms = Array.new(2) do
+      Prawn::Document.new do
+        widget = text_field "name", at: [0, 700], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new("\xFE\xFF\x00a\x00\x18".b)
+      end.render
+    end
+    filled = Gamba.fill(Gamba.combine(forms), "a\u0018" => "alice", "a\u0018_2" => "bob")
+
+    assert_equal({"a\u0018" => "u:alice", "a\u0018_2" => "u:bob"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
+  end
+
+  # Fill renames as it copies: the new name must read back the same before the file is written.
+  def test_filling_a_form_whose_fields_share_a_name_beyond_ascii
+    form = Prawn::Document.new do
+      2.times do |index|
+        widget = text_field "name#{index}", at: [0, 700 - (30 * index)], width: 100, height: 20
+        widget.data[:T] = PDF::Core::LiteralString.new("Pr\xE9nom".b)
+      end
+    end.render
+    filled = Gamba.fill(form, "Prénom" => "alice", "Prénom_2" => "bob")
+
+    assert_equal({"Prénom" => "u:alice", "Prénom_2" => "u:bob"}, acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] })
   end
 
   private

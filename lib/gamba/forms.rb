@@ -90,12 +90,16 @@ module Gamba
     end
 
     def self.check_text(value, comb:, max_length:)
+      raise ArgumentError, "max_length is #{max_length.inspect}: give the number of characters, above 0" if max_length && !(max_length.is_a?(Integer) && max_length.positive?)
       raise ArgumentError, "comb needs max_length, the number of cells" if comb && !max_length
       raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
     end
 
-    def self.check_tooltip(tooltip)
-      return if tooltip.nil? || (tooltip.is_a?(String) && tooltip.valid_encoding?)
+    # The tooltip checked, binary bytes that are UTF-8 read as their text (Tagging.text); other binary bytes beyond
+    # ASCII are no text and raise.
+    def self.tooltip(tooltip)
+      tooltip = Tagging.text(tooltip)
+      return tooltip if tooltip.nil? || (tooltip.is_a?(String) && tooltip.valid_encoding? && (tooltip.encoding != Encoding::BINARY || tooltip.ascii_only?))
 
       raise ArgumentError, "tooltip is #{tooltip.inspect}: give the String a reader hears for the field"
     end
@@ -116,7 +120,7 @@ module Gamba
       field = {FT: :Tx, Ff: flags, DA: text_appearance_setting(size, named), MaxLen: max_length}
       field[:V] = field_text(value) if value && !password
       shown = password ? value && ("*" * value.length) : value
-      add_field(name, at, width, height, field, tooltip) do |form_width, form_height|
+      add_field(name, at, width, height, field, tooltip, secret: (value if password)) do |form_width, form_height|
         text_field_appearance(shown, form_width, form_height, size, multiline:, cells: comb && max_length, font: field_font).tap { add_form_fonts(named) if named }
       end
     end
@@ -195,10 +199,11 @@ module Gamba
     def add_radio_button(name, value, corner, size, selected, tooltip = nil)
       state = value.to_sym
       group = form_fields[name]
-      check_forms_allowed(name, tooltip, named: group&.data&.key?(:TU))
       raise ArgumentError, "a field named #{name.inspect} is already written, and it is not radio buttons: give each field its own name" if group && !radio_group?(group)
-      if tooltip && group&.data&.key?(:TU) && group.data[:TU] != field_text(tooltip)
-        raise ArgumentError, "the radio buttons #{name.inspect} already have a tooltip: give it to one button, or the same to each"
+      tooltip = Forms.tooltip(tooltip)
+      named = tooltip && field_text(tooltip)
+      if named && group&.data&.key?(:TU) && group.data[:TU] != named
+        raise ArgumentError, "the radio buttons #{name.inspect} already have a tooltip: give it to the first button, or the same to each"
       end
 
       group ||= radio_group(name, tooltip)
@@ -211,7 +216,7 @@ module Gamba
       end
 
       group.data[:Ff] |= RADIOS_IN_UNISON unless same_value.empty?
-      group.data[:TU] ||= field_text(tooltip) if tooltip
+      group.data[:TU] ||= named if named
       widget = radio_widget(name, group, state, corner, size, group.data[:V] == state)
       select_radio(group, state) if selected
       add_to_form(name, group) unless form_fields.key?(name)
@@ -229,7 +234,7 @@ module Gamba
     end
 
     def radio_group(name, tooltip)
-      check_forms_allowed(name, tooltip)
+      tooltip = check_forms_allowed(name, tooltip)
       group = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
       group.data[:TU] = field_text(tooltip) if tooltip
       group
@@ -242,52 +247,66 @@ module Gamba
 
     def add_to_form(name, field)
       acro_form[:Fields] << field
-      form_fields[name] ||= field
+      form_fields[name.to_s] ||= field
       field
     end
 
     def radio_widget(name, parent, state, corner, size, on)
-      widget = form_widget("the radio button #{state.to_s.inspect} of #{name.inspect}", corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)}) do |button|
-        button.data[:AP] = {N: {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}}
+      widget = form_widget("the radio button #{state.to_s.inspect} of #{name.inspect}", corner, size, size, Parent: parent, AS: on ? state : :Off, MK: {CA: PDF::Core::LiteralString.new(BULLET)}) do
+        {state => mark_appearance(BULLET, size, size, round: true), :Off => box_appearance(size, size, round: true)}
       end
       parent.data[:Kids] << widget
       widget
     end
 
-    # named: the field already has its tooltip.
-    def check_forms_allowed(name, tooltip, named: false)
-      Forms.check_tooltip(tooltip)
-      return unless pdf_ua? && !named && !Tagging.visible_text?(tooltip)
+    # The field's tooltip, checked: PDF/UA asks every field for one.
+    def check_forms_allowed(name, tooltip)
+      tooltip = Forms.tooltip(tooltip)
+      require_tooltip("the field #{name.inspect}", tooltip)
+      tooltip
+    end
 
-      raise Prawn::Errors::PdfUaViolation, "PDF/UA names each form field for screen readers: give the field #{name.inspect} " \
+    # PDF/UA names each field, a signature included, for screen readers.
+    def require_tooltip(description, tooltip)
+      return unless pdf_ua? && !Tagging.visible_text?(tooltip)
+
+      raise Prawn::Errors::PdfUaViolation, "PDF/UA names each form field for screen readers: give #{description} " \
         "tooltip: \"…\", the name a reader hears, not #{tooltip.inspect}"
     end
 
     # The field and its widget in one dictionary, its appearance the block's: a form, or forms by state.
-    def add_field(name, corner, width, height, field, tooltip, &)
+    # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
+    def add_field(name, corner, width, height, field, tooltip, secret: nil, &)
       Forms.check_name(name)
-      check_forms_allowed(name, tooltip)
+      tooltip = check_forms_allowed(name, tooltip)
       field = {T: field_text(name), TU: tooltip && field_text(tooltip), **field}.compact
+      settings = [PDF::Core.pdf_object(field.except(:T)), secret]
       existing = form_fields[name] if @joining_fields
-      return join_field(name, existing, corner, width, height, field, &) if existing
+      return join_field(name, existing, settings, corner, width, height, field, &) if existing
 
-      widget = form_widget("the field #{name.inspect}", corner, width, height, **field) { _1.data[:AP] = {N: yield(width, height)} }
+      widget = form_widget("the field #{name.inspect}", corner, width, height, **field) { yield(width, height) }
+      settings_by_name[name] = settings unless form_fields.key?(name)
       add_to_form(name, widget)
     end
 
+    # What each field of form_fields was written with, its widget's settings included, for those joining it to match:
+    # none for radio buttons.
+    def settings_by_name
+      @settings_by_name ||= {}
+    end
+
     # One more widget for the field name, unless one is already drawn here.
-    def join_field(name, existing, corner, width, height, field)
-      kept = existing.data.slice(*FIELD_KEYS)
-      given = field.slice(*FIELD_KEYS)
-      unless PDF::Core.pdf_object(kept.except(:T)) == PDF::Core.pdf_object(given.except(:T))
+    def join_field(name, existing, settings, corner, width, height, field)
+      unless settings_by_name[name] == settings
         raise ArgumentError, "a field named #{name.inspect} is already written, of another kind or with other settings or value: give each field its own name, or the same settings"
       end
 
       drawn = drawn_here(existing.data[:Kids] || [existing], widget_rectangle(corner, width, height))
       return drawn if drawn
 
+      appearance = yield(width, height)
       parent = existing.data[:Kids] ? existing : split_field(name, existing)
-      widget = form_widget("the field #{name.inspect}", corner, width, height, Parent: parent, **field.except(*FIELD_KEYS)) { _1.data[:AP] = {N: yield(width, height)} }
+      widget = form_widget("the field #{name.inspect}", corner, width, height, Parent: parent, **field.except(*FIELD_KEYS), AP: {N: appearance})
       parent.data[:Kids] << widget
       widget
     end
@@ -314,20 +333,22 @@ module Gamba
       [left, top - height, left + width, top]
     end
 
-    # A widget annotation on the page, in its own Form element when the document is tagged. The block gives it its
-    # appearance before it joins the page: one whose value cannot be drawn raises, and leaves the page, the form
-    # and the structure as they were, its object emptied.
+    # A widget annotation on the page, in its own Form element when the document is tagged.
     def form_widget(description, corner, width, height, **entries)
-      rectangle = widget_rectangle(corner, width, height)
       tag_widget(description) do
-        widget = ref!(Type: :Annot, Subtype: :Widget, Rect: rectangle, F: PRINT, P: page.dictionary, **entries)
+        widget = ref!(Type: :Annot, Subtype: :Widget, Rect: widget_rectangle(corner, width, height), F: PRINT, P: page.dictionary, **entries)
+        annotations = (page.dictionary.data[:Annots] ||= [])
+        # Drawn where it always was, keeping the bytes Prawn's calls write, but before the widget goes on the page
+        # and in the structure: an appearance that raises, a value the font cannot draw, leaves no widget there. A
+        # tagged document empties its object, whose tooltip a reader would find; an untagged one writes what main
+        # writes.
         begin
-          yield widget
+          widget.data[:AP] = {N: yield} if block_given?
         rescue
-          widget.data.clear
+          widget.data.clear if tagged?
           raise
         end
-        (page.dictionary.data[:Annots] ||= []) << widget
+        annotations << widget
         widget
       end
     end
@@ -356,10 +377,11 @@ module Gamba
       acro_form[:DR][:Font].merge!(embedded.resources) { |_name, kept, _given| kept }
     end
 
-    # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise.
+    # Text as PDF strings take it: PDFDocEncoding where it fits, UTF-16 otherwise. PDFDocEncoding reads the control
+    # characters 0x18-0x1F as accents.
     def field_text(text)
       text = text.to_s
-      return PDF::Core::LiteralString.new(text) if text.ascii_only?
+      return PDF::Core::LiteralString.new(text) if text.ascii_only? && !text.match?(/[\x18-\x1F]/)
 
       PDF::Core::ByteString.new("\xFE\xFF".b + text.encode(::Encoding::UTF_16BE).b)
     end
@@ -369,12 +391,15 @@ module Gamba
       ref!({Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height], Resources: resources}, content)
     end
 
+    # Raised under PDF/A and PDF/UA whatever font family "Helvetica" names: the appearance writes the unembedded /Helv.
     def form_helvetica
+      if pdf_ua? || pdf_a?
+        error, standard = pdf_ua? ? [Prawn::Errors::PdfUaViolation, "PDF/UA"] : [Prawn::Errors::PdfAViolation, "PDF/A"]
+        raise error, "#{standard} embeds every font, and this field would draw its text, and what readers type in it, in Helvetica, which is not " \
+          "embedded: give it font: a TrueType or OpenType font, or set one as the document's current font"
+      end
+
       @form_helvetica ||= find_font("Helvetica")
-    rescue Prawn::Errors::PdfUaViolation, Prawn::Errors::PdfAViolation => e
-      standard = e.is_a?(Prawn::Errors::PdfUaViolation) ? "PDF/UA" : "PDF/A"
-      raise e.class, "#{standard} embeds every font, and this field would draw its text, and what readers type in it, in Helvetica, which is not " \
-        "embedded: give it font: a TrueType or OpenType font, or set one as the document's current font"
     end
 
     def form_fonts(name)
@@ -419,7 +444,8 @@ module Gamba
       form_xobject(width, height, content, fonts: appearance_fonts(embedded))
     end
 
-    def list_appearance(options, value, width, height, size, font: nil)
+    # drawn: the text each option shows, when it differs from the option itself.
+    def list_appearance(options, value, width, height, size, font: nil, drawn: options)
       embedded = font && EmbeddedFont.new(font)
       content = "#{BORDER}\n0.5 0.5 #{PDF::Core.real(width - 1)} #{PDF::Core.real(height - 1)} re S\n/Tx BMC\nq\n1 1 #{PDF::Core.real(width - 2)} #{PDF::Core.real(height - 2)} re W n\n"
       leading = size * 1.15
@@ -430,7 +456,7 @@ module Gamba
         if option == value
           content << "0.6 0.75 0.9 rg\n1 #{PDF::Core.real(top - leading)} #{PDF::Core.real(width - 2)} #{PDF::Core.real(leading)} re f\n"
         end
-        text = form_text(option, embedded)
+        text = form_text(drawn[index], embedded)
         content << "BT\n#{form_text_setting(size, embedded)} 0 g\n#{PADDING} #{PDF::Core.real(top - size)} Td\n" << form_show(text, size, embedded) << "ET\n"
       end
       content << "Q\nEMC\n"
