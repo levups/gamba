@@ -88,12 +88,8 @@ module Gamba
         (@fonts_by_name ||= {})[name] ||= Prawn::Document.new.find_font(name)
       end
 
-      # Appearances drawn into an existing file, which Gamba does not hold to PDF/UA or PDF/A.
+      # Appearances drawn into an existing file, which Gamba does not hold to PDF/UA.
       def pdf_ua?
-        false
-      end
-
-      def pdf_a?
         false
       end
 
@@ -165,13 +161,11 @@ module Gamba
       unknown = @values.keys - fields.keys
       raise ArgumentError, "this PDF has no field #{unknown.map(&:inspect).join(", ")}: its fields are #{fields.keys.inspect}" unless unknown.empty?
 
-      resources = form.is_a?(Hash) ? value_of(form[:DR]) : nil
-      form_fonts = resources.is_a?(Hash) ? value_of(resources[:Font]) : nil
-      taken = form_fonts.is_a?(Hash) ? form_fonts.keys : []
+      taken = form_font_dictionary(form)&.keys || []
       @appearances = Appearances.new(font: @font, taken:) { |data, stream| reference(data).tap { _1.stream = stream if stream } }
       @values.each { |name, value| fill(fields.fetch(name), value) }
       @appearances.finish
-      add_form_fonts(form) unless @flatten
+      merge_form_fonts(form) unless @flatten
       fields.each_value { |field| strip_actions(field) }
       if @flatten
         root.data.delete(:AcroForm)
@@ -273,16 +267,25 @@ module Gamba
       end
     end
 
-    # The form's resources name the fonts the filled fields' default appearances point to.
-    def add_form_fonts(form)
-      fonts = @appearances.form_fonts_used
-      return if fonts.empty? || !form.is_a?(Hash)
+    # The fonts of the form's resources, nil when a crafted file gives none, or not as dictionaries. create: makes
+    # them where missing.
+    def form_font_dictionary(form, create: false)
+      return unless form.is_a?(Hash)
 
       resources = value_of(form[:DR])
+      return unless resources.is_a?(Hash) || create
+
       form[:DR] = resources = {} unless resources.is_a?(Hash)
-      existing = value_of(resources[:Font])
-      resources[:Font] = existing = {} unless existing.is_a?(Hash)
-      existing.merge!(fonts)
+      fonts = value_of(resources[:Font])
+      return fonts if fonts.is_a?(Hash)
+
+      resources[:Font] = {} if create
+    end
+
+    # The form's resources name the fonts the filled fields' default appearances point to.
+    def merge_form_fonts(form)
+      fonts = @appearances.form_fonts_used
+      form_font_dictionary(form, create: true)&.merge!(fonts) unless fonts.empty?
     end
 
     def on_states(widget)

@@ -175,13 +175,17 @@ module Gamba
           nil
         end
       end
-      return chosen unless chosen.nil? || chosen.is_a?(Prawn::Fonts::AFM)
-      if chosen.nil? || chosen.name == "Helvetica" || !name
-        form_helvetica if pdf_a? || pdf_ua?
-        return nil
+      return chosen if chosen && !chosen.is_a?(Prawn::Fonts::AFM)
+      raise ArgumentError, "font is #{name.inspect}: a field draws in Helvetica or in an embedded font, TrueType or OpenType" if name && chosen.name != "Helvetica"
+
+      # Whatever font family "Helvetica" names: the appearance writes the unembedded /Helv.
+      if pdf_ua? || pdf_a?
+        error, standard = pdf_ua? ? [Prawn::Errors::PdfUaViolation, "PDF/UA"] : [Prawn::Errors::PdfAViolation, "PDF/A"]
+        raise error, "#{standard} embeds every font, and this field would draw its text, and what readers type in it, in Helvetica, which is not " \
+          "embedded: give it font: a TrueType or OpenType font, or set one as the document's current font"
       end
 
-      raise ArgumentError, "font is #{name.inspect}: a field draws in Helvetica or in an embedded font, TrueType or OpenType"
+      nil
     end
 
     # What the native layout writes its fields within: a field named like one already written is that field, given
@@ -234,7 +238,7 @@ module Gamba
     end
 
     def radio_group(name, tooltip)
-      tooltip = check_forms_allowed(name, tooltip)
+      tooltip = field_tooltip(name, tooltip)
       group = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
       group.data[:TU] = field_text(tooltip) if tooltip
       group
@@ -260,7 +264,7 @@ module Gamba
     end
 
     # The field's tooltip, checked: PDF/UA asks every field for one.
-    def check_forms_allowed(name, tooltip)
+    def field_tooltip(name, tooltip)
       tooltip = Forms.tooltip(tooltip)
       require_tooltip("the field #{name.inspect}", tooltip)
       tooltip
@@ -278,7 +282,7 @@ module Gamba
     # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
     def add_field(name, corner, width, height, field, tooltip, secret: nil, &)
       Forms.check_name(name)
-      tooltip = check_forms_allowed(name, tooltip)
+      tooltip = field_tooltip(name, tooltip)
       field = {T: field_text(name), TU: tooltip && field_text(tooltip), **field}.compact
       settings = [PDF::Core.pdf_object(field.except(:T)), secret]
       existing = form_fields[name] if @joining_fields
@@ -391,14 +395,8 @@ module Gamba
       ref!({Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height], Resources: resources}, content)
     end
 
-    # Raised under PDF/A and PDF/UA whatever font family "Helvetica" names: the appearance writes the unembedded /Helv.
+    # Helvetica as fields draw in it: never under PDF/A or PDF/UA, which field_font refuses.
     def form_helvetica
-      if pdf_ua? || pdf_a?
-        error, standard = pdf_ua? ? [Prawn::Errors::PdfUaViolation, "PDF/UA"] : [Prawn::Errors::PdfAViolation, "PDF/A"]
-        raise error, "#{standard} embeds every font, and this field would draw its text, and what readers type in it, in Helvetica, which is not " \
-          "embedded: give it font: a TrueType or OpenType font, or set one as the document's current font"
-      end
-
       @form_helvetica ||= find_font("Helvetica")
     end
 
