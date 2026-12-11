@@ -119,6 +119,37 @@ class FormsTest < Minitest::Test
     end
   end
 
+  # A /Form element holding only a flattened widget goes with it, its parent tree key too, and the next key stays past
+  # those left. A widget not flattened, for want of a /Subtype, keeps its appearance.
+  def test_flattening_leaves_no_empty_element_and_spares_what_it_did_not_draw
+    tagged = Prawn::Document.new do
+      text "alice"
+      text_field "secret", at: [0, 550], width: 120, height: 20, password: true
+      text_field "note", at: [0, 500], width: 120, height: 20, value: "bob note"
+      page = state.page.dictionary
+      widget, note = page.data[:Annots].last(2)
+      note.data.delete(:Subtype)
+      root = ref!(Type: :StructTreeRoot)
+      form = ref!(Type: :StructElem, S: :Form, P: root, Pg: page, K: [{Type: :OBJR, Obj: widget, Pg: page}])
+      sect = ref!(Type: :StructElem, S: :Sect, P: root, Pg: page, K: [form])
+      paragraph = ref!(Type: :StructElem, S: :P, P: root, Pg: page, K: [0])
+      root.data.update(K: [sect, paragraph], ParentTree: ref!(Nums: [0, form, 1, [paragraph]]), ParentTreeNextKey: 2)
+      widget.data[:StructParent] = 0
+      page.data[:StructParents] = 1
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+
+    flat = Gamba.fill(tagged, {"secret" => "swordfish"}, flatten: true)
+    objects = qpdf_objects(flat).values.map { _1["value"] }.grep(Hash)
+
+    assert_empty objects.select { %w[/Form /Sect].include?(_1["/S"]) }
+    assert_equal ["/P"], objects.filter_map { _1["/S"] if _1["/Type"] == "/StructElem" }
+    tree = objects.find { _1["/Type"] == "/StructTreeRoot" }
+    keys = objects.find { _1.key?("/Nums") }["/Nums"].each_slice(2).map(&:first)
+    assert_operator tree["/ParentTreeNextKey"], :>, keys.max
+    assert objects.find { _1["/T"] == "u:note" }.key?("/AP")
+  end
+
   def test_fill_reads_the_size_of_a_default_appearance_in_linear_time
     sizes = {"/Helv 14 Tf 0 g" => "14.0", "/Helv 7.5 Tf" => "7.5", "/Helv 12. Tf" => "12.0", "/Helv 0 Tf 0 g" => "10.0", "/Helv Tf" => "10.0",
              "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0",
