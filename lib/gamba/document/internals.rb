@@ -277,11 +277,14 @@ module Gamba
             page.finalize
           end
           @before_render_callbacks.each { _1.call(self) }
+          # A tagged document's signature field goes in the structure tree, written next; an untagged one keeps the
+          # object numbers it always had.
+          signature = prepare_signature if @signing && tagged?
           finalize_tagging if tagged?
           finalize_output_intent if @output_intent
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
-          signature = prepare_signature if @signing
+          signature = prepare_signature if @signing && !tagged?
           writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
           signature ? sign_written(writer.call) : writer.prepare

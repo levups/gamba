@@ -207,13 +207,36 @@ module Gamba
           "yet: give a span a link, or leave the annotation out"
       end
 
+      structure_annotation(link, yield, page)
+    end
+
+    # A form field's widget annotation, the block's, in a Form element of its own under the current element: what a
+    # reader fills in is read where it stands among the content (ISO 14289-1 §7.18.4). description names the field.
+    def tag_widget(description)
+      return yield unless tagged?
+
+      unless tagging_structure? && !@tagging.last.whole?
+        raise tagging_violation, "#{tagging_standard} reads each form field with the content, and #{description} is in an " \
+          "artifact or a figure: place it in a box of the content"
+      end
+      if @running_repeaters
+        raise tagging_violation, "#{tagging_standard} reads each form field once, where it stands among the content, and " \
+          "#{description} is drawn again on each page by a repeater: place it in a box of the content"
+      end
+
+      check_list_nesting(:Form)
       reference = yield
-      link.kids << Tagging::Annotation.new(reference, page)
-      (@tagged_annotations ||= []) << [reference, link, page]
-      reference
+      structure_annotation(Tagging::Element.new(:Form, @tagging.last), reference, page)
     end
 
     private
+
+    # The annotation, an OBJR kid of its Link or Form element, mapped back to it by the parent tree.
+    def structure_annotation(element, reference, page)
+      element.kids << Tagging::Annotation.new(reference, page)
+      (@tagged_annotations ||= []) << [reference, element, page]
+      reference
+    end
 
     def continued_link(target)
       last = @tagging.last.kids.last
@@ -384,15 +407,18 @@ module Gamba
       @root.data[:ViewerPreferences] = {**(@root.data[:ViewerPreferences] || {}), DisplayDocTitle: true}
     end
 
-    # Each annotation maps back to its Link element, after the pages in the parent tree, and is described by the
-    # link's words. A page with annotations orders them as its structure does (ISO 14289-1 §7.18.3).
+    # Each annotation maps back to its Link or Form element, after the pages in the parent tree; a link is described
+    # by its words, a widget by its field's tooltip. A page with annotations orders them as its structure does
+    # (ISO 14289-1 §7.18.3).
     def finalize_annotations(nums, references, kept_pages)
-      @tagged_annotations&.each do |annotation, link, page|
+      @tagged_annotations&.each do |annotation, element, page|
         next unless kept_pages[page]
 
         annotation.data[:StructParent] = nums.size / 2
-        annotation.data[:Contents] = link.text.empty? ? link.target : link.text
-        nums << (nums.size / 2) << references.fetch(link)
+        if element.is_a?(Tagging::Link)
+          annotation.data[:Contents] = element.text.empty? ? element.target : element.text
+        end
+        nums << (nums.size / 2) << references.fetch(element)
         page.dictionary.data[:Tabs] = :S
       end
     end
@@ -402,7 +428,8 @@ module Gamba
       reference.data.replace(Type: :StructElem, S: element.type, P: parent, **element.attributes)
       reference.data[:K] = element.kids.filter_map do |kid|
         case kid
-        when Tagging::Element then structure_reference(kid, reference, references, kept_pages)
+        # A Form element holds one widget, and goes with the page it is on (ISO 14289-1 §7.18.4).
+        when Tagging::Element then structure_reference(kid, reference, references, kept_pages) unless kid.type == :Form && kid.kids.none? { kept_pages[_1.page] }
         when Tagging::Annotation then {Type: :OBJR, Obj: kid.reference, Pg: kid.page.dictionary} if kept_pages[kid.page]
         else
           page, mcid = kid
