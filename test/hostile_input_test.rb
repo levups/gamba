@@ -65,9 +65,10 @@ class HostileInputTest < Minitest::Test
 
     groups = Array.new(100_000) { |index| [index * 2, index * 2, 1] } + Array.new(200_000) { [10, 9, 1] }
     cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 16 + (groups.size * 12), 0, groups.size].pack("n2N3") + groups.flatten.pack("N*")
-    font, retained = retained_after { Gamba::TrueType::File.new(font_with_table("cmap", cmap)) }
+    input = font_with_table("cmap", cmap)
+    font, retained = retained_after { Gamba::TrueType::File.new(input) }
 
-    assert_operator retained - font.bytes.bytesize, :<, 4 << 20
+    assert_operator retained, :<, 4 << 20
     assert_equal [1, 0, 1], font.glyph_by_code.values_at(0, 1, 2)
   end
 
@@ -78,9 +79,10 @@ class HostileInputTest < Minitest::Test
     subtable = [4, 0, 0, 4, 0, 0, 0, 66, 0xFFFF, 0, 65, 0xFFFF, 0, 1, 4, 0, 36, 37].pack("n18")
     subtable[2, 2] = [subtable.bytesize].pack("n")
     cmap = [0, 1, 3, 1, 12].pack("n3 n N") + subtable + ("\0".b * (4 << 20))
-    font, retained = retained_after { Gamba::TrueType::File.new(font_with_table("cmap", cmap) + ("\0".b * 16)) }
+    input = font_with_table("cmap", cmap) + ("\0".b * 16)
+    font, retained = retained_after { Gamba::TrueType::File.new(input) }
 
-    assert_operator retained - font.bytes.bytesize, :<, 2 << 20
+    assert_operator retained, :<, 2 << 20
     assert_equal [36, 37], font.glyph_by_code.values_at(65, 66)
   end
 
@@ -321,8 +323,8 @@ class HostileInputTest < Minitest::Test
     [data.bytesize].pack("N") + type + data.b + [Zlib.crc32(type + data.b)].pack("N")
   end
 
-  # DejaVu Sans with one table replaced: the directory is rewritten to point at the new bytes, appended last.
   # What the block returns, and the bytes still held once it has run: what a cached parse keeps.
+  # Build the input before: Ruby scans the stack conservatively, so a temporary made within the block may count as kept. A font shares its input's bytes.
   def retained_after
     GC.start
     before = ObjectSpace.memsize_of_all
@@ -331,6 +333,7 @@ class HostileInputTest < Minitest::Test
     [kept, ObjectSpace.memsize_of_all - before]
   end
 
+  # DejaVu Sans with one table replaced: the directory is rewritten to point at the new bytes, appended last.
   def font_with_table(tag, bytes)
     font = File.binread(FONT)
     record = (0...font.unpack1("@4 n")).map { |index| 12 + (index * 16) }.find { |offset| font.byteslice(offset, 4) == tag }
