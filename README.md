@@ -214,11 +214,12 @@ Prawn::Document.new(watermark: {text: "Courtesy translation", opacity: 0.2})
 ```
 
 Form fields a reader fills in: text, check boxes, radio buttons and choices, each drawn by an appearance of its own,
-so every viewer shows it the same way:
+so every viewer shows it the same way, and named by its `tooltip` for screen readers, which tagged documents let
+read each field where it stands:
 
 ```ruby
 text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice Martin"
-check_box "terms", at: [0, 670], checked: true
+check_box "terms", at: [0, 670], checked: true, tooltip: "I accept the terms of sale"
 Gamba.fill(order_form, "name" => "Alice Martin", flatten: true) # an existing form, filled then flattened
 ```
 
