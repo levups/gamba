@@ -1134,11 +1134,11 @@ module Gamba
 
       def initialize(name, tooltip: nil, **)
         Gamba::Forms.check_name(name)
-        Gamba::Forms.check_tooltip(tooltip)
+        tooltip = Gamba::Forms.tooltip(tooltip)
         super(**)
         check_points(:width, given_width) if given_width
         @name = name
-        @tooltip = Gamba::Tagging.text(tooltip)
+        @tooltip = tooltip
       end
 
       def paint(prawn, left, top, width)

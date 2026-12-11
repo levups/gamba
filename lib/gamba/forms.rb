@@ -41,8 +41,10 @@ module Gamba
       raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
     end
 
-    def self.check_tooltip(tooltip)
-      return if tooltip.nil? || (tooltip.is_a?(String) && tooltip.valid_encoding?)
+    # The tooltip checked, binary bytes that are UTF-8 read as their text (Tagging.text).
+    def self.tooltip(tooltip)
+      tooltip = Tagging.text(tooltip)
+      return tooltip if tooltip.nil? || (tooltip.is_a?(String) && tooltip.valid_encoding?)
 
       raise ArgumentError, "tooltip is #{tooltip.inspect}: give the String a reader hears for the field"
     end
@@ -113,6 +115,7 @@ module Gamba
       state = value.to_sym
       group = form_fields[name]
       raise ArgumentError, "a field named #{name.inspect} is already written, and it is not radio buttons: give each field its own name" if group && !radio_group?(group)
+      tooltip = Forms.tooltip(tooltip)
       named = tooltip && field_text(tooltip)
       if named && group&.data&.key?(:TU) && group.data[:TU] != named
         raise ArgumentError, "the radio buttons #{name.inspect} already have a tooltip: give it to the first button, or the same to each"
@@ -146,8 +149,7 @@ module Gamba
     end
 
     def radio_group(name, tooltip)
-      tooltip = Tagging.text(tooltip)
-      check_forms_allowed(name, tooltip)
+      tooltip = check_forms_allowed(name, tooltip)
       group = ref!(FT: :Btn, Ff: RADIO | NO_TOGGLE_TO_OFF, T: field_text(name), V: :Off, Kids: [])
       group.data[:TU] = field_text(tooltip) if tooltip
       group
@@ -175,8 +177,9 @@ module Gamba
     def check_forms_allowed(name, tooltip)
       raise Prawn::Errors::PdfAViolation, "Gamba writes no form fields under PDF/A yet: leave them out, or fill them in as text" if pdf_a?
 
-      Forms.check_tooltip(tooltip)
+      tooltip = Forms.tooltip(tooltip)
       require_tooltip("the field #{name.inspect}", tooltip)
+      tooltip
     end
 
     # PDF/UA names each field, a signature included, for screen readers.
@@ -191,8 +194,7 @@ module Gamba
     # A password's value is drawn as asterisks but not written: secret tells two fields of one name apart by it.
     def add_field(name, corner, width, height, field, tooltip, secret: nil, &)
       Forms.check_name(name)
-      tooltip = Tagging.text(tooltip)
-      check_forms_allowed(name, tooltip)
+      tooltip = check_forms_allowed(name, tooltip)
       field = {T: field_text(name), TU: tooltip && field_text(tooltip), **field}.compact
       settings = [PDF::Core.pdf_object(field.except(:T)), secret]
       existing = form_fields[name] if @joining_fields

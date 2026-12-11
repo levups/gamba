@@ -277,7 +277,7 @@ module Gamba
           finalize_output_intent if @output_intent
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
-          signature ||= prepare_signature if @signing
+          signature = prepare_signature if @signing && !tagged?
           pdf = PDF::Core::Writer.call(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
           signature ? sign_written(pdf) : pdf
