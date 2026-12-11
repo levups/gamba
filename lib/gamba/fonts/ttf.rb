@@ -71,6 +71,9 @@ module Gamba
         end
 
         def compute_width_of(string, options = {})
+          # measured_string hands UTF-8 over unchecked; widths are cached, so this runs once per string.
+          raise Errors.invalid_text(string) unless string.valid_encoding?
+
           @color_pattern&.match?(string) ? color_width_of(string, options) : outline_width_of(string, options)
         end
 
@@ -154,11 +157,20 @@ module Gamba
         end
 
         def normalize_encoding(text)
-          text.encode(::Encoding::UTF_8)
-        rescue
-          raise Errors::IncompatibleStringEncoding,
-            "Encoding #{text.encoding} can not be transparently converted to UTF-8. " \
-            "Please ensure the encoding of the string you are attempting to use is set correctly"
+          utf8 = begin
+            text.encode(::Encoding::UTF_8)
+          rescue
+            # A Symbol has no encoding to check: it raises Prawn's error below.
+            raise Errors.invalid_text(text) if text.is_a?(String) && !text.valid_encoding?
+
+            raise Errors::IncompatibleStringEncoding,
+              "Encoding #{text.encoding} can not be transparently converted to UTF-8. " \
+              "Please ensure the encoding of the string you are attempting to use is set correctly"
+          end
+          # Encoding UTF-8 into UTF-8 copies the bytes as they are, valid or not.
+          raise Errors.invalid_text(utf8) unless utf8.valid_encoding?
+
+          utf8
         end
 
         def to_utf8(text)
@@ -170,7 +182,7 @@ module Gamba
         end
 
         def glyph_present?(character)
-          cmap[character.codepoints.first].positive?
+          character.valid_encoding? && cmap[character.codepoints.first].positive?
         end
 
         def glyphs_present?(text)
