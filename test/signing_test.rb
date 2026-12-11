@@ -106,6 +106,23 @@ class SigningTest < Minitest::Test
     end
   end
 
+  def test_a_tagged_signature_names_its_signer_in_words_a_reader_can_say
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    key = OpenSSL::PKey::RSA.new(2048)
+    {[["CN", "Zoë Martin"], ["O", "Example"]] => "u:Signature of Zoë Martin", [["O", "Société Example"]] => "u:Signature of O=Société Example"}.each do |entries, tooltip|
+      certificate = certificate("Alice", key.public_key, nil, key)
+      certificate.subject = OpenSSL::X509::Name.new(entries.map { [*_1, OpenSSL::ASN1::UTF8STRING] })
+      certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+      document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
+      document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
+      document.style :default, font: "DejaVu"
+      document.text "Contract", role: :h1
+      document.sign(certificate:, key:)
+
+      assert_equal tooltip, PdfObjects.new(document.to_s).of_type("/Annot").first["/TU"]
+    end
+  end
+
   def test_a_tagged_document_rendered_again_still_reads_its_signature_last
     skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
     key, certificate = self_signed("Alice Martin")

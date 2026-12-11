@@ -92,12 +92,20 @@ module Gamba
       lines.join("\n")
     end
 
+    # The certificate's common name as text: OpenSSL gives a UTF8String's bytes as binary.
     def self.common_name(certificate)
-      certificate.subject.to_a.find { _1.first == "CN" }&.at(1)
+      Tagging.text(certificate.subject.to_a.find { _1.first == "CN" }&.at(1))
     end
 
     def self.signer_name(certificate)
       common_name(certificate) || certificate.subject
+    end
+
+    # The signer as a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253), never its escaped
+    # bytes.
+    def self.spoken_signer_name(certificate)
+      name = common_name(certificate)
+      (name && (name.encoding != Encoding::BINARY || name.ascii_only?)) ? name : certificate.subject.to_utf8
     end
 
     def self.text(text)
@@ -163,7 +171,7 @@ module Gamba
         widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(signature_field_name), V: signature,
           Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: signed_page.dictionary)
         widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
-        tooltip = signing[:tooltip] || ("Signature of #{Signing.signer_name(signing[:certificate])}" if tagged?)
+        tooltip = signing[:tooltip] || ("Signature of #{Signing.spoken_signer_name(signing[:certificate])}" if tagged?)
         widget.data[:TU] = field_text(tooltip) if tooltip
         structure_annotation(@signature_form = Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
         (signed_page.dictionary.data[:Annots] ||= []) << widget
