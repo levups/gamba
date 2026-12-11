@@ -44,9 +44,9 @@ module Gamba
         end
 
         # Returns the file's bytes, or writes them in pieces to destination, anything answering write (a File, a socket,
-        # a Rack stream), and returns it: each stream goes out as soon as it is compressed, and the file is never held
-        # whole in memory. Offsets are counted, since a pipe or a socket has no position. Every object is serialized
-        # first (see prepare), so that one which cannot be leaves the destination as it was.
+        # a Rack stream), and returns the size written: each stream goes out as soon as it is compressed, and the file is
+        # never held whole in memory. Offsets are counted, since a pipe or a socket has no position. Every object is
+        # serialized first (see prepare), so that one which cannot be leaves the destination as it was.
         def call(destination = nil)
           prepare unless @location_by_identifier
           @destination = destination || StringIO.new(+"".b)
@@ -68,7 +68,7 @@ module Gamba
           cross_reference_identifier = @object_stream_identifier + 1
           @location_by_identifier[cross_reference_identifier] = [1, @offset]
           emit_cross_reference_stream(cross_reference_identifier, @location_by_identifier)
-          destination || @destination.string
+          destination ? @offset : @destination.string
         end
 
         # Serializes every object, the only step that can fail on a document's content, so that call can open its
@@ -93,11 +93,6 @@ module Gamba
           end
           PDF::Core.serialize(trailer)
           self
-        end
-
-        # The bytes the last call wrote.
-        def size
-          @offset
         end
 
         private

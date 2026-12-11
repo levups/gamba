@@ -148,7 +148,7 @@ module Gamba
       elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || !destination.respond_to?(:to_path))
         prawn.__send__(:render_to, destination)
       else
-        prawn.__send__(:render_to_file, File.path(destination))
+        prawn.__send__(:render_to_file, destination)
       end
       self
     end

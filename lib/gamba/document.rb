@@ -314,10 +314,7 @@ module Gamba
 
       # Returns the size written: a pipe has no position.
       def write_output(output, io)
-        return io.write(output) if output.is_a?(String)
-
-        output.call(io)
-        output.size
+        output.is_a?(String) ? io.write(output) : output.call(io)
       end
 
       # What render does before writing: the watermark's stamps, the repeaters on every page, and the debug overlay.

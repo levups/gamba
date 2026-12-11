@@ -55,7 +55,12 @@ class StreamedOutputTest < Minitest::Test
     encrypted.call.write(recorder)
 
     assert_equal encrypted.call.to_s, recorder.bytes
-    with_file(recorder.bytes) { |path| assert system("qpdf", "--check", "--password=bob", path, out: File::NULL) }
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "report.pdf")
+      File.binwrite(path, recorder.bytes)
+
+      assert system("qpdf", "--check", "--password=bob", path, out: File::NULL)
+    end
   end
 
   def test_a_written_file_passes_qpdf
@@ -420,14 +425,6 @@ class StreamedOutputTest < Minitest::Test
         document.text "Alice writes to example.com. " * 40
         document.page_break
       end
-    end
-  end
-
-  def with_file(bytes)
-    Dir.mktmpdir do |directory|
-      path = File.join(directory, "document.pdf")
-      File.binwrite(path, bytes)
-      yield path
     end
   end
 end
