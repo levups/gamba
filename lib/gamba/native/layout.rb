@@ -532,8 +532,8 @@ module Gamba
           loop do
             at = relative(prawn, left, cursor.y)
             # Measured already, by a box kept with this one: its lines serve again. The rest of a paragraph is
-            # measured anew: Prawn's box hands back the line it cut without its soft hyphens, so it may wrap in more
-            # lines than it took before the break.
+            # measured anew, as it will be drawn: its widows, orphans and fit on the page come from its own lines,
+            # not from those it took before the break.
             probe = fragments.equal?(@fragments) ? measured_box(prawn, width) : laid_out(prawn, fragments, width)
             height = height_for_this_page(probe, cursor)
             if height.zero?

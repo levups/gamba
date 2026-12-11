@@ -20,28 +20,43 @@ class TrueTypeTest < Minitest::Test
     cmap = [0, 1, 3, 10, 12].pack("n3 n N") + [12, 0, 28, 0, 1].pack("n2 N3") + [0x10FFF0, 0xFFFFFFFF, 1].pack("N3")
     font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
 
-    assert_equal 16, font.glyph_by_code.size
+    assert_equal [1, 16, 0], font.glyph_by_code.values_at(0x10FFF0, 0x10FFFF, 0x110000)
   end
 
   def test_a_format_12_cmap_cannot_declare_more_groups_than_it_holds
     cmap = [0, 1, 3, 10, 12].pack("n3 n N") + [12, 0, 28, 0, 0x7FFFFFFF].pack("n2 N3") + [65, 66, 1].pack("N3")
     font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
 
-    assert_equal({65 => 1, 66 => 2}, font.glyph_by_code)
+    assert_equal [0, 1, 2, 0], font.glyph_by_code.values_at(64, 65, 66, 67)
   end
 
   def test_a_format_6_cmap_maps_each_code_to_its_glyph
     cmap = [0, 1, 3, 1, 12].pack("n3 n N") + [6, 18, 0, 65, 4, 36, 37, 38, 39].pack("n9")
     font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
 
-    assert_equal({65 => 36, 66 => 37, 67 => 38, 68 => 39}, font.glyph_by_code)
+    assert_equal [0, 36, 37, 38, 39, 0], font.glyph_by_code.values_at(64, 65, 66, 67, 68, 69)
   end
 
   def test_a_format_10_cmap_maps_each_code_to_its_glyph
     cmap = [0, 1, 3, 10, 12].pack("n3 n N") + [10, 0, 28, 0, 0x10400, 4].pack("n2 N4") + [36, 37, 38, 39].pack("n4")
     font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
 
-    assert_equal({0x10400 => 36, 0x10401 => 37, 0x10402 => 38, 0x10403 => 39}, font.glyph_by_code)
+    assert_equal [0, 36, 37, 38, 39, 0], font.glyph_by_code.values_at(0x103FF, 0x10400, 0x10401, 0x10402, 0x10403, 0x10404)
+  end
+
+  def test_the_last_of_overlapping_cmap_groups_maps_their_shared_codes
+    groups = [[60, 70, 100], [65, 66, 200], [50, 62, 300]]
+    cmap = [0, 1, 3, 10, 12].pack("n3 n N") + [12, 0, 16 + (groups.size * 12), 0, groups.size].pack("n2 N3") + groups.flatten.pack("N*")
+    font = Gamba::TrueType::File.new(font_with_table("cmap", cmap))
+
+    assert_equal [0, 305, 312, 103, 200, 201, 107, 110, 0], font.glyph_by_code.values_at(49, 55, 62, 63, 65, 66, 67, 70, 71)
+  end
+
+  def test_a_format_4_segment_whose_glyphs_lie_past_the_cmap_raises
+    subtable = [4, 0, 0, 4, 0, 0, 0, 70, 0xFFFF, 0, 65, 0xFFFF, 0, 1, 0x1000, 0].pack("n16")
+    subtable[2, 2] = [subtable.bytesize].pack("n")
+
+    assert_raises(Gamba::TrueType::Error) { Gamba::TrueType::File.new(font_with_table("cmap", [0, 1, 3, 1, 12].pack("n3 n N") + subtable)) }
   end
 
   def test_gpos_class_kerning_reads_each_glyph_class_of_a_format_1_class_definition
