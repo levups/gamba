@@ -921,7 +921,7 @@ document.register_font "Mono", normal: "TwemojiMozilla.ttf", palette: nil
 document.fallback_fonts "Emoji"
 ```
 
-Each emoji is a glyph of a Type 3 font that paints its layers as vector paths: it stays text, which copies and extracts as the emoji typed, and a layer the font draws in the text’s colour takes the colour of the text. Only the emoji a document draws are embedded. A palette the font lacks, or colour tables it cannot draw, raise `Gamba::TrueType::Error` when `palette:` is given; Gamba’s default draws the font’s plain glyphs instead. Kerning and ligatures stop at an emoji, and a translucent colour of the palette keeps its own opacity under `transparent`. COLR version 1 gradients, bitmap emoji (`sbix`, `CBDT`), sequences joined into one glyph (flags, skin tones, families) and colour fonts with CFF outlines draw as the font’s plain glyphs.
+Each emoji is a glyph of a Type 3 font that paints its layers as vector paths: it stays text, which copies and extracts as the emoji typed, and a layer the font draws in the text’s colour takes the colour of the text. Only the emoji a document draws are embedded. A palette the font lacks, or colour tables it cannot draw, raise `Gamba::TrueType::Error` when `palette:` is given; Gamba’s default draws the font’s plain glyphs instead. Kerning and ligatures stop at an emoji, and a translucent colour of the palette keeps its own opacity under `transparent`. COLR version 1 gradients, bitmap emoji (`sbix`, `CBDT`) and colour fonts with CFF outlines draw as the font’s plain glyphs. Sequences a font joins into one glyph (flags, skin tones, families) draw as their parts, one emoji each, in colour or not.
 
 #### Hyphenation
 
