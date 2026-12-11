@@ -41,10 +41,11 @@ module Gamba
       raise ArgumentError, "value is longer than max_length, #{max_length}" if value && max_length && value.length > max_length
     end
 
-    # The tooltip checked, binary bytes that are UTF-8 read as their text (Tagging.text).
+    # The tooltip checked, binary bytes that are UTF-8 read as their text (Tagging.text); other binary bytes beyond
+    # ASCII are no text and raise.
     def self.tooltip(tooltip)
       tooltip = Tagging.text(tooltip)
-      return tooltip if tooltip.nil? || (tooltip.is_a?(String) && tooltip.valid_encoding?)
+      return tooltip if tooltip.nil? || (tooltip.is_a?(String) && tooltip.valid_encoding? && (tooltip.encoding != Encoding::BINARY || tooltip.ascii_only?))
 
       raise ArgumentError, "tooltip is #{tooltip.inspect}: give the String a reader hears for the field"
     end

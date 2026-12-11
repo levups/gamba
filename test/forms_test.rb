@@ -173,6 +173,9 @@ class FormsTest < Minitest::Test
 
     assert_equal({"agree" => "J'accepte les conditions générales", "size" => "Taille préférée", "name" => "Prénom", "colour" => "Couleur préférée"}, tooltips(pdf))
     assert_valid_pdf_ua pdf
+    assert_raises_with(ArgumentError, /tooltip is/) { Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, tooltip: "Pr\xE9nom".b } }
+    assert_raises_with(ArgumentError, /tooltip is/) { Prawn::Document.new { radio_buttons "size", buttons: {"s" => [0, 700]}, tooltip: "Taille pr\xE9f\xE9r\xE9e".b } }
+    assert_raises_with(ArgumentError, /tooltip is/) { document.check_box "news", tooltip: "Nouveaut\xE9s".b }
   end
 
   def test_an_untagged_field_given_a_tooltip_gets_only_its_tu

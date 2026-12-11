@@ -140,9 +140,19 @@ module Gamba
     private
 
     # The signature dictionary, its placeholders filled once the file is written, and its field on the first page.
+    # A tagged document reads the field last, after content added since an earlier render too.
     def prepare_signature
       raise ArgumentError, "a document to sign needs a page" if pages.empty?
 
+      signature = signature_reference
+      if tagged?
+        kids = @tagging.first.kids
+        kids.push(kids.delete(@signature_form)) unless kids.last.equal?(@signature_form)
+      end
+      signature
+    end
+
+    def signature_reference
       @signature_reference ||= begin
         signing = @signing
         signature = ref!(Signing.dictionary(signing))
@@ -155,7 +165,7 @@ module Gamba
         widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
         tooltip = signing[:tooltip] || ("Signature of #{Signing.signer_name(signing[:certificate])}" if tagged?)
         widget.data[:TU] = field_text(tooltip) if tooltip
-        structure_annotation(Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
+        structure_annotation(@signature_form = Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
         (signed_page.dictionary.data[:Annots] ||= []) << widget
         form = (@root.data[:AcroForm] ||= ref!(Fields: [])).data
         (form[:Fields] ||= []) << widget
