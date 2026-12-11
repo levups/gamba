@@ -14,11 +14,15 @@ module Gamba
       CPAL_HEADER_SIZE = 12
       COLOR_RECORD_SIZE = 4
       OPAQUE = 255
-      # Points and components drawn for one colour glyph, all its layers together, and for every glyph of the font:
-      # components repeat the glyphs they name, so a crafted font nesting wide composites would multiply its work at
-      # every level. Twemoji Mozilla's largest emoji draws 2,032, and all of its 3,689 emoji 809,913.
+      # Points and components drawn for one colour glyph, all its layers together, and for every glyph of the font,
+      # in proportion to its glyf table up to a ceiling, as Instance moves them: components repeat the glyphs they
+      # name, so a crafted font nesting wide composites would multiply its work at every level, and every glyph drawn
+      # is kept as path text, 10 to 40 bytes a point, for the life of the cached font. Twemoji Mozilla's largest emoji
+      # draws 2,032, and all of its 3,689 emoji 809,913.
       MAXIMUM_POINTS_PER_GLYPH = 20_000
       MAXIMUM_POINTS = 2_000_000
+      MAXIMUM_POINTS_PER_BYTE = 2
+      MAXIMUM_POINTS_IN_ALL = 20_000_000
 
       Layer = Data.define(:glyph, :color)
 
@@ -37,7 +41,10 @@ module Gamba
         colors = read_palette(file.table("CPAL"), palette)
         @layers, @layer_range_by_glyph = read_layers(file.table("COLR"), colors)
         @procedure_by_glyph = {}
-        @points_left = MAXIMUM_POINTS
+        @failure_by_glyph = {}
+        # A WOFF counts no more than the bytes it was given could hold, as Instance counts them.
+        glyf_size = [file.table("glyf").to_s.bytesize, file.source_size * Instance::MAXIMUM_UNPACKED_BYTES_PER_BYTE].min
+        @points_left = [MAXIMUM_POINTS + (MAXIMUM_POINTS_PER_BYTE * glyf_size), MAXIMUM_POINTS_IN_ALL].min
       rescue *File::MALFORMED_FONT_ERRORS => exception
         raise Error, "Malformed font: its COLR or CPAL table: #{exception.message}"
       end
@@ -52,39 +59,57 @@ module Gamba
 
       # The layers of a colour glyph, bottom first, as PDF painting operators in font units, and the alphas of its
       # translucent colours, for which the caller adds a graphics state. Layers in the text's colour set none, and so
-      # fill with the colour the text is drawn in.
+      # fill with the colour the text is drawn in. A glyph that failed fails again at once, its points counted once.
       def procedure(glyph)
-        @procedure_by_glyph[glyph] ||= begin
-          operators = +""
-          alphas = []
-          glyph_path = GlyphPath.new(@file, [MAXIMUM_POINTS_PER_GLYPH, @points_left].min)
-          layers_of(glyph).each do |layer|
-            path = glyph_path.operators(layer.glyph)
-            next if path.empty?
+        return @procedure_by_glyph[glyph] if @procedure_by_glyph.key?(glyph)
+        raise Error, @failure_by_glyph[glyph] if @failure_by_glyph.key?(glyph)
 
-            color = layer.color
-            if color.nil?
-              operators << path << "f\n"
-            else
-              red, green, blue, alpha = color
-              next if alpha.zero?
-
-              operators << "q\n" << PDF::Core.real_params([red, green, blue].map { _1 / 255.0 }) << " rg\n"
-              if alpha < OPAQUE
-                operators << "/A#{alpha} gs\n"
-                alphas << alpha
-              end
-              operators << path << "f\nQ\n"
-            end
-          end
+        glyph_path = GlyphPath.new(@file, [MAXIMUM_POINTS_PER_GLYPH, @points_left].min)
+        begin
+          @procedure_by_glyph[glyph] = paint(glyph, glyph_path)
+        rescue Error, *File::MALFORMED_FONT_ERRORS => exception
+          message = exception.message.start_with?("Malformed font") ? exception.message : "Malformed font: colour glyph #{glyph}: #{exception.message}"
+          @failure_by_glyph[glyph] = message
+          raise Error, message
+        ensure
           @points_left -= glyph_path.points_drawn
-          [operators.freeze, alphas.freeze]
         end
-      rescue *File::MALFORMED_FONT_ERRORS => exception
-        raise Error, "Malformed font: colour glyph #{glyph}: #{exception.message}"
+      end
+
+      def drawable?(glyph)
+        procedure(glyph)
+        true
+      rescue Error
+        false
       end
 
       private
+
+      def paint(glyph, glyph_path)
+        operators = +""
+        alphas = []
+        layers_of(glyph).each do |layer|
+          path = glyph_path.operators(layer.glyph)
+          next if path.empty?
+
+          color = layer.color
+          if color.nil?
+            operators << path << "f\n"
+          else
+            red, green, blue, alpha = color
+            next if alpha.zero?
+
+            operators << "q\n" << PDF::Core.real_params([red, green, blue].map { _1 / 255.0 }) << " rg\n"
+            if alpha < OPAQUE
+              # Replaces the alpha in effect rather than multiplying it: under transparent, this layer ignores it.
+              operators << "/A#{alpha} gs\n"
+              alphas << alpha
+            end
+            operators << path << "f\nQ\n"
+          end
+        end
+        [operators.freeze, alphas.freeze]
+      end
 
       def layers_of(glyph)
         first_layer, count = @layer_range_by_glyph.fetch(glyph)
@@ -173,7 +198,7 @@ module Gamba
 
       def spend(points)
         @points_drawn += points
-        raise Error, "Malformed font: its colour glyphs draw more than #{ColorGlyphs::MAXIMUM_POINTS_PER_GLYPH} points each, or #{ColorGlyphs::MAXIMUM_POINTS} in all" if @points_drawn > @budget
+        raise Error, "Malformed font: its colour glyphs draw more than #{ColorGlyphs::MAXIMUM_POINTS_PER_GLYPH} points each, or more in all than its size allows" if @points_drawn > @budget
       end
 
       def simple_contours(data, contour_count)

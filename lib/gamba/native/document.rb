@@ -21,7 +21,7 @@ module Gamba
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
     DEFAULT_FONT_FEATURES = %i[liga kern].freeze
     # Colour fonts draw in colour, from their first palette.
-    DEFAULT_FONT_PALETTE = 0
+    DEFAULT_FONT_PALETTE = Prawn::Fonts::TTF::DEFAULT_PALETTE
     FONT_FACE_OPTIONS = %i[file variations instance palette].freeze
     # Images keep the colours their ICC profile gives them, as browsers show them; image_profiles: false paints
     # their values as device colour, as Prawn does.

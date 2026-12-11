@@ -31,6 +31,9 @@ module Gamba
 
         LINE_FEED = 10
         COLOR_CODES = (33..255)
+        # Gamba's API reads the COLR table of every font unasked: the first palette, and the plain glyphs where the
+        # colour tables cannot be drawn, rather than raise as an explicit palette: does.
+        DEFAULT_PALETTE = :default
         # FontDescriptor flags, ISO 32000-1 table 123.
         FIXED_PITCH_FLAG = 0x0001
         SERIF_FLAG = 0x0002
@@ -67,24 +70,8 @@ module Gamba
           true
         end
 
-        # One pass over the characters, adding each kerning offset before the character it precedes: the same
-        # sums, in the same order, as measuring the runs of #kern.
         def compute_width_of(string, options = {})
-          return shaped_width_of(string, options) if @layout
-
-          scale = (options[:size] || size) / 1000.0
-          kerning = options[:kerning]
-          width = 0
-          previous_glyph = nil
-          string.each_codepoint do |code|
-            glyph = cmap[code]
-            if kerning && previous_glyph && (offset = @ttf.kerning_offset(previous_glyph, glyph))
-              width -= -(offset * scale_factor)
-            end
-            width += character_width_by_code(code)
-            previous_glyph = glyph
-          end
-          width * scale
+          @color_pattern&.match?(string) ? color_width_of(string, options) : outline_width_of(string, options)
         end
 
         def bbox
@@ -196,10 +183,9 @@ module Gamba
         # Glyphs, which character spacing applies to: fewer than characters once ligatures join some.
         def character_count(string)
           return string.length unless @layout
+          return color_chunks(string).sum { |color, codes| color ? codes.size : glyph_count(codes) } if @color_pattern&.match?(string)
 
-          count = 0
-          @layout.each_glyph(string.codepoints) { count += 1 }
-          count
+          glyph_count(string.codepoints)
         end
 
         private
@@ -271,6 +257,32 @@ module Gamba
 
             run.b.scan(/../mn).slice_after(space).flat_map { |codes| (codes.last == space) ? [codes.join, offset] : [codes.join] }
           end
+        end
+
+        # One pass over the characters, adding each kerning offset before the character it precedes: the same
+        # sums, in the same order, as measuring the runs of #kern.
+        def outline_width_of(string, options)
+          return shaped_width_of(string, options) if @layout
+
+          scale = (options[:size] || size) / 1000.0
+          kerning = options[:kerning]
+          width = 0
+          previous_glyph = nil
+          string.each_codepoint do |code|
+            glyph = cmap[code]
+            if kerning && previous_glyph && (offset = @ttf.kerning_offset(previous_glyph, glyph))
+              width -= -(offset * scale_factor)
+            end
+            width += character_width_by_code(code)
+            previous_glyph = glyph
+          end
+          width * scale
+        end
+
+        def glyph_count(codes)
+          count = 0
+          @layout.each_glyph(codes) { count += 1 }
+          count
         end
 
         def shaped_width_of(string, options)
@@ -362,10 +374,20 @@ module Gamba
         end
 
         # A font whose characters map to no colour glyph, such as one with only COLR version 1 glyphs, draws as one
-        # without COLR. Surrogates never reach a text, and are no character a pattern takes.
+        # without COLR. Surrogates and codes past Unicode (a format 10 cmap's are 32-bit) never reach a text, and are no
+        # character a pattern takes.
         def read_color_glyphs(palette)
-          color_glyphs = @ttf.color_glyphs(palette) or return
-          codes = cmap.filter_map { |code, glyph| code if color_glyphs.color?(glyph) && !code.between?(0xD800, 0xDFFF) }
+          @default_palette = palette == DEFAULT_PALETTE
+          color_glyphs = begin
+            @ttf.color_glyphs(@default_palette ? 0 : palette)
+          rescue Gamba::TrueType::Error
+            raise unless @default_palette
+          end
+          return unless color_glyphs
+
+          codes = cmap.filter_map do |code, glyph|
+            code if color_glyphs.color?(glyph) && code <= Gamba::TrueType::File::MAXIMUM_CODE_POINT && !code.between?(0xD800, 0xDFFF)
+          end
           return if codes.empty?
 
           @color_glyphs = color_glyphs
@@ -374,10 +396,22 @@ module Gamba
           @code_by_byte_by_color_subset = {}
         end
 
+        # Runs of colour glyphs and of the text between them: [colour?, codes].
+        def color_chunks(text)
+          text.each_codepoint.chunk { color_code?(_1) }
+        end
+
+        # Measured as encode_with_color_glyphs draws it: kerning and ligatures stop at a colour glyph.
+        def color_width_of(text, options)
+          color_chunks(text).sum do |color, codes|
+            color ? codes.sum { character_width_by_code(_1) } * ((options[:size] || size) / 1000.0) : outline_width_of(codes.pack("U*"), options)
+          end
+        end
+
         # Colour glyphs go to Type 3 fonts, whose glyphs paint their layers; the text between them is encoded as
         # usual, with neither kerning nor ligatures across an emoji.
         def encode_with_color_glyphs(text, options)
-          text.each_codepoint.chunk { color_code?(_1) }.flat_map do |color, codes|
+          color_chunks(text).flat_map do |color, codes|
             next encode_outlines(codes.pack("U*"), options) unless color
 
             codes.map { color_location(_1) }.chunk_while { |left, right| left[0] == right[0] }.map do |locations|
@@ -386,8 +420,10 @@ module Gamba
           end
         end
 
+        # Under the default palette, a colour glyph whose layers cannot be drawn draws its plain outline.
         def color_code?(code)
-          @color_glyphs.color?(cmap[code])
+          glyph = cmap[code]
+          @color_glyphs.color?(glyph) && (!@default_palette || @color_glyphs.drawable?(glyph))
         end
 
         # Each character its own code, so that it extracts as itself, from 33: Tw spaces byte 32 of simple fonts.

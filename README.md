@@ -135,7 +135,7 @@ font "InterVariable.ttf", variations: {wght: 650}
 document.register_font "Inter", normal: "InterVariable.ttf", bold: {file: "InterVariable.ttf", instance: "Bold"}
 ```
 
-Emoji from a colour font (COLR) draw in colour, in Gamba's API, or with `palette:` in Prawn's:
+Emoji from a colour font (COLR) draw in colour, from a font registered in Gamba's API, or with `palette:` in Prawn's:
 
 ```ruby
 font_families.update("Emoji" => {normal: {file: "TwemojiMozilla.ttf", palette: 0}})
