@@ -85,9 +85,12 @@ module Gamba
       {page:, rect: [x, y - height, x + width, y], width:, height:, size: appearance.fetch(:size, 8)}
     end
 
-    # The signer, the time and what viewers show of the signature, one per line in the box.
+    # The signer, the time and what viewers show of the signature, one per line in the box. The box draws in Helvetica:
+    # a letter of the certificate's name it cannot spell shows as a question mark, as the name is no text the caller
+    # chose.
     def self.appearance_text(signing)
-      lines = ["Signed by #{signer_name(signing[:certificate])}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      signer = signer_name(signing[:certificate]).to_s.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
+      lines = ["Signed by #{signer}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
@@ -98,8 +101,8 @@ module Gamba
     private_constant :WIDE_NAME_ENCODINGS
 
     # The certificate's common name as UTF-8 text: a BMP or Universal string decoded as such, a byte it cannot spell
-    # replaced; any other type read as UTF-8 when its bytes are, else as Latin-1, as CAs put either in T61 and
-    # Printable strings.
+    # replaced; any other type read as UTF-8 when its bytes are, else as Windows-1252 (Latin-1 with œ, € and curly
+    # quotes), as CAs put either in T61 and Printable strings.
     def self.common_name(certificate)
       _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
       return unless value
@@ -108,7 +111,7 @@ module Gamba
       return value.force_encoding(wide).encode(Encoding::UTF_8, invalid: :replace, undef: :replace) if wide
 
       utf8 = value.force_encoding(Encoding::UTF_8)
-      utf8.valid_encoding? ? utf8 : utf8.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
+      utf8.valid_encoding? ? utf8 : utf8.force_encoding(Encoding::Windows_1252).encode(Encoding::UTF_8, undef: :replace)
     end
 
     def self.signer_name(certificate)

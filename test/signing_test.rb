@@ -79,6 +79,19 @@ class SigningTest < Minitest::Test
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).sign(certificate:, key:, appearance: {at: [0, 100]}) }
   end
 
+  def test_a_visible_signature_draws_a_signer_name_helvetica_cannot_spell_with_question_marks
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key)
+    certificate.subject = OpenSSL::X509::Name.new([["CN", "Zoë Иван".encode("UTF-16BE").b, OpenSSL::ASN1::BMPSTRING]])
+    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+    pdf = document.render
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_includes pdftotext(pdf, "", page: 1), "Signed by Zoë ????"
+  end
+
   def test_a_tagged_document_reads_its_signature_last_in_a_form_element_named_after_the_signer
     skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
     key, certificate = self_signed("Alice Martin")
@@ -118,7 +131,8 @@ class SigningTest < Minitest::Test
       [["CN", "Zoë Martin".encode("UTF-32BE").b, universal]] => "u:Signature of Zoë Martin",
       [["CN", "Zo\xEB Martin".b, t61]] => "u:Signature of Zoë Martin",
       [["CN", "Zoë Martin".b, t61]] => "u:Signature of Zoë Martin",
-      [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin"
+      [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin",
+      [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet"
     }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key)
       certificate.subject = OpenSSL::X509::Name.new(entries)
