@@ -59,7 +59,8 @@ module Gamba
     def self.dictionary(signing)
       value = {Type: :Sig, Filter: :"Adobe.PPKLite", SubFilter: :"ETSI.CAdES.detached", ByteRange: BYTE_RANGE_PLACEHOLDER.dup,
                Contents: PDF::Core::ByteString.new("\0".b * SIGNATURE_BYTES), M: signing[:signed_at]}
-      value[:Name] = text(common_name(signing[:certificate])) if common_name(signing[:certificate])
+      name = common_name(signing[:certificate])
+      value[:Name] = text(name) if name
       value[:Reason] = text(signing[:reason]) if signing[:reason]
       value[:Location] = text(signing[:location]) if signing[:location]
       value[:ContactInfo] = text(signing[:contact]) if signing[:contact]
@@ -92,9 +93,22 @@ module Gamba
       lines.join("\n")
     end
 
-    # The certificate's common name as text: OpenSSL gives a UTF8String's bytes as binary.
+    # The ASN.1 string types a name spells in more than a byte per letter, and how; OpenSSL gives their bytes as binary.
+    WIDE_NAME_ENCODINGS = {OpenSSL::ASN1::BMPSTRING => Encoding::UTF_16BE, OpenSSL::ASN1::UNIVERSALSTRING => Encoding::UTF_32BE}.freeze
+    private_constant :WIDE_NAME_ENCODINGS
+
+    # The certificate's common name as UTF-8 text: a BMP or Universal string decoded as such, a byte it cannot spell
+    # replaced; any other type read as UTF-8 when its bytes are, else as Latin-1, as CAs put either in T61 and
+    # Printable strings.
     def self.common_name(certificate)
-      Tagging.text(certificate.subject.to_a.find { _1.first == "CN" }&.at(1))
+      _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
+      return unless value
+
+      wide = WIDE_NAME_ENCODINGS[type]
+      return value.force_encoding(wide).encode(Encoding::UTF_8, invalid: :replace, undef: :replace) if wide
+
+      utf8 = value.force_encoding(Encoding::UTF_8)
+      utf8.valid_encoding? ? utf8 : utf8.force_encoding(Encoding::ISO_8859_1).encode(Encoding::UTF_8)
     end
 
     def self.signer_name(certificate)
@@ -104,8 +118,7 @@ module Gamba
     # The signer as a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253), never its escaped
     # bytes.
     def self.spoken_signer_name(certificate)
-      name = common_name(certificate)
-      (name && (name.encoding != Encoding::BINARY || name.ascii_only?)) ? name : certificate.subject.to_utf8
+      common_name(certificate) || certificate.subject.to_utf8
     end
 
     def self.text(text)

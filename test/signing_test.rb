@@ -109,9 +109,19 @@ class SigningTest < Minitest::Test
   def test_a_tagged_signature_names_its_signer_in_words_a_reader_can_say
     skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
     key = OpenSSL::PKey::RSA.new(2048)
-    {[["CN", "Zoë Martin"], ["O", "Example"]] => "u:Signature of Zoë Martin", [["O", "Société Example"]] => "u:Signature of O=Société Example"}.each do |entries, tooltip|
+    utf8, bmp, universal, t61, printable = OpenSSL::ASN1::UTF8STRING, OpenSSL::ASN1::BMPSTRING, OpenSSL::ASN1::UNIVERSALSTRING, OpenSSL::ASN1::T61STRING, OpenSSL::ASN1::PRINTABLESTRING
+    {
+      [["CN", "Zoë Martin", utf8], ["O", "Example", utf8]] => "u:Signature of Zoë Martin",
+      [["O", "Société Example", utf8]] => "u:Signature of O=Société Example",
+      [["CN", "Zoë Martin".encode("UTF-16BE").b, bmp]] => "u:Signature of Zoë Martin",
+      [["CN", "Alice Martin".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice Martin",
+      [["CN", "Zoë Martin".encode("UTF-32BE").b, universal]] => "u:Signature of Zoë Martin",
+      [["CN", "Zo\xEB Martin".b, t61]] => "u:Signature of Zoë Martin",
+      [["CN", "Zoë Martin".b, t61]] => "u:Signature of Zoë Martin",
+      [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin"
+    }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key)
-      certificate.subject = OpenSSL::X509::Name.new(entries.map { [*_1, OpenSSL::ASN1::UTF8STRING] })
+      certificate.subject = OpenSSL::X509::Name.new(entries)
       certificate.sign(key, OpenSSL::Digest.new("SHA256"))
       document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
       document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
