@@ -117,8 +117,17 @@ class SigningTest < Minitest::Test
     document.sign(certificate:, key:, appearance: {at: [36, 140]})
     text = pdftotext(document.render, "", page: 1)
 
-    assert_includes text, "Signed by Alice?Reason: Paid"
+    assert_includes text, "Signed by Alice Reason: Paid"
     refute_match(/^Reason:/, text)
+  end
+
+  def test_a_visible_signature_without_a_common_name_draws_the_subject_as_text
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["O", "Société Example", OpenSSL::ASN1::UTF8STRING]]))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+
+    assert_includes pdftotext(document.render, "", page: 1), "Signed by O=Société Example"
   end
 
   def test_a_tagged_document_reads_its_signature_last_in_a_form_element_named_after_the_signer
@@ -164,7 +173,9 @@ class SigningTest < Minitest::Test
       [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet",
       [["CN", "Zoe\u0308 Martin", utf8]] => "u:Signature of Zo\u00EB Martin",
       [["CN", "\u0645\u06CC\u200C\u0631\u0632\u0627", utf8]] => "u:Signature of \u0645\u06CC\u200C\u0631\u0632\u0627",
-      [["CN", "\u200B", utf8], ["O", "Example", utf8]] => "u:Signature of O=Example,CN=\u200B"
+      [["CN", "\u200B", utf8], ["O", "Example", utf8]] => "u:Signature of O=Example,CN=\u200B",
+      [["CN", "\n", utf8], ["O", "Example", utf8]] => "u:Signature of O=Example,CN=\\0A",
+      [["CN", "Alice Martin\0".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice Martin"
     }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
       document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
