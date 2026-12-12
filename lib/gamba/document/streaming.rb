@@ -51,7 +51,7 @@ module Gamba
 
           def initialize(path)
             # Absolute: the document may close after the working directory changed.
-            path = File.expand_path(path)
+            path = File.absolute_path(path)
             path = File.realpath(path) if File.symlink?(path) && File.exist?(path)
             stat = File.lstat(path) if File.exist?(path) || File.symlink?(path)
             replaceable = (stat.nil? || (stat.file? && stat.nlink == 1 && stat.owned? && stat.writable?)) && File.writable?(File.dirname(path))
@@ -112,7 +112,7 @@ module Gamba
 
         private
 
-        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known, :repeating_written, :held)
+        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known, :repeating_written, :held, :new_images)
 
         # Opens destination, a file name or an IO, told apart as Gamba::Document#write tells them (see
         # Streaming.file_name), and writes the header. A file name gets its file as ReplacingFile writes it.
@@ -135,7 +135,7 @@ module Gamba
             file&.discard
             raise
           end
-          @gamba_stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false, repeating_written: false, held: {})
+          @gamba_stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false, repeating_written: false, held: {}, new_images: [])
         end
 
         # Every page but the current one is final: each is finished as render finishes it, written, and released.
@@ -205,10 +205,7 @@ module Gamba
         def gamba_new_images
           images = @objects[@gamba_stream.written_objects..].select { _1.stream? && _1.data.is_a?(Hash) && _1.data[:Subtype] == :Image }
           @gamba_stream.written_objects = @objects.size
-          unless images.empty? || @image_registry.nil?
-            written = images.to_h { [_1, true] }.compare_by_identity
-            @image_registry.each_value { _1[:info].release_data if written[_1[:obj]] && _1[:info].respond_to?(:release_data) }
-          end
+          @gamba_stream.new_images.each { _1.release_data if _1.respond_to?(:release_data) }.clear
           images
         end
 
@@ -296,8 +293,7 @@ module Gamba
         # The pages left, then what only the end knows, then the cross-reference stream; a file name gets its file.
         def gamba_close_stream
           raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless gamba_streaming?
-          raise ArgumentError, "the document was abandoned: nothing more is written" if @gamba_stream == :abandoned
-          raise ArgumentError, "the document is closed already: it is written" unless @gamba_stream.is_a?(Stream)
+          gamba_refuse_ended unless @gamba_stream.is_a?(Stream)
 
           gamba_draw_page_totals
           @gamba_watermark&.fill_stamps(self)
@@ -324,6 +320,14 @@ module Gamba
           stream = @gamba_stream
           @gamba_stream = :abandoned
           stream.file&.discard
+        end
+
+        # Drawing on, or closing, a document written as it is built once it is closed or abandoned: nothing more is
+        # written, so nothing more is taken.
+        def gamba_refuse_ended
+          raise ArgumentError, "the document was abandoned: nothing more is written" if @gamba_stream == :abandoned
+
+          raise ArgumentError, "the document is closed already: it is written, and takes nothing more"
         end
 
         def gamba_stream_open?

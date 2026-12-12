@@ -92,11 +92,12 @@ module Gamba
       end
 
       def start_new_page(options = {})
-        open_new_page(options)
+        gamba_refuse_ended if @gamba_stream && !@gamba_stream.is_a?(Streaming::Stream)
+        gamba_open_new_page(options)
         gamba_write_finished_pages if @gamba_stream.is_a?(Streaming::Stream)
       end
 
-      private def open_new_page(options)
+      private def gamba_open_new_page(options)
         @debug_overlay&.leaving_page
         close_marks_on_page
         last_page = page

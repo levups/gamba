@@ -420,7 +420,7 @@ class StreamingTest < Minitest::Test
     end
   end
 
-  # A block may close or abandon its document itself.
+  # A block may close or abandon its document itself; nothing is drawn on it after.
   def test_a_block_closing_or_abandoning_its_document_is_left_as_it_did
     Dir.mktmpdir do |directory|
       path = File.join(directory, "statement.pdf")
@@ -430,6 +430,14 @@ class StreamingTest < Minitest::Test
       document = Gamba.document(to: path) { |inside| inside.text "Hello" and inside.abandon }
       assert_empty Dir.children(directory)
       assert_includes refusal { document.close }, "the document was abandoned"
+      assert_includes refusal { document.text "Bob" }, "the document was abandoned"
+      closed = Gamba.document(to: StringIO.new) { _1.text "Alice" }
+      assert_includes refusal { closed.text "Bob after close" }, "the document is closed already"
+      assert_includes refusal { closed.page_break }, "the document is closed already"
+
+      # A file name is taken as write takes it: ~ is no home directory.
+      Dir.chdir(directory) { Gamba.document(to: "~draft.pdf") { _1.text "Hello" } }
+      assert_equal 1, Gamba.page_count(File.binread(File.join(directory, "~draft.pdf")))
     end
   end
 
@@ -522,11 +530,18 @@ class StreamingTest < Minitest::Test
       end
 
       def font_settings(style) = style
+
+      def open_new_page(title)
+        start_new_page
+        text title
+      end
     end
     document = subclass.new([:started])
     document.repeat(:all) { document.text "Alice" }
     document.text "Bob"
     assert_equal 1, Gamba.page_count(document.render)
+    document.open_new_page("Chapter 2")
+    assert_equal 2, Gamba.page_count(document.render)
   end
 
   # A repeater drawing on a page written before the last cannot know the page count: it is refused, not wrong.

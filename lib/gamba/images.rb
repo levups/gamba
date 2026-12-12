@@ -48,6 +48,8 @@ module Gamba
         entry = image_registry[Digest::SHA1.hexdigest(image_content)] ||= begin
           info = Prawn.image_handler.find(image_content).new(image_content)
           min_version(info.min_pdf_version) if info.respond_to?(:min_pdf_version)
+          # Written with the page that draws it first, when the document is written as it is built.
+          @gamba_stream.new_images << info if @gamba_stream.is_a?(Document::Streaming::Stream)
           {obj: info.build_pdf_object(self), info:}
         end
         [entry[:obj], entry[:info]]

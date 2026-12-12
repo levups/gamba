@@ -36,6 +36,7 @@ module Gamba
         end
 
         def add_content(string)
+          gamba_refuse_ended if @gamba_stream && !@gamba_stream.is_a?(Streaming::Stream)
           check_tagged_content(string) if @tagging
           open_graphics_state if page.stack.empty?
           page.content_stream << string << "\n"
