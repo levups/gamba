@@ -633,7 +633,8 @@ module Gamba
       @actions_walked = {}.compare_by_identity
       @actions_left = {}.compare_by_identity
       @actions_shared = {}.compare_by_identity
-      @actions_combined = {}.compare_by_identity
+      @actions_answered = {}.compare_by_identity
+      @triggers_kept = {}.compare_by_identity
       all_pages.each { |source_reference, _page| @copier.leave_out(source_reference.number) if source_reference.is_a?(PDF::Core::Reader::Ref) }
       leave_out_annotations(selected, all_pages)
       placed = {}
@@ -757,7 +758,6 @@ module Gamba
     # The actions of an annotation's, a page's or a field's triggers as acting_on_fields_kept leaves them, each
     # dictionary once; triggers left with no action go. Whether it was answered only now.
     def keep_trigger_actions(dictionary)
-      @triggers_kept ||= {}.compare_by_identity
       return false if @triggers_kept.key?(dictionary)
 
       @triggers_kept[dictionary] = true
@@ -792,15 +792,18 @@ module Gamba
     end
 
     # An action as acting_on_fields_kept leaves it, followed by its chain: the actions that take its place when it goes,
-    # none when nothing of it is left. Each action of the source is walked once, however many actions chain to it; one
-    # a chain loops back to, while it is walked, stands as it is.
+    # none when nothing of it is left. Each action of the source is answered and walked once, however many actions
+    # chain to it. A chain looping back to an action while it is walked reaches it as it stands, or nothing of it when
+    # it goes, its chain taking its place where the walk first reached it; one reaching past MAX_NAME_TREE_DEPTH is cut
+    # there, as what lies beyond is not answered.
     def actions_kept(action, depth)
       dictionary = value_of(action)
-      return [action] unless dictionary.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+      return [action] unless dictionary.is_a?(Hash)
 
       if @actions_walked.key?(dictionary)
-        return @actions_walked[dictionary] || (acts_on_fields_kept?(dictionary) ? [action] : replacing_actions(dictionary))
+        return @actions_walked[dictionary] || (action_kept?(dictionary) ? [action] : [])
       end
+      return [] if depth >= MAX_NAME_TREE_DEPTH
 
       @actions_walked[dictionary] = nil
       following = next_entries(dictionary)
@@ -810,24 +813,23 @@ module Gamba
       elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
         dictionary[:Next] = (kept.size == 1) ? kept.first : kept
       end
-      @actions_walked[dictionary] = acts_on_fields_kept?(dictionary) ? [action] : replacing_actions(dictionary, walked: true)
+      @actions_walked[dictionary] = action_kept?(dictionary) ? [action] : replacing_actions(dictionary)
     end
 
-    # The actions chained after one that goes, as one object however many chains it takes the place in: written inline,
-    # or as a list, actions chaining twice over to each other would double the file, or the lists, at each level. Two
-    # actions or more take its place as the first followed by the others, written once the walk has left their chain as
-    # it stays: one a loop reaches while it is walked takes its place ahead of that.
-    def replacing_actions(dictionary, walked: false)
-      chain = chained_actions(dictionary)
-      combined = @actions_combined[dictionary]
-      return chain.map { shared_action(_1) } if chain.size < 2 && !combined
+    # Whether an action still acts on fields, answered once: the answer drops the targets left out.
+    def action_kept?(dictionary)
+      @actions_answered.fetch(dictionary) { @actions_answered[dictionary] = acts_on_fields_kept?(dictionary) }
+    end
 
-      combined ||= @actions_combined[dictionary] = reference(nil)
-      return [combined] unless walked
+    # The actions chained after one that goes, once its chain is walked, as one object however many chains it takes the
+    # place in: written inline, or as a list, actions chaining twice over to each other would double the file, or the
+    # lists, at each level. Two actions or more take its place as the first followed by the others.
+    def replacing_actions(dictionary)
+      first, *rest = chained_actions(dictionary)
+      return [] unless first
+      return [shared_action(first)] if rest.empty?
 
-      first, *rest = chain
-      combined.data = first ? value_of(first).merge(Next: [*chained_actions(value_of(first)), *rest]) : {}
-      [combined]
+      [reference(value_of(first).merge(Next: [*chained_actions(value_of(first)), *rest]))]
     end
 
     def shared_action(action)

@@ -678,6 +678,48 @@ d) Tj"
     assert_operator combined.bytesize, :<, 2 * source.bytesize
   end
 
+  # A chain looping back to an action that goes, or reaching past the depth it is walked to, is cut there: no reset
+  # left naming no field, which would reset them all, and no action left empty.
+  def test_actions_left_out_in_loops_or_past_the_depth_walked_leave_nothing_acting_on_every_field
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      reset = -> { ref!(S: :ResetForm, Fields: [widget]) }
+      itself = reset.call.tap { _1.data[:Next] = _1 }
+      outer, inner = reset.call, reset.call
+      inner.data[:Next] = [outer, ref!(S: :URI, URI: literal.call("https://example.com/after-inner"))]
+      outer.data[:Next] = inner
+      first, second = reset.call, reset.call
+      both = ref!(S: :ResetForm, Fields: [widget], Next: [first, second])
+      first.data[:Next] = both
+      deep = reset.call
+      70.times { |index| deep = ref!(S: :URI, URI: literal.call("https://example.com/#{index}"), Next: deep) }
+      [itself, outer, both, deep].each_with_index { |action, index| link_annotation([50 * index, 0, 50 * index + 50, 50], A: action) }
+    end.render
+
+    written = qpdf(Timeout.timeout(10) { Gamba.combine([{pdf: source, pages: [1]}]) }, %w[--qdf --object-streams=disable])
+
+    ["null", "<<\n>>", "/ResetForm"].each { refute_includes written, _1 }
+    assert_includes written, "after-inner"
+  end
+
+  # An action that goes, reached again through many loops while its chain is walked, is answered once.
+  def test_an_action_left_out_reached_through_many_loops_is_answered_once
+    source = Prawn::Document.new do
+      start_new_page
+      annotations = state.page.dictionary.data[:Annots] = Array.new(5000) { ref!(Type: :Annot, Subtype: :Widget, FT: :Btn, Rect: [0, 0, 1, 1]) }
+      go_to_page 1
+      reset = ref!(S: :ResetForm, Fields: annotations * 20)
+      reset.data[:Next] = Array.new(2000) { ref!(S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/#{_1}"), Next: reset) }
+      link_annotation([0, 0, 50, 50], A: reset)
+    end.render
+
+    assert Timeout.timeout(10) { Gamba.combine([{pdf: source, pages: [1]}]) }
+  end
+
   # A submission naming many fields left out is answered in time linear in its list. They are many and repeated far
   # apart, so that the list does not deflate past what a file may decode.
   def test_a_long_list_of_fields_left_out_is_answered_in_linear_time
