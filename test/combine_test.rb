@@ -587,6 +587,22 @@ d) Tj"
     assert_equal "/ResetForm", actions.last["/S"]
   end
 
+  # Actions left out that chain to each other twice over stay shared objects once replaced: written inline, each
+  # level would double the file.
+  def test_actions_left_out_chaining_twice_to_each_other_stay_shared
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      reset = nil
+      16.times { reset = ref!(S: :ResetForm, Fields: [widget], Next: {S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/"), Next: [reset, reset].compact}) }
+      link_annotation([0, 0, 50, 50], A: {S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/"), Next: [reset, reset]})
+    end.render
+
+    assert_operator Gamba.combine([{pdf: source, pages: [1]}]).bytesize, :<, 2 * source.bytesize
+  end
+
   def test_unknown_options_are_refused
     alice = document("alice")
 

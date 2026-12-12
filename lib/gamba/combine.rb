@@ -629,6 +629,7 @@ module Gamba
       @copier = Copier.new(reader, shared: @shared, identifiers: @identifiers) { reference(_1) }
       @actions_walked = {}.compare_by_identity
       @actions_left = {}.compare_by_identity
+      @actions_shared = {}.compare_by_identity
       all_pages.each { |source_reference, _page| @copier.leave_out(source_reference.number) if source_reference.is_a?(PDF::Core::Reader::Ref) }
       leave_out_annotations(selected, all_pages)
       placed = {}
@@ -764,7 +765,7 @@ module Gamba
       return [action] unless dictionary.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
 
       if @actions_walked.key?(dictionary)
-        return @actions_walked[dictionary] || (acts_on_fields_kept?(dictionary) ? [action] : chained_actions(dictionary))
+        return @actions_walked[dictionary] || (acts_on_fields_kept?(dictionary) ? [action] : replacing_actions(dictionary))
       end
 
       @actions_walked[dictionary] = nil
@@ -775,7 +776,17 @@ module Gamba
       elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
         dictionary[:Next] = (kept.size == 1) ? kept.first : kept
       end
-      @actions_walked[dictionary] = acts_on_fields_kept?(dictionary) ? [action] : chained_actions(dictionary)
+      @actions_walked[dictionary] = acts_on_fields_kept?(dictionary) ? [action] : replacing_actions(dictionary)
+    end
+
+    # The actions chained after one that goes, each as one object however many chains it takes the place in: written
+    # inline, actions chaining twice over to each other would double the file at each level.
+    def replacing_actions(dictionary)
+      chained_actions(dictionary).map do |action|
+        next action if action.is_a?(PDF::Core::Reference)
+
+        @actions_shared.fetch(action) { @actions_shared[action] = reference(action) }
+      end
     end
 
     # The actions chained after an action: what /Next names that is an action, nothing left out or of another kind.
