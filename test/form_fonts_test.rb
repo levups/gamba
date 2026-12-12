@@ -183,15 +183,21 @@ class FormFontsTest < Minitest::Test
       refute catalog.key?("/OutputIntents")
     end
 
-    part = ->(prefix, number) { %(<rdf:Description rdf:about="" xmlns:#{prefix}="http://www.aiim.org/pdfa/ns/id/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><#{prefix}:part>#{number}</#{prefix}:part><pdfuaid:part>1</pdfuaid:part></rdf:Description>) }
-    ua_only = %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><pdfuaid:part>1</pdfuaid:part></rdf:Description>)
+    rdf = ->(body) { %(<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="">#{body}</rdf:Description></rdf:RDF>) }
+    part = ->(prefix, number, ua = 1) { rdf.call(%(<#{prefix}:part xmlns:#{prefix}="http://www.aiim.org/pdfa/ns/id/">#{number}</#{prefix}:part><pdfuaid:part xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">#{ua}</pdfuaid:part>)) }
+    ua_only = ->(body) { rdf.call(body) }
     srgb = Gamba::PdfA::SrgbProfile.bytes
     {
       [part.call("a", 3)] => true, [part.call("a", 2)] => true, [part.call("a", 1)] => false, [part.call("a", 4)] => false,
       ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false,
-      [part.call("a", 3), nil, CmykProfile.bytes] => false, [part.call("a", 3), nil, :none] => false, [ua_only, nil, :none] => true,
-      [ua_only.sub("<pdfuaid:part>1<", "<pdfuaid:part>2<"), nil, :none] => false, [part.call("a", 3).sub("<pdfuaid:part>1<", "<pdfuaid:part>2<")] => false,
-      ["#{%(<x xmlns:a="http://www.aiim.org/pdfa/ns/id/"/>) * 500}#{"<a:part>3</a:part>" * 2000}"] => true
+      [part.call("a", 3), nil, CmykProfile.bytes] => false, [part.call("a", 3), nil, :none] => false, [part.call("a", 3, 2)] => false,
+      [ua_only.call(%(<pdfuaid:part xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">1</pdfuaid:part>)), nil, :none] => true,
+      [ua_only.call(%(<part xmlns="http://www.aiim.org/pdfua/ns/id/">2</part>)), nil, :none] => false,
+      [ua_only.call(%(<u:part xmlns:u="http://www.aiim.org/pdfua/ns/id/" rdf:datatype="http://www.w3.org/2001/XMLSchema#integer">2</u:part>)), nil, :none] => false,
+      [ua_only.call(%(<u:part xmlns:u="http://www.aiim.org/pdfua/ns/id/"><rdf:value>1</rdf:value></u:part>)), nil, :none] => false,
+      [rdf.call(%(<a:part xmlns:a="http&#58;//www.aiim.org/pdfa/ns/id/">1</a:part>))] => false,
+      [rdf.call(%(<a:part xmlns:a="http://www.aiim.org/pdfa/ns/id/">3</a:part><x:GTS_PDFXVersion xmlns:x="http://www.npes.org/pdfx/ns/id/">PDF/X-4</x:GTS_PDFXVersion>))] => false,
+      [rdf.call(%(<r xmlns:a="http://www.aiim.org/pdfa/ns/id/">#{"<a:part>3</a:part>" * 2000}</r>))] => true
     }.each do |(xml, filter, profile), kept|
       metadata = filter ? "#{xml.unpack1("H*")}>" : xml
       profile ||= srgb
@@ -205,6 +211,12 @@ class FormFontsTest < Minitest::Test
       end.render
       assert_equal kept, PdfObjects.new(Gamba.fill(source, {"name" => "Alice"}, font: dejavu_file)).catalog.key?("/Metadata"), [xml[0, 100], filter, profile.to_s.bytesize].inspect
     end
+
+    print_ready = order_form(pdf_a: true, lang: "en", info: {Title: "Order", GTS_PDFXVersion: "PDF/X-4"}, values: false).to_s
+    filled = PdfObjects.new(Gamba.fill(print_ready, {"name" => "Ελένη"}, font: dejavu_file))
+
+    refute filled.catalog.key?("/OutputIntents")
+    refute filled.info.key?("/GTS_PDFXVersion")
   end
 
   def test_a_pdf_a_form_filled_in_an_embedded_font_stays_pdf_a

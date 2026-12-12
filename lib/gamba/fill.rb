@@ -9,6 +9,12 @@ module Gamba
     BUTTON = PDF::Core::Name.new(value: "Btn")
     CHOICE = PDF::Core::Name.new(value: "Ch")
     PDF_A_INTENT = PDF::Core::Name.new(value: "GTS_PDFA1")
+    PDF_A_IDENTIFICATION = "http://www.aiim.org/pdfa/ns/id/"
+    PDF_UA_IDENTIFICATION = "http://www.aiim.org/pdfua/ns/id/"
+    # What PDF/X, PDF/VT and PDF/E name their claims, in the information dictionary or the XMP metadata.
+    OTHER_STANDARDS = /GTS_PDF[XV]|ISO_PDFE/n
+    # Elements within elements in an XMP packet, at most: x:xmpmeta, rdf:RDF, rdf:Description and a few for values.
+    MAX_XMP_DEPTH = 32
     OFF = :Off
     # Annotation flag Hidden (ISO 32000-1 table 165).
     HIDDEN = 2
@@ -160,43 +166,64 @@ module Gamba
     # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
     # (Factur-X's invoice), which the copy leaves out, or its metadata may claim a PDF/A part the copy does not write
     # (PDF/A-1 forbids its object streams, PDF/A-4 its information dictionary), colours its output intent does not
-    # cover, or a PDF/UA part but 1, the one whose structure the copy writes (PDF/UA-2's namespaces are left out).
+    # cover, a PDF/UA part but 1, the one whose structure the copy writes (PDF/UA-2's namespaces are left out), or
+    # another standard (PDF/X, PDF/E, PDF/VT), which the redrawn fields do not check against.
     def claims_kept?
       catalog = @reader.catalog
       names = @reader.resolve(catalog[:Names])
       return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
 
+      info = @reader.resolve(@reader.trailer[:Info])
+      return false if info.is_a?(Hash) && info.keys.any? { _1.to_s.match?(OTHER_STANDARDS) }
+
       metadata_claims_kept?(catalog)
     end
 
     # No metadata, or metadata read claiming PDF/UA-1 at most, and no PDF/A part or only 2 or 3 over an RGB output
-    # intent, whatever prefix each namespace takes; metadata that cannot be read (too long, in a filter the reader
-    # does not decode, not UTF-8) may claim another.
+    # intent, under whatever prefix; metadata that cannot be read (too long, in a filter the reader does not decode,
+    # not UTF-8, not XML), or naming a namespace whose part it does not say plainly, may claim another.
     def metadata_claims_kept?(catalog)
       metadata = @reader.resolve(catalog[:Metadata])
       return true if metadata.nil?
       return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
 
-      xml = @reader.decoded(metadata).b
-      return false if xml.bytesize > MAX_XMP_BYTES || xml.include?("\0")
-      return false unless declared_parts(xml, "http://www.aiim.org/pdfua/ns/id/").all?("1")
-      return true unless xml.include?("http://www.aiim.org/pdfa/ns/id/")
+      xml = @reader.decoded(metadata)
+      return false if xml.bytesize > MAX_XMP_BYTES || xml.include?("\0".b) || xml.b.match?(OTHER_STANDARDS)
 
-      parts = declared_parts(xml, "http://www.aiim.org/pdfa/ns/id/")
-      !parts.empty? && parts.all? { %w[2 3].include?(_1) } && rgb_output_intent?(catalog)
+      parts = identification_parts(xml)
+      return false unless parts
+
+      ua = parts.fetch(PDF_UA_IDENTIFICATION, [])
+      pdf_a = parts.fetch(PDF_A_IDENTIFICATION, [])
+      return false if ua.any? { _1 != "1" } || (ua.empty? && xml.b.include?("/pdfua/ns/id/"))
+      return !xml.b.include?("/pdfa/ns/id/") if pdf_a.empty?
+
+      pdf_a.all? { %w[2 3].include?(_1) } && rgb_output_intent?(catalog)
     rescue PDF::Core::Reader::LimitExceeded
       raise
     rescue Prawn::Errors::MalformedPDF
       false
     end
 
-    # The parts an XMP packet's identification schema claims, under any prefix it declares for the namespace, read in
-    # one pass however many times the prefix is declared.
-    def declared_parts(xml, namespace)
-      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']#{Regexp.escape(namespace)}["']}).to_set(&:first)
-      return [] if prefixes.empty?
+    # The parts the packet's identification schemas claim, by namespace, as elements or attributes named part, their
+    # text stripped; nil for a packet that is no plain XML (a doctype, a parse error, deeper than an XMP packet nests).
+    def identification_parts(xml)
+      document = REXML::Document.new(xml.dup.force_encoding(Encoding::UTF_8))
+      return nil if document.doctype || !document.root
 
-      xml.scan(/(?<![\w.-])(?:#{Regexp.union(prefixes.to_a).source}):part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first }
+      parts = Hash.new { |hash, namespace| hash[namespace] = [] }
+      pending = [[document.root, 0]]
+      until pending.empty?
+        element, depth = pending.pop
+        return nil if depth > MAX_XMP_DEPTH
+
+        parts[element.namespace] << element.text.to_s.strip if element.name == "part"
+        element.attributes.each_attribute { parts[_1.namespace] << _1.value.strip if _1.name == "part" }
+        element.elements.each { pending << [_1, depth + 1] }
+      end
+      parts
+    rescue REXML::ParseException, EncodingError
+      nil
     end
 
     # Whether PDF/A's output intents all print RGB, as the redrawn fields paint: their borders and selections in
