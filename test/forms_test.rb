@@ -212,6 +212,101 @@ class FormsTest < Minitest::Test
     assert_equal rasterized(filled), rasterized(flat)
   end
 
+  # Tagged, the widget is also an object reference of a /Form element. A link or a bookmark hiding it keeps the widget
+  # in the file, but not what its field held.
+  def test_a_flattened_password_field_leaves_its_value_nowhere_in_the_file
+    tagged = Prawn::Document.new do
+      text_field "secret", at: [0, 550], width: 120, height: 20, password: true
+      page = state.page.dictionary
+      widget = page.data[:Annots].first
+      root = ref!(Type: :StructTreeRoot)
+      form = ref!(Type: :StructElem, S: :Form, P: root, Pg: page, K: [{Type: :OBJR, Obj: widget, Pg: page}])
+      root.data.update(K: [form], ParentTree: ref!(Nums: [0, form]), ParentTreeNextKey: 1)
+      widget.data[:StructParent] = 0
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+    hiding = Prawn::Document.new do
+      text_field "secret", at: [0, 550], width: 120, height: 20, password: true
+      widget = state.page.dictionary.data[:Annots].first
+      widget.data[:DV] = PDF::Core::LiteralString.new("hunter2")
+      check_box "consent", at: [0, 500]
+      choice_field "colour", at: [0, 450], width: 120, height: 50, options: %w[Red Green Blue], list: true
+      consent, colour = state.page.dictionary.data[:Annots].last(2)
+      consent.data[:F] = 2
+      colour.data[:I] = [2]
+      link_annotation([0, 0, 100, 100], A: {S: :Hide, T: [widget, consent, colour]})
+      outlines = ref!(Type: :Outlines, Count: 1)
+      item = ref!(Title: PDF::Core::LiteralString.new("Hide"), Parent: outlines, A: {S: :Hide, T: widget})
+      outlines.data.update(First: item, Last: item)
+      @root.data[:Outlines] = outlines
+    end.render
+
+    [[order_form, {}], [tagged, {}], [hiding, {"consent" => true}]].each do |form, values|
+      flat = Gamba.fill(form, {"secret" => "swordfish", **values}, flatten: true)
+      written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
+
+      assert_includes written, "*********"
+      ["swordfish", "hunter2", "/AS", "/I ["].each { refute_includes written, _1 }
+      refute_includes written, "/Widget" if values.empty?
+    end
+  end
+
+  # Of a flattened field's widgets, only one still on its page keeps its appearance, here one without a /Subtype that
+  # viewers still show, masked; one on no page is not written at all.
+  def test_a_flattened_field_leaves_its_appearance_only_where_it_shows
+    form = Prawn::Document.new do
+      text_field "secret", at: [0, 550], width: 120, height: 20, value: "hunter2", password: true
+      page = state.page.dictionary
+      widget = page.data[:Annots].last
+      field = ref!(FT: :Tx, T: PDF::Core::LiteralString.new("secret"), Ff: widget.data[:Ff], DA: widget.data[:DA])
+      shown = ref!(Type: :Annot, Rect: [0, 400, 120, 420], F: 4, P: page, Parent: field)
+      nowhere = ref!(Type: :Annot, Subtype: :Widget, Rect: [0, 300, 120, 320], F: 4, Parent: field)
+      field.data[:Kids] = [widget, shown, nowhere]
+      widget.data.update(Parent: field).delete(:T)
+      page.data[:Annots] << shown
+      acro_form[:Fields].map! { _1.equal?(widget) ? field : _1 }
+    end.render
+
+    flat = Gamba.fill(form, {"secret" => "swordfish"}, flatten: true)
+    written = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", "--preserve-unreferenced", write(flat), "-").first.b
+    objects = qpdf_objects(flat).values.map { _1["value"] }.grep(Hash)
+
+    ["swordfish", "hunter2"].each { refute_includes written, _1 }
+    assert objects.find { _1["/Rect"] == [0, 400, 120, 420] }.key?("/AP")
+    assert_nil objects.find { _1["/Rect"] == [0, 300, 120, 320] }
+  end
+
+  # A /Form element holding only a flattened widget goes with it, its parent tree key too, and the next key stays past
+  # those left. A widget not flattened, for want of a /Subtype, keeps its appearance.
+  def test_flattening_leaves_no_empty_element_and_spares_what_it_did_not_draw
+    tagged = Prawn::Document.new do
+      text "alice"
+      text_field "secret", at: [0, 550], width: 120, height: 20, password: true
+      text_field "note", at: [0, 500], width: 120, height: 20, value: "bob note"
+      page = state.page.dictionary
+      widget, note = page.data[:Annots].last(2)
+      note.data.delete(:Subtype)
+      root = ref!(Type: :StructTreeRoot)
+      form = ref!(Type: :StructElem, S: :Form, P: root, Pg: page, K: [{Type: :OBJR, Obj: widget, Pg: page}])
+      sect = ref!(Type: :StructElem, S: :Sect, P: root, Pg: page, K: [form])
+      paragraph = ref!(Type: :StructElem, S: :P, P: root, Pg: page, K: [0])
+      root.data.update(K: [sect, paragraph], ParentTree: ref!(Nums: [0, form, 1, [paragraph]]), ParentTreeNextKey: 2)
+      widget.data[:StructParent] = 0
+      page.data[:StructParents] = 1
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+
+    flat = Gamba.fill(tagged, {"secret" => "swordfish"}, flatten: true)
+    objects = qpdf_objects(flat).values.map { _1["value"] }.grep(Hash)
+
+    assert_empty objects.select { %w[/Form /Sect].include?(_1["/S"]) }
+    assert_equal ["/P"], objects.filter_map { _1["/S"] if _1["/Type"] == "/StructElem" }
+    tree = objects.find { _1["/Type"] == "/StructTreeRoot" }
+    keys = objects.find { _1.key?("/Nums") }["/Nums"].each_slice(2).map(&:first)
+    assert_operator tree["/ParentTreeNextKey"], :>, keys.max
+    assert objects.find { _1["/T"] == "u:note" }.key?("/AP")
+  end
+
   def test_fill_reads_the_size_of_a_default_appearance_in_linear_time
     sizes = {"/Helv 14 Tf 0 g" => "14.0", "/Helv 7.5 Tf" => "7.5", "/Helv 12. Tf" => "12.0", "/Helv 0 Tf 0 g" => "10.0", "/Helv Tf" => "10.0",
              "/Helv 1e9 Tf" => "10.0", "/Helv #{"9" * 100_000}x Tf" => "10.0", "/Helv #{"9" * 3000}x Tf" => "10.0",

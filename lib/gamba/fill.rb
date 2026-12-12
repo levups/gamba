@@ -14,6 +14,10 @@ module Gamba
     # Fields within fields, at most: real forms nest a handful, crafted ones loop.
     MAX_FIELD_DEPTH = 32
     DEFAULT_SIZE = 10
+    # A field's value, default value, rich text value and selected options.
+    VALUE_KEYS = %i[V DV RV I].freeze
+    # A widget's appearances and their state.
+    APPEARANCE_KEYS = %i[AP AS].freeze
     # A default appearance names a font, a size and a colour: a few dozen bytes. Past these, its size is the default.
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
     MAX_FONT_SIZE_POINTS = 1000
@@ -96,7 +100,9 @@ module Gamba
       fields.each_value { |field| strip_actions(field) }
       if @flatten
         root.data.delete(:AcroForm)
-        return flatten_pages
+        widgets = flatten_pages
+        drop_object_references(widgets) if @structure
+        return forget_values([*widgets.each_key, *fields.each_value.flat_map { [_1[:dictionary], *_1[:widgets]] }], widgets)
       end
 
       form[:NeedAppearances] = false if form.is_a?(Hash) && form.key?(:NeedAppearances)
@@ -214,6 +220,7 @@ module Gamba
     # Each widget's appearance drawn where it sits, through the matrix that fits its box into its rectangle; the
     # widgets and the form go.
     def flatten_pages
+      flattened = {}.compare_by_identity
       @page_copies.each do |page|
         annotations = value_of(page.data[:Annots])
         next unless annotations.is_a?(Array)
@@ -221,6 +228,7 @@ module Gamba
         widgets, others = annotations.partition { value_of(_1).is_a?(Hash) && value_of(_1)[:Subtype] == WIDGET }
         next if widgets.empty?
 
+        widgets.each { flattened[value_of(_1)] = true }
         drawing = +"Q\n"
         xobjects = {}
         widgets.each_with_index do |widget, index|
@@ -241,6 +249,57 @@ module Gamba
         opening = reference({}).tap { _1.stream = +"q\n" }
         closing = reference({}).tap { _1.stream = drawing }
         page.data[:Contents] = [opening, *Array(value_of(page.data[:Contents])), closing]
+      end
+      flattened
+    end
+
+    # What flattened fields held goes from their dictionaries and those of their parents, and the appearances drawn into
+    # their pages from the widgets flattened: a link or a bookmark acting on a field still leads to it. A widget left on
+    # its page, not flattened, keeps its appearance.
+    def forget_values(dictionaries, flattened)
+      forgotten = {}.compare_by_identity
+      dictionaries.each do |dictionary|
+        MAX_FIELD_DEPTH.times do
+          break unless dictionary.is_a?(Hash) && !forgotten.key?(dictionary)
+
+          forgotten[dictionary] = true
+          VALUE_KEYS.each { dictionary.delete(_1) }
+          APPEARANCE_KEYS.each { dictionary.delete(_1) } if flattened.key?(dictionary)
+          dictionary = value_of(dictionary[:Parent])
+        end
+      end
+    end
+
+    # A flattened widget leaves the structure tree too: an object reference to it would still write it, and its field's
+    # value with it. An element it leaves empty goes, as does its parent tree key.
+    def drop_object_references(widgets)
+      elements = structure_elements(@structure[:kids], {}.compare_by_identity, 0)
+      emptied = {}.compare_by_identity
+      elements.each_key do |element|
+        kids = element[:K]
+        next unless kids.is_a?(Array)
+
+        element[:K] = kids.reject { |kid| (kid = value_of(kid)).is_a?(Hash) && content_reference?(kid) && widgets.key?(value_of(kid[:Obj])) }
+        emptied[element] = true if element[:K].empty? && !kids.empty?
+      end
+      drop_emptied_elements(elements, emptied)
+      keys = widgets.each_key.filter_map { _1[:StructParent] }.to_set
+      nums = @structure[:nums]
+      0.step(nums.size - 2, 2) { nums[_1 + 1] = nil if keys.include?(nums[_1]) }
+      @structure[:parent_tree].data[:Nums] = parent_tree_numbers
+    end
+
+    # Elements left empty go from their parents, which go too when left empty in turn.
+    def drop_emptied_elements(elements, emptied)
+      until emptied.empty?
+        @structure[:kids].reject! { emptied.key?(value_of(_1)) }
+        emptied = elements.each_key.each_with_object({}.compare_by_identity) do |element, found|
+          kids = element[:K]
+          next unless kids.is_a?(Array) && !kids.empty?
+
+          element[:K] = kids.reject { emptied.key?(value_of(_1)) }
+          found[element] = true if element[:K].empty?
+        end
       end
     end
 

@@ -34,15 +34,15 @@ class CombineTest < Minitest::Test
   end
 
   # Sources without outlines, forms or tags combine into the file Gamba 2.2.0 wrote, before those were carried over,
-  # byte for byte. Pinned by each object, its number and its decoded stream rather than by the bytes, which change with
-  # the zlib that compressed them.
+  # byte for byte, but for the appearance a page turned to landscape no longer refers to, which goes. Pinned by each
+  # object, its number and its decoded stream rather than by the bytes, which change with the zlib that compressed them.
   def test_sources_without_outlines_forms_or_tags_combine_as_before
     alice = classic_pdf({4 => stream("BT /F1 24 Tf 72 700 Td (alice) Tj ET")})
     label = classic_pdf({3 => PAGE.sub("612 792", "288 432"), 4 => stream("BT /F1 12 Tf 20 400 Td (bob) Tj ET 10 10 100 50 re S")})
     combinations = {
       "4b7dc77b" => [[alice, label, two_rotated_pages_sharing_a_stamp]],
       "5286c49f" => [[label, alice, two_rotated_pages_sharing_a_stamp], {page_size: LABEL, orientation: :portrait}],
-      "c357743e" => [[two_rotated_pages_sharing_a_stamp, alice], {page_size: "A4", orientation: :landscape}],
+      "2c9953aa" => [[two_rotated_pages_sharing_a_stamp, alice], {page_size: "A4", orientation: :landscape}],
       "a3ae5d07" => [[label] * 20]
     }
 
@@ -419,6 +419,172 @@ d) Tj"
 
     assert_nil catalog["/Outlines"]
     assert_nil catalog["/AcroForm"]
+  end
+
+  def test_nothing_of_a_page_left_out_is_written_even_unreferenced
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    tagged = Prawn::Document.new do
+      add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (alice kept) Tj ET EMC"
+      kept = state.page.dictionary
+      start_new_page
+      add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (bob body) Tj ET EMC"
+      left_out = state.page.dictionary
+      link_annotation([100, 200, 300, 400], A: {Type: :Action, S: :URI, URI: literal.call("https://example.com/bob-link")}, StructParent: 2)
+      text_field "bob_field", at: [0, 600], width: 100, height: 20, value: "bob value"
+      root = ref!(Type: :StructTreeRoot)
+      alice = ref!(Type: :StructElem, S: :P, P: root, Pg: kept, K: 0, Alt: literal.call("alice alt"))
+      bob = ref!(Type: :StructElem, S: :P, P: root, Pg: left_out, K: 0, Alt: literal.call("bob alt"), ActualText: literal.call("bob actual"))
+      link = ref!(Type: :StructElem, S: :Link, P: root, Pg: left_out, K: [{Type: :OBJR, Obj: left_out.data[:Annots].first, Pg: left_out}])
+      root.data.update(K: [alice, bob, link], ParentTree: ref!(Nums: [0, [alice], 1, [bob], 2, link]), ParentTreeNextKey: 3)
+      kept.data[:StructParents] = 0
+      left_out.data[:StructParents] = 1
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+
+    written = qpdf(Gamba.combine([{pdf: tagged, pages: [1]}]), %w[--qdf --object-streams=disable --preserve-unreferenced])
+
+    assert_includes written, "alice kept"
+    assert_includes written, "alice alt"
+    ["bob body", "bob alt", "bob actual", "bob-link", "bob_field", "bob value"].each { refute_includes written, _1 }
+  end
+
+  # An element on a page left out keeps what it marks on a page kept, but not the text standing for all it marked;
+  # object references naming no page, and actions of a page kept naming a field of a page left out, lead nowhere.
+  def test_nothing_of_a_page_left_out_is_reached_through_what_is_kept
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    tagged = Prawn::Document.new do
+      add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (alice kept) Tj ET EMC /P <</MCID 1>> BDC EMC"
+      kept = state.page.dictionary
+      start_new_page
+      add_content "/P <</MCID 0>> BDC EMC /P <</MCID 1>> BDC EMC /P <</MCID 2>> BDC EMC"
+      left_out = state.page.dictionary
+      link_annotation([100, 200, 300, 400], A: {Type: :Action, S: :URI, URI: literal.call("https://example.com/bob-link")})
+      text_field "bob_field", at: [0, 600], width: 100, height: 20, value: "bob value"
+      link, widget = left_out.data[:Annots]
+      go_to_page 1
+      # Left with no field, a reset would reset them all: it goes, but one naming a field still there stays, as does
+      # one that named none, and one resetting all fields but those named.
+      link_annotation([0, 0, 50, 50], A: {S: :Hide, T: widget})
+      link_annotation([50, 0, 100, 50], A: {S: :ResetForm, Fields: [widget]})
+      link_annotation([100, 0, 150, 50], A: {S: :SubmitForm, F: literal.call("https://example.com/form"), Fields: [widget, literal.call("alice_field")]})
+      link_annotation([150, 0, 200, 50], A: {S: :SubmitForm, F: literal.call("https://example.com/every-field"), Fields: []})
+      link_annotation([200, 0, 250, 50], A: {S: :ResetForm, Flags: 1, Fields: [widget], Next: {S: :URI, URI: literal.call("https://example.com/all-but")}})
+      outlines = ref!(Type: :Outlines, Count: 1)
+      item = ref!(Title: literal.call("Reset"), Parent: outlines, A: ref!(S: :ResetForm, Fields: [widget]))
+      outlines.data.update(First: item, Last: item)
+      @root.data[:Outlines] = outlines
+      root = ref!(Type: :StructTreeRoot)
+      # An empty element going takes nothing of the page kept: alice keeps her Alt.
+      alice = ref!(Type: :StructElem, S: :P, P: root, Pg: kept, Alt: literal.call("alice alt"))
+      alice.data[:K] = [0, ref!(Type: :StructElem, S: :Span, P: alice, K: [])]
+      section = ref!(Type: :StructElem, S: :Sect, P: root, Pg: left_out)
+      both = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, ActualText: literal.call("both pages"))
+      span = ref!(Type: :StructElem, S: :Span, P: both, K: [0, {Type: :MCR, Pg: kept, MCID: 1}])
+      both.data[:K] = [span]
+      alone = ref!(Type: :StructElem, S: :P, P: section, Pg: left_out, K: 1, Alt: literal.call("bob alone"))
+      inherited = ref!(Type: :StructElem, S: :P, P: section, K: 2, Alt: literal.call("bob inherited"))
+      section.data[:K] = [both, alone, inherited]
+      link_element = ref!(Type: :StructElem, S: :Link, P: root, K: [{Type: :OBJR, Obj: link}])
+      form = ref!(Type: :StructElem, S: :Form, P: root, K: [{Type: :OBJR, Obj: widget}])
+      # Indirect arrays, as Word and Acrobat write them.
+      nums = [0, ref!([alice, span]), 1, ref!([span, alone, inherited])]
+      root.data.update(K: [alice, section, link_element, form], ParentTree: ref!(Nums: nums), ParentTreeNextKey: 2)
+      kept.data[:StructParents] = 0
+      left_out.data[:StructParents] = 1
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+
+    combined = Gamba.combine([{pdf: tagged, pages: [1]}])
+    written = qpdf(combined, %w[--qdf --object-streams=disable --preserve-unreferenced])
+    objects = PdfObjects.new(combined)
+
+    assert_equal 2, objects.value(objects.parent_tree.fetch(0)).compact.size
+    ["alice alt", "(alice_field)", "every-field", "all-but", "/Flags 1"].each { assert_includes written, _1 }
+    ["both pages", "bob alone", "bob inherited", "bob-link", "bob_field", "bob value", "/Hide", "null"].each { refute_includes written, _1 }
+    actions = objects.value(objects.pages.first)["/Annots"].map { objects.value(objects.value(_1)["/A"])&.fetch("/S") }
+    assert_equal [nil, nil, "/SubmitForm", "/SubmitForm", "/ResetForm"], actions
+    assert_nil objects.catalog["/Outlines"]
+  end
+
+  # A form action left acting on no field goes, but the actions chained after it stay, as do those chained after an
+  # action kept, wherever the action sits: an annotation, the page itself or a field. An annotation listed on a page left
+  # out as well loses its key in the parent tree with its element, instead of a key naming nothing.
+  def test_actions_kept_keep_their_chains_without_the_fields_left_out
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    tagged = Prawn::Document.new do
+      kept = state.page.dictionary
+      text_field "alice_field", at: [0, 600], width: 100, height: 20
+      alice_widget = kept.data[:Annots].last
+      start_new_page
+      left_out = state.page.dictionary
+      text_field "bob_field", at: [0, 600], width: 100, height: 20, value: "bob value"
+      widget = left_out.data[:Annots].last
+      go_to_page 1
+      reset = -> { {S: :ResetForm, Fields: [widget]} }
+      uri = ->(text) { {S: :URI, URI: literal.call("https://example.com/#{text}")} }
+      link_annotation([0, 0, 50, 50], A: reset.call.merge(Next: uri.call("after-reset")))
+      link_annotation([50, 0, 100, 50], A: uri.call("before-reset").merge(Next: reset.call))
+      link_annotation([100, 0, 150, 50], A: uri.call("before-array").merge(Next: [reset.call, uri.call("in-array")]))
+      link_annotation([200, 0, 250, 50], A: reset.call.merge(Next: [nil, 5, widget, uri.call("past-no-action")]))
+      link_annotation([150, 0, 200, 50], A: reset.call.merge(Flags: ref!(1)))
+      shared = kept.data[:Annots].last
+      left_out.data[:Annots] << shared
+      shared.data[:StructParent] = 0
+      kept.data[:AA] = {O: reset.call}
+      group = ref!(T: literal.call("group"), Kids: [alice_widget], AA: {K: reset.call})
+      alice_widget.data[:Parent] = group
+      acro_form[:Fields].map! { _1.equal?(alice_widget) ? group : _1 }
+      root = ref!(Type: :StructTreeRoot)
+      link = ref!(Type: :StructElem, S: :Link, P: root, Pg: left_out, K: [{Type: :OBJR, Obj: shared}])
+      root.data.update(K: [link], ParentTree: ref!(Nums: [0, link]), ParentTreeNextKey: 1)
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+      # A bookmark to the page left out, kept for the bookmark it held, goes once that one goes.
+      outlines = ref!(Type: :Outlines, Count: 1)
+      section = ref!(Title: literal.call("Bob section"), Parent: outlines, Dest: [left_out, :Fit])
+      child = ref!(Title: literal.call("Reset bob"), Parent: section, A: reset.call)
+      section.data.update(First: child, Last: child, Count: 1)
+      outlines.data.update(First: section, Last: section)
+      @root.data[:Outlines] = outlines
+    end.render
+
+    combined = Gamba.combine([{pdf: tagged, pages: [1]}])
+    written = qpdf(combined, %w[--qdf --object-streams=disable --preserve-unreferenced])
+    objects = PdfObjects.new(combined)
+    page = objects.value(objects.pages.first)
+
+    %w[after-reset before-reset before-array in-array past-no-action].each { assert_includes written, _1 }
+    ["bob_field", "bob value", "null", "/StructParent ", "/AA", "Bob section", "Reset bob"].each { refute_includes written, _1 }
+    actions = page["/Annots"].map { objects.value(objects.value(_1)["/A"])&.fetch("/S") }
+    assert_equal [nil, "/URI", "/URI", "/URI", "/URI", "/ResetForm"], actions
+    assert_nil objects.catalog["/Outlines"]
+  end
+
+  # An action left out gives its place to its chain on every branch that leads to it, once for all the links sharing it;
+  # a reset naming its fields as null, as on main, resets them all and stays.
+  def test_an_action_left_out_gives_its_place_once_wherever_it_is_reached
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      uri = ->(text, **more) { {S: :URI, URI: literal.call("https://example.com/#{text}"), **more} }
+      dropped = ref!(S: :ResetForm, Fields: [widget], Next: uri.call("after-dropped"))
+      link_annotation([0, 0, 50, 50], A: uri.call("root", Next: [ref!(uri.call("left", Next: dropped)), ref!(uri.call("right", Next: dropped))]))
+      shared = ref!(S: :ResetForm, Fields: [widget], Next: uri.call("shared-after"))
+      20.times { link_annotation([50, 0, 100, 50], A: shared) }
+      link_annotation([100, 0, 150, 50], A: {S: :ResetForm, Fields: nil})
+    end.render
+
+    combined = Gamba.combine([{pdf: source, pages: [1]}])
+    written = qpdf(combined, %w[--qdf --object-streams=disable])
+    objects = PdfObjects.new(combined)
+    actions = objects.value(objects.pages.first)["/Annots"].map { objects.value(objects.value(_1)["/A"]) }
+
+    branches = actions.first["/Next"].map { objects.value(_1) }
+    assert_equal ["/URI", "/URI"], branches.map { objects.value(_1["/Next"])&.fetch("/S") }
+    assert_equal 1, written.scan("shared-after").size
+    assert_equal "/ResetForm", actions.last["/S"]
   end
 
   def test_unknown_options_are_refused
