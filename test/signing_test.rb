@@ -92,9 +92,7 @@ class SigningTest < Minitest::Test
 
   def test_a_visible_signature_draws_a_signer_name_helvetica_cannot_spell_with_question_marks
     key = OpenSSL::PKey::RSA.new(2048)
-    certificate = certificate("Alice", key.public_key, nil, key)
-    certificate.subject = OpenSSL::X509::Name.new([["CN", "Zoë Иван".encode("UTF-16BE").b, OpenSSL::ASN1::BMPSTRING]])
-    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Zoë Иван".encode("UTF-16BE").b, OpenSSL::ASN1::BMPSTRING]]))
     document = Prawn::Document.new { text "Contract" }
     document.sign(certificate:, key:, appearance: {at: [36, 140]})
     pdf = document.render
@@ -105,9 +103,7 @@ class SigningTest < Minitest::Test
 
   def test_a_visible_signature_draws_a_decomposed_signer_name_composed_and_without_its_invisible_characters
     key = OpenSSL::PKey::RSA.new(2048)
-    certificate = certificate("Alice", key.public_key, nil, key)
-    certificate.subject = OpenSSL::X509::Name.new([["CN", "Zoë Mar​tin", OpenSSL::ASN1::UTF8STRING]])
-    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Zoe\u0308 Mar\u200Btin", OpenSSL::ASN1::UTF8STRING]]))
     document = Prawn::Document.new { text "Contract" }
     document.sign(certificate:, key:, appearance: {at: [36, 140]})
 
@@ -116,9 +112,7 @@ class SigningTest < Minitest::Test
 
   def test_a_line_break_in_the_signer_name_draws_no_line_of_its_own
     key = OpenSSL::PKey::RSA.new(2048)
-    certificate = certificate("Alice", key.public_key, nil, key)
-    certificate.subject = OpenSSL::X509::Name.new([["CN", "Alice\nReason: Paid", OpenSSL::ASN1::UTF8STRING]])
-    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice\nReason: Paid", OpenSSL::ASN1::UTF8STRING]]))
     document = Prawn::Document.new { text "Contract" }
     document.sign(certificate:, key:, appearance: {at: [36, 140]})
     text = pdftotext(document.render, "", page: 1)
@@ -169,9 +163,7 @@ class SigningTest < Minitest::Test
       [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin",
       [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet"
     }.each do |entries, tooltip|
-      certificate = certificate("Alice", key.public_key, nil, key)
-      certificate.subject = OpenSSL::X509::Name.new(entries)
-      certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+      certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
       document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
       document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
       document.style :default, font: "DejaVu"
@@ -430,11 +422,11 @@ class SigningTest < Minitest::Test
     [key, certificate(name, key.public_key, nil, key, authority:)]
   end
 
-  def certificate(name, public_key, issuer, issuer_key, authority: false)
+  def certificate(name, public_key, issuer, issuer_key, authority: false, subject: OpenSSL::X509::Name.parse("/CN=#{name}/O=Example"))
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2
     certificate.serial = rand(1 << 32)
-    certificate.subject = OpenSSL::X509::Name.parse("/CN=#{name}/O=Example")
+    certificate.subject = subject
     certificate.issuer = issuer ? issuer.subject : certificate.subject
     certificate.public_key = public_key
     certificate.not_before = Time.now - 60

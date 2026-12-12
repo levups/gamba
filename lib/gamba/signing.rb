@@ -105,8 +105,10 @@ module Gamba
     # question marks, so a line break in it draws no line of its own under "Signed by".
     def self.common_name(certificate)
       _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
-      name = value && decode_name(value, type).gsub(/\p{Cf}/, "").unicode_normalize(:nfc).gsub(/\p{Cc}/, "?")
-      name unless name.nil? || name.empty?
+      return unless value
+
+      name = decode_name(value, type).gsub(/\p{Cf}/, "").unicode_normalize(:nfc).gsub(/\p{Cc}/, "?")
+      name unless name.empty?
     end
 
     # A name's bytes as UTF-8: a BMP or Universal string decoded as such, a byte it cannot spell replaced; any other type
