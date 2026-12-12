@@ -92,6 +92,30 @@ class SigningTest < Minitest::Test
     assert_includes pdftotext(pdf, "", page: 1), "Signed by Zoë ????"
   end
 
+  def test_a_visible_signature_draws_a_decomposed_signer_name_composed_and_without_its_invisible_characters
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key)
+    certificate.subject = OpenSSL::X509::Name.new([["CN", "Zoë Mar​tin", OpenSSL::ASN1::UTF8STRING]])
+    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+
+    assert_includes pdftotext(document.render, "", page: 1), "Signed by Zoë Martin"
+  end
+
+  def test_a_line_break_in_the_signer_name_draws_no_line_of_its_own
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key)
+    certificate.subject = OpenSSL::X509::Name.new([["CN", "Alice\nReason: Paid", OpenSSL::ASN1::UTF8STRING]])
+    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+    text = pdftotext(document.render, "", page: 1)
+
+    assert_includes text, "Signed by Alice?Reason: Paid"
+    refute_match(/^Reason:/, text)
+  end
+
   def test_a_tagged_document_reads_its_signature_last_in_a_form_element_named_after_the_signer
     skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
     key, certificate = self_signed("Alice Martin")
