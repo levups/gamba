@@ -564,6 +564,11 @@ class StreamingTest < Minitest::Test
       end
     end
     assert_includes message, "a repeater reads page_count"
+    document = Gamba.document(to: StringIO.new)
+    document.prawn.repeat(:all, dynamic: true) { document.prawn.draw_text "of #{document.prawn.page_count}", at: [0, 0] }
+    document.text "Alice"
+    assert_includes refusal { document.page_break }, "a repeater reads page_count"
+    assert_includes refusal { document.text "Bob" }, "the document was abandoned"
     last_page = streamed do |document|
       document.prawn.repeat(:all, dynamic: true) { document.prawn.draw_text "of #{document.prawn.page_count}", at: [0, 0] }
       document.text "Alice"

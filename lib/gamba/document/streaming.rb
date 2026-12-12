@@ -138,13 +138,21 @@ module Gamba
           @gamba_stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false, repeating_written: false, held: {}, new_images: [])
         end
 
-        # Every page but the current one is final: each is finished as render finishes it, written, and released.
+        # Every page but the current one is final: each is finished as render finishes it, written, and released. An
+        # error or a throw while a page is written (a refusal, an IO that fails) leaves it half written: the document
+        # is abandoned, and takes nothing more.
         def gamba_write_finished_pages
           current = page_number
           return if current - 1 <= @gamba_stream.written_pages
 
           y_on_current = y
-          ((@gamba_stream.written_pages + 1)...current).each { gamba_write_page(_1) }
+          written = false
+          begin
+            ((@gamba_stream.written_pages + 1)...current).each { gamba_write_page(_1) }
+            written = true
+          ensure
+            gamba_abandon_stream unless written
+          end
           go_to_page(current)
           self.y = y_on_current
         end
