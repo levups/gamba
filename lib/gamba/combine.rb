@@ -665,14 +665,16 @@ module Gamba
       pages.map(&:first)
     end
 
-    # The annotations of pages left out, and the fields none of whose widgets sits on a page kept, are left out too: an
-    # action, a structure element or a popup of what is kept that names one leads nowhere, instead of writing it.
+    # The annotations of pages left out, and the fields whose widgets all sit on pages left out, are left out too: an
+    # action, a structure element or a popup of what is kept that names one leads nowhere, instead of writing it. A
+    # field with no widget on any page sits on none left out.
     def leave_out_annotations(selected, all_pages)
       kept = annotation_numbers(selected)
-      annotation_numbers(all_pages).each_key { @copier.leave_out(_1) unless kept.key?(_1) }
+      left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) }
+      left.each_key { @copier.leave_out(_1) }
       form = @reader.resolve(@reader.catalog[:AcroForm])
       visited = {}
-      Array(@reader.resolve(form[:Fields])).each { leave_out_unless_kept(_1, kept, 0, visited) } if form.is_a?(Hash)
+      Array(@reader.resolve(form[:Fields])).each { leave_out_unless_kept(_1, kept, left, 0, visited) } if form.is_a?(Hash)
     end
 
     # An /Annots array the pages share is walked once.
@@ -687,16 +689,17 @@ module Gamba
       end
     end
 
-    # Leaves out a field that has no widget on a page kept, itself or among its kids: whether it has one. Each field is
-    # walked once, however many parents list it.
-    def leave_out_unless_kept(reference, kept, depth, visited)
+    # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays. Each field
+    # is walked once, however many parents list it.
+    def leave_out_unless_kept(reference, kept, left, depth, visited)
       return false unless reference.is_a?(PDF::Core::Reader::Ref) && depth < MAX_NAME_TREE_DEPTH
       return visited[reference.number] if visited.key?(reference.number)
 
       visited[reference.number] = false
       field = @reader.resolve(reference)
       kids = field.is_a?(Hash) ? Array(@reader.resolve(field[:Kids])) : []
-      found = kids.map { leave_out_unless_kept(_1, kept, depth + 1, visited) }.any? || kept.key?(reference.number)
+      found = kids.map { leave_out_unless_kept(_1, kept, left, depth + 1, visited) }.any? || kept.key?(reference.number)
+      found ||= kids.empty? && !left.key?(reference.number)
       @copier.leave_out(reference.number) unless found
       visited[reference.number] = found
     end
@@ -807,8 +810,9 @@ module Gamba
       return true unless key && dictionary.key?(key)
 
       targets = dictionary[key]
-      # Fields is an array (§12.7.5.2): null there names none, as the key left out would, and stays.
-      return true if key == :Fields && targets.nil?
+      # Fields is an array (§12.7.5.2): null there names none, as the key left out would, and stays. A field named
+      # without an array, left out, is one named no longer.
+      return true if key == :Fields && targets.nil? && !@copier.led_nowhere?(dictionary, :Fields)
 
       targets = targets.data if targets.is_a?(PDF::Core::Reference) && targets.data.is_a?(Array)
       targets = [targets] unless targets.is_a?(Array)

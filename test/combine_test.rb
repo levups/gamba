@@ -603,6 +603,43 @@ d) Tj"
     assert_operator Gamba.combine([{pdf: source, pages: [1]}]).bytesize, :<, 2 * source.bytesize
   end
 
+  # A field with no widget sits on no page left out: an action naming it keeps it, whatever pages are kept.
+  def test_a_field_without_widget_stays_named_by_actions
+    source = Prawn::Document.new do
+      text_field "alice_field", at: [0, 600], width: 100, height: 20
+      hidden = ref!(FT: :Tx, T: PDF::Core::LiteralString.new("hidden_id"), V: PDF::Core::LiteralString.new("alice-42"))
+      acro_form[:Fields] << hidden
+      link_annotation([0, 0, 50, 50], A: {S: :SubmitForm, F: PDF::Core::LiteralString.new("https://example.com/submit"), Fields: [hidden]})
+      start_new_page
+    end.render
+
+    [nil, [1]].each do |pages|
+      combined = Gamba.combine([{pdf: source, pages:}])
+      objects = PdfObjects.new(combined)
+      action = objects.value(objects.value(objects.value(objects.pages.first)["/Annots"].last)["/A"])
+
+      assert_equal "/SubmitForm", action["/S"]
+      assert_equal ["u:hidden_id"], action["/Fields"].map { objects.value(_1)["/T"] }
+    end
+  end
+
+  # /Fields naming its one field without an array, that field on a page left out, names none left: the action goes
+  # instead of acting on every field.
+  def test_an_action_naming_its_one_field_without_array_goes_with_it
+    source = Prawn::Document.new do
+      text_field "alice_field", at: [0, 600], width: 100, height: 20
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      link_annotation([0, 0, 50, 50], A: {S: :SubmitForm, F: PDF::Core::LiteralString.new("https://example.com/submit"), Fields: widget})
+    end.render
+
+    objects = PdfObjects.new(Gamba.combine([{pdf: source, pages: [1]}]))
+
+    assert_nil objects.value(objects.value(objects.pages.first)["/Annots"].last)["/A"]
+  end
+
   def test_unknown_options_are_refused
     alice = document("alice")
 
