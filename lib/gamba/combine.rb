@@ -633,6 +633,7 @@ module Gamba
       @actions_walked = {}.compare_by_identity
       @actions_left = {}.compare_by_identity
       @actions_shared = {}.compare_by_identity
+      @actions_combined = {}.compare_by_identity
       all_pages.each { |source_reference, _page| @copier.leave_out(source_reference.number) if source_reference.is_a?(PDF::Core::Reader::Ref) }
       leave_out_annotations(selected, all_pages)
       placed = {}
@@ -700,17 +701,21 @@ module Gamba
       entries.is_a?(Array) ? entries : [value].compact
     end
 
-    # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays. A field
-    # out of reach, inline or too deep, stays. Each field is walked once, however many parents list it.
+    # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays, nil for
+    # a kid that is no field (null, or of another kind), which has no say. A field out of reach, inline or too deep,
+    # stays. Each field is walked once, however many parents list it.
     def leave_out_unless_kept(reference, kept, left, depth, visited)
-      return true unless reference.is_a?(PDF::Core::Reader::Ref) && depth < MAX_NAME_TREE_DEPTH
+      return true if depth >= MAX_NAME_TREE_DEPTH
+      return reference.is_a?(Hash) || nil unless reference.is_a?(PDF::Core::Reader::Ref)
       return visited[reference.number] if visited.key?(reference.number)
 
       visited[reference.number] = false
       field = @reader.resolve(reference)
-      kids = field.is_a?(Hash) ? listed(field[:Kids]) : []
-      found = kids.map { leave_out_unless_kept(_1, kept, left, depth + 1, visited) }.any? || kept.key?(reference.number)
-      found ||= kids.empty? && !left.key?(reference.number)
+      return visited[reference.number] = nil unless field.is_a?(Hash)
+
+      answers = listed(field[:Kids]).map { leave_out_unless_kept(_1, kept, left, depth + 1, visited) }
+      answers.compact!
+      found = answers.any? || kept.key?(reference.number) || (answers.empty? && !left.key?(reference.number))
       @copier.leave_out(reference.number) unless found
       visited[reference.number] = found
     end
@@ -734,19 +739,34 @@ module Gamba
             action ? dictionary[:A] = action : dictionary.delete(:A)
           end
           keep_trigger_actions(dictionary)
+          keep_parents_trigger_actions(dictionary)
         end
         keep_trigger_actions(copy.data)
       end
     end
 
-    # The actions of an annotation's, a page's or a field's triggers as acting_on_fields_kept leaves them; triggers left
-    # with no action go.
+    # The triggers of a widget's fields, up its parents: a field reached only from its widget is not in the form's
+    # tree. A parent answered already has had its own parents answered too.
+    def keep_parents_trigger_actions(dictionary)
+      MAX_NAME_TREE_DEPTH.times do
+        dictionary = value_of(dictionary[:Parent])
+        break unless dictionary.is_a?(Hash) && keep_trigger_actions(dictionary)
+      end
+    end
+
+    # The actions of an annotation's, a page's or a field's triggers as acting_on_fields_kept leaves them, each
+    # dictionary once; triggers left with no action go. Whether it was answered only now.
     def keep_trigger_actions(dictionary)
+      @triggers_kept ||= {}.compare_by_identity
+      return false if @triggers_kept.key?(dictionary)
+
+      @triggers_kept[dictionary] = true
       triggers = value_of(dictionary[:AA])
-      return unless triggers.is_a?(Hash) && !triggers.empty?
+      return true unless triggers.is_a?(Hash) && !triggers.empty?
 
       triggers.transform_values! { acting_on_fields_kept(_1) }.compact!
       dictionary.delete(:AA) if triggers.empty?
+      true
     end
 
     # A form action without the fields of pages left out, its targets, and the actions chained after it likewise. One
@@ -790,17 +810,30 @@ module Gamba
       elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
         dictionary[:Next] = (kept.size == 1) ? kept.first : kept
       end
-      @actions_walked[dictionary] = acts_on_fields_kept?(dictionary) ? [action] : replacing_actions(dictionary)
+      @actions_walked[dictionary] = acts_on_fields_kept?(dictionary) ? [action] : replacing_actions(dictionary, walked: true)
     end
 
-    # The actions chained after one that goes, each as one object however many chains it takes the place in: written
-    # inline, actions chaining twice over to each other would double the file at each level.
-    def replacing_actions(dictionary)
-      chained_actions(dictionary).map do |action|
-        next action if action.is_a?(PDF::Core::Reference)
+    # The actions chained after one that goes, as one object however many chains it takes the place in: written inline,
+    # or as a list, actions chaining twice over to each other would double the file, or the lists, at each level. Two
+    # actions or more take its place as the first followed by the others, written once the walk has left their chain as
+    # it stays: one a loop reaches while it is walked takes its place ahead of that.
+    def replacing_actions(dictionary, walked: false)
+      chain = chained_actions(dictionary)
+      combined = @actions_combined[dictionary]
+      return chain.map { shared_action(_1) } if chain.size < 2 && !combined
 
-        @actions_shared.fetch(action) { @actions_shared[action] = reference(action) }
-      end
+      combined ||= @actions_combined[dictionary] = reference(nil)
+      return [combined] unless walked
+
+      first, *rest = chain
+      combined.data = first ? value_of(first).merge(Next: [*chained_actions(value_of(first)), *rest]) : {}
+      [combined]
+    end
+
+    def shared_action(action)
+      return action if action.is_a?(PDF::Core::Reference)
+
+      @actions_shared.fetch(action) { @actions_shared[action] = reference(action) }
     end
 
     # The actions chained after an action: what /Next names that is an action, nothing left out or of another kind.
@@ -823,14 +856,14 @@ module Gamba
       # Only targets linking to a field left out go: a null the source wrote names none, as the key left out would.
       targets = dictionary[key]
       targets = targets.data if targets.is_a?(PDF::Core::Reference) && targets.data.is_a?(Array)
-      lost = if targets.is_a?(Array)
-        targets.each_index.select { @copier.led_nowhere?(targets, _1) }
+      if targets.is_a?(Array)
+        kept = targets.reject.with_index { |_, index| @copier.led_nowhere?(targets, index) }
+        return true if kept.size == targets.size
       else
-        @copier.led_nowhere?(dictionary, key) ? [0] : []
-      end
-      return true if lost.empty?
+        return true unless @copier.led_nowhere?(dictionary, key)
 
-      kept = targets.is_a?(Array) ? targets.reject.with_index { |_, index| lost.include?(index) } : []
+        kept = []
+      end
       flags = value_of(dictionary[:Flags])
       return false if kept.compact.empty? && !(key == :Fields && flags.is_a?(Integer) && flags.odd?)
 

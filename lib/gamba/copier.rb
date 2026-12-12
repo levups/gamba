@@ -55,7 +55,7 @@ module Gamba
     # Whether the copied dictionary's key, or array's index, was a link to an object left out rather than null in the
     # source.
     def led_nowhere?(container, key)
-      @led_nowhere_keys&.[](container)&.include?(key) || false
+      @led_nowhere_keys&.[](container)&.key?(key) || false
     end
 
     def finish
@@ -82,7 +82,7 @@ module Gamba
       outer, @led_nowhere = @led_nowhere, false
       copied = value.is_a?(Hash) ? value.transform_values { copy(_1) } : value.map { copy(_1) }
       if @led_nowhere
-        keys = (value.is_a?(Hash) ? value.each_key : value.each_index).select { value[_1].is_a?(PDF::Core::Reader::Ref) && copied[_1].nil? }
+        keys = (value.is_a?(Hash) ? value.each_key : value.each_index).select { value[_1].is_a?(PDF::Core::Reader::Ref) && copied[_1].nil? }.to_h { [_1, true] }
         (@led_nowhere_keys ||= {}.compare_by_identity)[copied] = keys unless keys.empty?
       end
       @led_nowhere = outer

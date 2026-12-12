@@ -660,6 +660,76 @@ d) Tj"
     end
   end
 
+  # Actions left out chaining twice over to the next left out give their place as one action each: the chains taking
+  # their places would double at each level.
+  def test_actions_left_out_chaining_twice_to_actions_left_out_give_their_place_once
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      reset = ref!(S: :ResetForm, Fields: [widget], Next: {S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/")})
+      40.times { reset = ref!(S: :ResetForm, Fields: [widget], Next: [reset, reset]) }
+      link_annotation([0, 0, 50, 50], A: reset)
+    end.render
+
+    combined = Timeout.timeout(10) { Gamba.combine([{pdf: source, pages: [1]}]) }
+
+    assert_operator combined.bytesize, :<, 2 * source.bytesize
+  end
+
+  # A submission naming many fields left out is answered in time linear in its list. They are many and repeated far
+  # apart, so that the list does not deflate past what a file may decode.
+  def test_a_long_list_of_fields_left_out_is_answered_in_linear_time
+    source = Prawn::Document.new do
+      start_new_page
+      annotations = state.page.dictionary.data[:Annots] = Array.new(5000) { ref!(Type: :Annot, Subtype: :Widget, FT: :Btn, Rect: [0, 0, 1, 1]) }
+      go_to_page 1
+      link_annotation([0, 0, 50, 50], A: {S: :SubmitForm, Flags: 1, F: PDF::Core::LiteralString.new("https://example.com/"), Fields: annotations * 20})
+    end.render
+
+    objects = PdfObjects.new(Timeout.timeout(10) { Gamba.combine([{pdf: source, pages: [1]}]) })
+
+    assert_empty objects.value(objects.value(objects.value(objects.pages.first)["/Annots"].last)["/A"])["/Fields"]
+  end
+
+  # A field whose one widget sits on a page left out goes, whatever else its kids list.
+  def test_a_field_whose_widget_is_left_out_goes_past_kids_naming_nothing
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      field = ref!(FT: :Tx, T: literal.call("secret_parent"), V: literal.call("hunter2"), Kids: [nil, widget])
+      widget.data[:Parent] = field
+      acro_form[:Fields].map! { _1.equal?(widget) ? field : _1 }
+      go_to_page 1
+      link_annotation([0, 0, 50, 50], A: {S: :SubmitForm, F: literal.call("https://example.com/"), Fields: [field]})
+    end.render
+
+    written = qpdf(Gamba.combine([{pdf: source, pages: [1]}]), %w[--qdf --object-streams=disable])
+
+    ["hunter2", "secret_parent", "/SubmitForm"].each { refute_includes written, _1 }
+  end
+
+  # The triggers of a field reached only as a kept widget's parent lose their actions on fields left out too.
+  def test_the_triggers_of_a_kept_widgets_parent_lose_fields_left_out
+    source = Prawn::Document.new do
+      text_field "alice_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      bob = state.page.dictionary.data[:Annots].last
+      field = ref!(FT: :Tx, T: PDF::Core::LiteralString.new("solo"), Kids: widget, AA: {V: {S: :ResetForm, Fields: [bob]}})
+      widget.data[:Parent] = field
+      acro_form[:Fields].map! { _1.equal?(widget) ? field : _1 }
+    end.render
+
+    written = qpdf(Gamba.combine([{pdf: source, pages: [1]}]), %w[--qdf --object-streams=disable])
+
+    ["/ResetForm", "null"].each { refute_includes written, _1 }
+  end
+
   # Nulls the source wrote stand for nothing left out: an object reference naming none takes no text of its elements,
   # and a submission naming only nulls stays.
   def test_nulls_of_the_source_are_nothing_left_out
