@@ -101,16 +101,16 @@ module Gamba
     WIDE_NAME_ENCODINGS = {OpenSSL::ASN1::BMPSTRING => Encoding::UTF_16BE, OpenSSL::ASN1::UNIVERSALSTRING => Encoding::UTF_32BE}.freeze
     private_constant :WIDE_NAME_ENCODINGS
 
-    # The certificate's common name as composed (NFC) UTF-8 text, nil when empty, its control characters shown as
-    # question marks, so a line break in it breaks no line in the visible box (a long name still wraps at the box's
-    # width). Its invisible formatting
-    # characters stay, as Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
+    # The certificate's common name as composed (NFC) UTF-8 text, nil when it shows nothing, so the subject stands in.
+    # Its control characters show as question marks, so a line break in it breaks no line in the visible box (a long
+    # name still wraps at the box's width). Its invisible formatting characters stay, as Persian and Indic names (ZWNJ)
+    # and mixed-direction ones (LRM) are spelled with them.
     def self.common_name(certificate)
       _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
       return unless value
 
       name = decode_name(value, type).unicode_normalize(:nfc).gsub(/\p{Cc}/, "?")
-      name unless name.empty?
+      name if name.match?(Tagging::VISIBLE)
     end
 
     # A name's bytes as UTF-8: a BMP or Universal string decoded as such, a byte it cannot spell replaced; any other type

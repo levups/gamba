@@ -162,8 +162,9 @@ class SigningTest < Minitest::Test
       [["CN", "Zoë Martin".b, t61]] => "u:Signature of Zoë Martin",
       [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin",
       [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet",
-      [["CN", "Zoë Martin", utf8]] => "u:Signature of Zoë Martin",
-      [["CN", "می‌رزا", utf8]] => "u:Signature of می‌رزا"
+      [["CN", "Zoe\u0308 Martin", utf8]] => "u:Signature of Zo\u00EB Martin",
+      [["CN", "\u0645\u06CC\u200C\u0631\u0632\u0627", utf8]] => "u:Signature of \u0645\u06CC\u200C\u0631\u0632\u0627",
+      [["CN", "\u200B", utf8], ["O", "Example", utf8]] => "u:Signature of O=Example,CN=\u200B"
     }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
       document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
