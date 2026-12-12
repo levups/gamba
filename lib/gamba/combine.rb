@@ -473,11 +473,13 @@ module Gamba
       resources = @copier.copy(form[:DR])
       @copier.finish
       kept = copies.flat_map { Array(value_of(_1.data[:Annots])) }.to_h { [_1, true] }.compare_by_identity
+      source_appearance = reader.resolve(form[:DA])
+      source_appearance = nil unless source_appearance.is_a?(String)
       if @form
         renamed = merge_resources(resources)
-        appearance = form[:DA] unless form[:DA] == @form[:appearance] && renamed.empty?
+        appearance = source_appearance unless source_appearance == @form[:appearance] && renamed.empty?
       else
-        @form = {fields: [], names: {}, resources:, appearance: form[:DA], need_appearances: false}
+        @form = {fields: [], names: {}, resources:, appearance: source_appearance, need_appearances: false}
         renamed = {}
       end
       @form[:need_appearances] ||= form[:NeedAppearances] == true
@@ -530,7 +532,8 @@ module Gamba
       data = value_of(field)
       return unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
 
-      own = data[:DA] || (appearance if depth.zero?)
+      own = value_of(data[:DA])
+      own = (appearance if depth.zero?) unless own.is_a?(String)
       data[:DA] = PDF::Core::ByteString.new(own.to_s.b.gsub(%r{/([^\s/\[\]()<>{}%]+)(?=\s+[-+]?[\d.]+\s+Tf)}n) { "/#{renamed.fetch($1, $1)}" }) if own
       Array(value_of(data[:Kids])).each { adopt_appearance(_1, nil, renamed, depth + 1) }
     end

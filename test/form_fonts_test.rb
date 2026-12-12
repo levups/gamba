@@ -228,6 +228,17 @@ class FormFontsTest < Minitest::Test
     assert_match(/DejaVuSans\z/, base_fonts.fetch("dejavu"))
     assert_match(/Dustismo/, base_fonts.fetch("dustismo"))
     assert_equal({"dejavu" => "u:Alicia"}, acro_form_fields(Gamba.fill(combined, {"dejavu" => "Alicia"}, font: dejavu_file)).to_h { [_1["fullname"], _1["value"]] }.slice("dejavu"))
+
+    indirect = Prawn::Document.new do
+      field = text_field "red", at: [0, 700], width: 200, height: 20
+      field.data[:DA] = ref!(PDF::Core::LiteralString.new("/Helv 12 Tf 1 0 0 rg"))
+      acro_form[:DA] = ref!(PDF::Core::LiteralString.new("/Helv 9 Tf 0 g"))
+      text_field "inherited", at: [0, 600], width: 200, height: 20
+      state.page.dictionary.data[:Annots].last.data.delete(:DA)
+    end.render
+    appearances = default_appearances(Gamba.combine([form.call("dejavu", dejavu_file), indirect]))
+
+    assert_equal({"red" => "/Helv 12 Tf 1 0 0 rg", "inherited" => "/Helv 9 Tf 0 g"}, appearances.slice("red", "inherited"))
   end
 
   def test_fill_in_an_embedded_font_shows_each_option_of_a_list_box_the_font_can_draw
