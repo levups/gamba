@@ -8,6 +8,7 @@ module Gamba
     TEXT = PDF::Core::Name.new(value: "Tx")
     BUTTON = PDF::Core::Name.new(value: "Btn")
     CHOICE = PDF::Core::Name.new(value: "Ch")
+    PDF_A_INTENT = PDF::Core::Name.new(value: "GTS_PDFA1")
     OFF = :Off
     # Annotation flag Hidden (ISO 32000-1 table 165).
     HIDDEN = 2
@@ -157,19 +158,21 @@ module Gamba
     end
 
     # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
-    # (Factur-X's invoice), which the copy leaves out, or its metadata may claim a PDF/A part the copy does not write:
-    # PDF/A-1 forbids its object streams, PDF/A-4 its information dictionary.
+    # (Factur-X's invoice), which the copy leaves out, or its metadata may claim a PDF/A part the copy does not write
+    # (PDF/A-1 forbids its object streams, PDF/A-4 its information dictionary) or colours its output intent does not
+    # cover.
     def claims_kept?
       catalog = @reader.catalog
       names = @reader.resolve(catalog[:Names])
       return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
 
-      pdf_a_2_or_3_at_most?(catalog)
+      pdf_a_claim_kept?(catalog)
     end
 
-    # Metadata read, and claiming no PDF/A part but 2 or 3, whatever prefix its namespace takes; metadata that cannot
-    # be read (too long, in a filter the reader does not decode, not UTF-8) may claim another.
-    def pdf_a_2_or_3_at_most?(catalog)
+    # No PDF/A claim, or metadata read claiming no part but 2 or 3, whatever prefix its namespace takes, over an RGB
+    # output intent; metadata that cannot be read (too long, in a filter the reader does not decode, not UTF-8) may
+    # claim another.
+    def pdf_a_claim_kept?(catalog)
       metadata = @reader.resolve(catalog[:Metadata])
       return true if metadata.nil?
       return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
@@ -178,13 +181,25 @@ module Gamba
       return false if xml.bytesize > MAX_XMP_BYTES || xml.include?("\0")
       return true unless xml.include?("http://www.aiim.org/pdfa/ns/id/")
 
-      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']http://www\.aiim\.org/pdfa/ns/id/["']}).map(&:first)
-      parts = prefixes.flat_map { |prefix| xml.scan(/(?<![\w.-])#{Regexp.escape(prefix)}:part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first } }
-      !parts.empty? && parts.all? { %w[2 3].include?(_1) }
+      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']http://www\.aiim\.org/pdfa/ns/id/["']}).to_set(&:first)
+      return false if prefixes.empty?
+
+      parts = xml.scan(/(?<![\w.-])(?:#{Regexp.union(prefixes.to_a).source}):part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first }
+      !parts.empty? && parts.all? { %w[2 3].include?(_1) } && rgb_output_intent?(catalog)
     rescue PDF::Core::Reader::LimitExceeded
       raise
     rescue Prawn::Errors::MalformedPDF
       false
+    end
+
+    # Whether PDF/A's output intents all print RGB, as the redrawn fields paint: their borders and selections in
+    # DeviceRGB, their text in DeviceGray, which PDF/A takes only over an output intent (ISO 19005-2 §6.2.4.3).
+    def rgb_output_intent?(catalog)
+      intents = Array(@reader.resolve(catalog[:OutputIntents])).filter_map { @reader.resolve(_1).then { |intent| intent if intent.is_a?(Hash) && intent[:S] == PDF_A_INTENT } }
+      !intents.empty? && intents.all? do |intent|
+        profile = @reader.resolve(intent[:DestOutputProfile])
+        profile.is_a?(PDF::Core::Reader::Stream) && @reader.decoded(profile).byteslice(16, 4) == "RGB "
+      end
     end
 
     def identified?

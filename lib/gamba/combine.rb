@@ -473,14 +473,66 @@ module Gamba
       resources = @copier.copy(form[:DR])
       @copier.finish
       kept = copies.flat_map { Array(value_of(_1.data[:Annots])) }.to_h { [_1, true] }.compare_by_identity
-      @form ||= {fields: [], names: {}, resources:, appearance: form[:DA], need_appearances: false}
+      if @form
+        renamed = merge_resources(resources)
+        appearance = form[:DA] unless form[:DA] == @form[:appearance] && renamed.empty?
+      else
+        @form = {fields: [], names: {}, resources:, appearance: form[:DA], need_appearances: false}
+        renamed = {}
+      end
       @form[:need_appearances] ||= form[:NeedAppearances] == true
       fields.each do |field|
         next unless keep_field?(field, kept, 0)
 
+        adopt_appearance(field, appearance, renamed, 0) if appearance || !renamed.empty?
         rename_field(field)
         @form[:fields] << field
       end
+    end
+
+    # A later source's form resources added to the combined form's: a font named like another of an earlier source
+    # takes a name of its own, returned by its old one, which its fields' default appearances are rewritten to.
+    def merge_resources(resources)
+      source = value_of(resources)
+      return {} unless source.is_a?(Hash)
+
+      target = value_of(@form[:resources])
+      unless target.is_a?(Hash)
+        @form[:resources] = resources
+        return {}
+      end
+
+      source.each { |key, value| target[key] = value unless key == :Font || target.key?(key) }
+      fonts = value_of(source[:Font])
+      return {} unless fonts.is_a?(Hash)
+
+      combined = value_of(target[:Font])
+      unless combined.is_a?(Hash)
+        target[:Font] = source[:Font]
+        return {}
+      end
+
+      fonts.each_with_object({}) do |(name, font), renamed|
+        existing = combined[name]
+        next combined[name] = font if existing.nil?
+        next if existing.equal?(font) || existing == font
+
+        index = 1
+        index += 1 while combined.key?(:"#{name}_#{index}") || fonts.key?(:"#{name}_#{index}")
+        combined[:"#{name}_#{index}"] = font
+        renamed[name.to_s] = "#{name}_#{index}"
+      end
+    end
+
+    # A field's default appearances, its own and its widgets', naming the fonts renamed by their new names; one that
+    # leans on its source form's default appearance takes it, when the combined form's differs.
+    def adopt_appearance(field, appearance, renamed, depth)
+      data = value_of(field)
+      return unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+
+      own = data[:DA] || (appearance if depth.zero?)
+      data[:DA] = PDF::Core::ByteString.new(own.to_s.b.gsub(%r{/([^\s/\[\]()<>{}%]+)(?=\s+[-+]?[\d.]+\s+Tf)}n) { "/#{renamed.fetch($1, $1)}" }) if own
+      Array(value_of(data[:Kids])).each { adopt_appearance(_1, nil, renamed, depth + 1) }
     end
 
     # A field stays if one of its widgets does, its other kids going.

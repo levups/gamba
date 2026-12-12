@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "gamba/prawn"
 require_relative "support/pdf_objects"
+require_relative "support/cmyk_profile"
 require_relative "../bench/native_bench"
 
 # Form fields drawn in an embedded font: the font: option, the current font of tagged and PDF/A documents, and
@@ -172,13 +173,25 @@ class FormFontsTest < Minitest::Test
     end
 
     part = ->(prefix, number) { %(<rdf:Description rdf:about="" xmlns:#{prefix}="http://www.aiim.org/pdfa/ns/id/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><#{prefix}:part>#{number}</#{prefix}:part><pdfuaid:part>1</pdfuaid:part></rdf:Description>) }
-    {[part.call("a", 3)] => true, [part.call("a", 2)] => true, [part.call("a", 1)] => false, [part.call("a", 4)] => false, ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false}.each do |(xml, filter), kept|
+    ua_only = %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><pdfuaid:part>1</pdfuaid:part></rdf:Description>)
+    srgb = Gamba::PdfA::SrgbProfile.bytes
+    {
+      [part.call("a", 3)] => true, [part.call("a", 2)] => true, [part.call("a", 1)] => false, [part.call("a", 4)] => false,
+      ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false,
+      [part.call("a", 3), nil, CmykProfile.bytes] => false, [part.call("a", 3), nil, :none] => false, [ua_only, nil, :none] => true,
+      ["#{%(<x xmlns:a="http://www.aiim.org/pdfa/ns/id/"/>) * 500}#{"<a:part>3</a:part>" * 2000}"] => true
+    }.each do |(xml, filter, profile), kept|
       metadata = filter ? "#{xml.unpack1("H*")}>" : xml
+      profile ||= srgb
       source = Prawn::Document.new do
         text_field "name", at: [0, 700], width: 100, height: 20
         @root.data[:Metadata] = ref!({Type: :Metadata, Subtype: :XML, Filter: filter}.compact, metadata).tap { _1.uncompressed = true }
+        unless profile == :none
+          intent = Gamba::OutputIntent.new(profile: StringIO.new(profile), subtype: :GTS_PDFA1)
+          @root.data[:OutputIntents] = [intent.dictionary(ref!({N: intent.components}, profile))]
+        end
       end.render
-      assert_equal kept, PdfObjects.new(Gamba.fill(source, {"name" => "Alice"}, font: dejavu_file)).catalog.key?("/Metadata"), [xml[0, 100], filter].inspect
+      assert_equal kept, PdfObjects.new(Gamba.fill(source, {"name" => "Alice"}, font: dejavu_file)).catalog.key?("/Metadata"), [xml[0, 100], filter, profile.to_s.bytesize].inspect
     end
   end
 
@@ -201,6 +214,20 @@ class FormFontsTest < Minitest::Test
     assert_equal %w[/Helv /ZaDb], resources["/Font"].keys.sort.last(2)
     assert_includes resources["/Font"].keys, default_appearances(filled).fetch("name")[/\A\S+/]
     assert_includes output("pdftotext", write(filled), "-"), "Ελένη"
+  end
+
+  def test_combined_forms_keep_each_fields_font_under_a_name_of_its_own
+    form = ->(name, font) { Prawn::Document.new { text_field(name, at: [0, 700], width: 200, height: 20, value: "Zoë", font:) }.render }
+    dustismo = File.join(File.dirname(dejavu_file), "Dustismo_Roman.ttf")
+    combined = Gamba.combine([form.call("plain", nil), form.call("dejavu", dejavu_file), form.call("dustismo", dustismo)])
+    objects = PdfObjects.new(combined)
+    fonts = objects.value(objects.value(objects.catalog["/AcroForm"])["/DR"])["/Font"]
+    base_fonts = default_appearances(combined).transform_values { objects.value(fonts.fetch(_1[%r{\A/\S+}]))["/BaseFont"] }
+
+    assert_equal "/Helvetica", base_fonts.fetch("plain")
+    assert_match(/DejaVuSans\z/, base_fonts.fetch("dejavu"))
+    assert_match(/Dustismo/, base_fonts.fetch("dustismo"))
+    assert_equal({"dejavu" => "u:Alicia"}, acro_form_fields(Gamba.fill(combined, {"dejavu" => "Alicia"}, font: dejavu_file)).to_h { [_1["fullname"], _1["value"]] }.slice("dejavu"))
   end
 
   def test_fill_in_an_embedded_font_shows_each_option_of_a_list_box_the_font_can_draw
