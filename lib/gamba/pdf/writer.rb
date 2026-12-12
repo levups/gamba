@@ -22,15 +22,13 @@ module Gamba
         # is written.
         # streaming: the document is written while it is built (see #start), its objects not all known yet.
         def initialize(objects:, root:, info:, version:, trailer: {}, encryption: nil, identified: false, unpacked: [], streaming: false)
-          raise ArgumentError, "an encrypted document is written once whole: its keys hash the file identifier" if streaming && encryption
-
           @objects = objects
           @unpacked = unpacked
           @root = root
           @info = info
           @version = [version, MINIMUM_VERSION].max
           @trailer = trailer
-          @identified_at_finish = streaming && identified
+          @digest = Digest::MD5.new if streaming && identified
           # document_digest serializes every object.
           @serialized = encryption || identified
           return if streaming || !@serialized
@@ -83,23 +81,20 @@ module Gamba
           @destination = destination
           @offset = 0
           @location_by_identifier = {}
-          @digest = Digest::MD5.new if @identified_at_finish
           emit("%PDF-#{version}\n".b << BINARY_MARKER)
           self
         end
 
         # Streams are written one by one and their bytes released; the other objects are packed in the object stream
         # given, a reference made for it among the document's objects, and released.
-        def write_finished(streams, packed, object_stream)
+        def write_finished(streams, packed, packed_reference)
           streams.each do |reference|
-            @location_by_identifier[reference.identifier] = [1, @offset]
-            emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
+            emit_stream_object(reference)
             reference.stream = nil
           end
           return if packed.empty?
 
-          @location_by_identifier[object_stream.identifier] = [1, @offset]
-          emit_indirect_stream(object_stream.identifier, *object_stream(object_stream.identifier, packed, @location_by_identifier))
+          emit_object_stream(packed_reference.identifier, packed)
           packed.each { _1.data = nil }
         end
 
@@ -113,15 +108,9 @@ module Gamba
           end
           location_by_identifier = @location_by_identifier
           stream_objects, packed_objects = objects.reject { location_by_identifier.key?(_1.identifier) }.partition(&:stream?)
-          stream_objects.each do |reference|
-            location_by_identifier[reference.identifier] = [1, @offset]
-            emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
-          end
+          stream_objects.each { emit_stream_object(_1) }
           object_stream_identifier = objects.size + 1
-          unless packed_objects.empty?
-            location_by_identifier[object_stream_identifier] = [1, @offset]
-            emit_indirect_stream(object_stream_identifier, *object_stream(object_stream_identifier, packed_objects, location_by_identifier))
-          end
+          emit_object_stream(object_stream_identifier, packed_objects) unless packed_objects.empty?
 
           cross_reference_identifier = object_stream_identifier + 1
           location_by_identifier[cross_reference_identifier] = [1, @offset]
@@ -202,6 +191,16 @@ module Gamba
           @offset += bytes.bytesize
           @digest&.update(bytes)
           @destination.write((bytes.encoding == Encoding::BINARY) ? bytes : bytes.b)
+        end
+
+        def emit_stream_object(reference)
+          @location_by_identifier[reference.identifier] = [1, @offset]
+          emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
+        end
+
+        def emit_object_stream(identifier, references)
+          @location_by_identifier[identifier] = [1, @offset]
+          emit_indirect_stream(identifier, *object_stream(identifier, references, @location_by_identifier))
         end
 
         # Streams and the strings of their dictionary are encrypted, the stream once compressed; the cross-reference

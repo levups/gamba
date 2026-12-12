@@ -10,6 +10,18 @@ module Gamba
       def total
         throw WrittenPage, WrittenPage
       end
+
+      def to_h(&)
+        total
+      end
+
+      def deconstruct
+        total
+      end
+
+      def deconstruct_keys(keys)
+        (keys.nil? || keys.include?(:total)) ? total : {number:}
+      end
     end
 
     # A header or a footer: a stack built again for each page once the document knows how many it has, drawn in

@@ -168,6 +168,49 @@ class StreamingTest < Minitest::Test
       end
       assert_includes error.message, "#{message}, which is written already", message
     end
+    error = assert_raises(Prawn::Errors::PageWritten) do
+      Gamba.document(to: StringIO.new) { |document| document.text "Alice" and document.page_break and document.prawn.go_to_page(-1) }
+    end
+    assert_includes error.message, "go_to_page goes back to page 1, which is written already"
+  end
+
+  # A band drawn once the total is known links from the page it is on, as render's does.
+  def test_a_band_reading_the_total_links_from_each_page
+    build = lambda do |document|
+      document.footer { |footer, page| footer.text [{text: "example.com", link: "https://example.com/#{page.number}"}, {text: " page #{page.number} of #{page.total}"}] }
+      3.times { |index| document.text "Alice #{index}" and document.page_break }
+      document.text "Bob"
+    end
+    links = lambda do |pdf|
+      reader = PDF::Core::Reader.new(pdf)
+      reader.pages.map { |_, page| Array(reader.resolve(page[:Annots])).map { reader.resolve(reader.resolve(_1)[:A])[:URI].to_s } }
+    end
+
+    assert_equal (1..4).map { ["https://example.com/#{_1}"] }, links.call(Gamba.document { build.call(_1) }.to_s)
+    assert_equal (1..4).map { ["https://example.com/#{_1}"] }, links.call(streamed { build.call(_1) })
+  end
+
+  # A band reads the total however its block asks for it, and the pages left once a trailing one is deleted are all
+  # written already.
+  def test_a_band_reading_the_total_is_drawn_once_known_however_it_reads_it
+    {
+      "page.total" => ->(document) { document.footer { |footer, page| footer.text "Page #{page.number} of #{page.total}" } },
+      "a pattern" => lambda do |document|
+        document.footer do |footer, page|
+          page => {number:, total:}
+          footer.text "Page #{number} of #{total}"
+        end
+      end,
+      "to_h" => ->(document) { document.footer { |footer, page| footer.text "Page #{page.to_h[:number]} of #{page.to_h[:total]}" } }
+    }.each do |how, footer|
+      build = lambda do |document|
+        footer.call(document)
+        3.times { |index| document.text "Alice #{index}" and document.page_break }
+        document.prawn.delete_page(-1)
+      end
+
+      assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) }), how
+    end
   end
 
   # Every IO answers to_path from Ruby 3.2, and a Tempfile does too: each is written to, never taken for a file name.
@@ -176,7 +219,6 @@ class StreamingTest < Minitest::Test
     Dir.mktmpdir do |directory|
       Tempfile.create("hello", directory) do |tempfile|
         Gamba.document(to: tempfile.binmode) { _1.text "Hello" }
-        tempfile.flush
         assert_equal expected, File.binread(tempfile.path)
       end
       File.open(File.join(directory, "file.pdf"), "wb") { |file| Gamba.document(to: file) { _1.text "Hello" } }
@@ -222,24 +264,122 @@ class StreamingTest < Minitest::Test
     assert_includes refusal { Gamba.document.abandon }, "the document is not being written"
   end
 
+  # A file that is not a regular one with a single name, or one whose directory takes no new file, is written in place
+  # as write writes it; a file replaced is built unreadable to others, and its temporary name fits any file name.
+  def test_a_file_name_is_written_as_write_writes_it
+    hello = streamed { _1.text "Hello" }
+    Dir.mktmpdir do |directory|
+      fifo = File.join(directory, "fifo")
+      File.mkfifo(fifo)
+      reading = Thread.new { File.binread(fifo) }
+      Gamba.document(to: fifo) { _1.text "Hello" }
+      assert_equal hello, reading.value
+      assert_equal "fifo", File.ftype(fifo)
+      Gamba.document(to: File::NULL) { _1.text "Hello" }
+
+      target = File.join(directory, "target.pdf")
+      File.write(target, "old")
+      File.link(target, File.join(directory, "hard.pdf"))
+      Gamba.document(to: target) { _1.text "Hello" }
+      assert_equal hello, File.binread(File.join(directory, "hard.pdf"))
+
+      dangling = File.join(directory, "dangling.pdf")
+      File.symlink(File.join(directory, "missing.pdf"), dangling)
+      Gamba.document(to: dangling) { _1.text "Hello" }
+      assert File.symlink?(dangling)
+      assert_equal hello, File.binread(File.join(directory, "missing.pdf"))
+
+      long = File.join(directory, "#{"a" * 240}.pdf")
+      Gamba.document(to: long) { _1.text "Hello" }
+      assert_equal hello, File.binread(long)
+
+      secret = File.join(directory, "secret.pdf")
+      File.write(secret, "old")
+      File.chmod(0o600, secret)
+      before = Dir.children(directory)
+      modes = nil
+      Gamba.document(to: secret) do |document|
+        document.text "Hello"
+        modes = (Dir.children(directory) - before).map { File.stat(File.join(directory, _1)).mode & 0o777 }
+      end
+      assert_equal [0o600], modes
+      assert_equal 0o600, File.stat(secret).mode & 0o777
+
+      read_only = File.join(directory, "read-only.pdf")
+      File.write(read_only, "old")
+      File.chmod(0o444, read_only)
+      unless Process.uid.zero?
+        assert_raises(Errno::EACCES) { Gamba.document(to: read_only) { _1.text "Hello" } }
+        assert_equal "old", File.read(read_only)
+      end
+    end
+  end
+
+  # An option refused after to:, or a file that cannot be closed, leaves no temporary file, and the first error stands.
+  def test_no_temporary_file_is_left_behind_whatever_raises
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      assert_raises(ArgumentError) { Gamba.document(to: path, fallback_fonts: [42]) }
+      assert_empty Dir.children(directory)
+
+      error = assert_raises(KeyError) do
+        Gamba.document(to: path) do |document|
+          document.text "Alice"
+          document.prawn.instance_variable_get(:@stream).file.file.define_singleton_method(:close) { raise Errno::ENOSPC }
+          {}.fetch(:total)
+        end
+      end
+      assert_includes error.message, "total"
+      assert_empty Dir.children(directory)
+    end
+  end
+
   # Render draws repeaters within the margin box: a page that breaks within other bounds, or in another font, writes
   # them where and as render does.
   def test_repeaters_draw_as_render_draws_them_whatever_the_page_broke_in
     long = "Alice writes to example.com about Post number one. " * 60
-    {
+    differences = {
       "a bounding box" => ->(prawn) { prawn.bounding_box([150, prawn.cursor], width: 200) { prawn.text long } },
       "a column box" => ->(prawn) { prawn.column_box([0, prawn.cursor], columns: 2, width: prawn.bounds.width) { prawn.text long * 2 } },
-      "a font block" => ->(prawn) { prawn.font("Courier") { prawn.text long } }
-    }.each do |what, flow|
+      "a font block" => ->(prawn) { prawn.font("Courier") { prawn.text long } },
+      "an indent" => ->(prawn) { prawn.indent(100, 50) { prawn.text long * 4 } },
+      "character spacing" => ->(prawn) { prawn.character_spacing(3) { prawn.text long * 4 } },
+      "word spacing" => ->(prawn) { prawn.word_spacing(6) { prawn.text long * 4 } },
+      "horizontal scaling" => ->(prawn) { prawn.horizontal_text_scaling(150) { prawn.text long * 4 } },
+      "a rise" => ->(prawn) { prawn.rise(4) { prawn.text long * 4 } },
+      "a rendering mode" => ->(prawn) { prawn.text_rendering_mode(:stroke) { prawn.text long * 4 } },
+      "transparency" => ->(prawn) { prawn.transparent(0.5) { prawn.text long * 4 } },
+      "a rotation" => ->(prawn) { prawn.rotate(5, origin: [0, 0]) { prawn.text long * 4 } }
+    }.to_h do |what, flow|
       build = lambda do |document|
         prawn = document.prawn
+        document.footer { |footer, page| footer.text "Alice, page #{page.number} of #{page.total}" }
         prawn.repeat(:all, dynamic: true) { prawn.draw_text "Page #{prawn.page_number}", at: [0, 0] }
+        prawn.repeat(:all) { prawn.draw_text "Post", at: [200, 0] }
         document.text "Before"
         flow.call(prawn)
       end
 
-      assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) }), what
+      [what, Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) }).first]
     end
+    assert_empty differences.compact
+  end
+
+  # A repeater drawing on a page written before the last cannot know the page count: it is refused, not wrong.
+  def test_a_repeater_reading_the_page_count_on_a_written_page_is_refused
+    message = refusal do
+      Gamba.document(to: StringIO.new) do |document|
+        prawn = document.prawn
+        prawn.repeat(:all, dynamic: true) { prawn.draw_text "Page #{prawn.page_number} of #{prawn.page_count}", at: [0, 0] }
+        document.text "Alice" and document.page_break and document.text "Bob"
+      end
+    end
+    assert_includes message, "a repeater reads page_count"
+    last_page = streamed do |document|
+      document.prawn.repeat(:all, dynamic: true) { document.prawn.draw_text "of #{document.prawn.page_count}", at: [0, 0] }
+      document.text "Alice"
+    end
+    assert_includes Gamba::PdfCheck.text_lines(last_page).first, "of 1"
   end
 
   def test_a_document_not_given_to_cannot_be_closed

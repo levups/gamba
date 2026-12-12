@@ -19,6 +19,7 @@ module Gamba
         # Words measured are remembered up to this many per font and size, then forgotten: a page's words are often
         # new ones (names, amounts, dates). A tenth of this forgot so often that measuring again cost 15% with YJIT.
         MEASURED_WORDS = 32_768
+        TEXT_STATE_VARIABLES = PDF::Core::GraphicState::DEFAULT_TEXT_STATE.keys.map { :"@#{_1}" }.freeze
 
         def streaming?
           !@stream.nil?
@@ -39,50 +40,61 @@ module Gamba
           destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:<<) && !destination.respond_to?(:to_path)))
         end
 
-        # A new file next to path, renamed over it once complete, so that an error while writing, which may last as
-        # long as building the document does, leaves path as it was. Like File.binwrite, the file written follows a
-        # symbolic link, keeps an existing file's permissions, and a new one gets the umask's.
+        # The file a file name gets. A new file, or a regular one with a single name, which this process owns and may
+        # write, in a directory that takes a new file: a new file next to it, unreadable to others, renamed over it
+        # once complete, so that an error while writing, which may last as long as building the document does,
+        # leaves path as it was; the file then keeps an existing file's permissions, and a new one gets the umask's.
+        # Anything else (a FIFO, a device, a file with other names, a symbolic link to no file) is written in place,
+        # as Gamba::Document#write writes it, and keeps what was written when the document stops.
         class ReplacingFile
           attr_reader :file
 
           def initialize(path)
-            @path = (File.symlink?(path) && File.exist?(path)) ? File.realpath(path) : path
-            @mode = File.stat(@path).mode & 0o7777 if File.file?(@path)
-            @temporary = Dir::Tmpname.create([".#{File.basename(@path)}.", ".tmp"], File.dirname(@path)) do |name|
-              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
+            path = File.realpath(path) if File.symlink?(path) && File.exist?(path)
+            stat = File.lstat(path) if File.exist?(path) || File.symlink?(path)
+            replaceable = (stat.nil? || (stat.file? && stat.nlink == 1 && stat.owned? && stat.writable?)) && File.writable?(File.dirname(path))
+            unless replaceable
+              @file = File.open(path, "wb")
+              return
+            end
+
+            @path = path
+            @mode = stat.mode & 0o7777 if stat
+            @temporary = Dir::Tmpname.create([".gamba.", ".tmp"], File.dirname(path)) do |name|
+              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o600)
             end
           end
 
-          # Renames the file over path; returns the size written.
+          # Closes the file, and renames it over path when it was written next to it.
           def commit
-            size = file.pos
             file.close
-            File.chmod(@mode, @temporary) if @mode
+            return unless @temporary
+
+            File.chmod(@mode || (0o666 & ~File.umask), @temporary)
             File.rename(@temporary, @path)
-            size
           end
 
-          # Removes the file unless committed.
+          # Removes the file unless committed; the error that stopped the document stands, not one closing raises.
           def discard
-            file.close unless file.closed?
-            File.delete(@temporary) if File.exist?(@temporary)
+            begin
+              file.close unless file.closed?
+            rescue IOError, SystemCallError
+              nil
+            end
+          ensure
+            File.delete(@temporary) if @temporary && File.exist?(@temporary)
           end
         end
         private_constant :ReplacingFile
 
         private
 
-        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known)
+        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known, :repeating_written, :held)
 
         # Opens destination, a file name or an IO, told apart as Gamba::Document#write tells them (see
-        # Streaming.file_name), and writes the header. A file name gets a new file next to it, renamed over it when the
-        # document closes (see ReplacingFile): an error leaves the previous file as it was.
+        # Streaming.file_name), and writes the header. A file name gets its file as ReplacingFile writes it.
         def stream_to(destination)
           refuse_streaming("a tagged PDF (pdf: :ua) writes its structure tree from every page's marked content") if tagged?
-          refuse_streaming("an encrypted document hashes its whole content into its keys") if @encryption
-          refuse_streaming("a signature covers the whole file") if @signing
-          raise ArgumentError, "the document is already being written" if streaming?
-          raise ArgumentError, "a document is written as it is built from its first page" if page_count > 1
 
           path = Streaming.file_name(destination)
           unless path || Streaming.appends?(destination)
@@ -100,7 +112,7 @@ module Gamba
             file&.discard
             raise
           end
-          @stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false)
+          @stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false, repeating_written: false, held: {})
         end
 
         # Every page but the current one is final: each is finished as render finishes it, written, and released.
@@ -117,14 +129,11 @@ module Gamba
         def write_page(number)
           go_to_page(number)
           close_open_blocks_on_page
-          run_repeaters_on(number)
-          until page.stack.empty?
-            page.content_stream << "Q\n"
-            page.stack.pop
-          end
+          run_repeaters_on(number, written: true)
+          close_graphics_states
           page.finalize
           @stream.written_pages = number
-          @stream.packed << page.dictionary
+          @stream.packed << page.dictionary unless @stream.held.key?(number)
           @stream.writer.write_finished([page.content, *new_images], [], nil)
           page.content.data = nil
           page.stack = []
@@ -132,13 +141,22 @@ module Gamba
           pack_page_dictionaries if @stream.packed.size >= PACKED_PAGES
         end
 
-        # Repeaters draw as render draws them, within the margin box from its top, whatever bounds the page broke in;
-        # render draws them in the font the document ends in, unknown here: each draws in the font in effect where it
-        # was declared.
-        def run_repeaters_on(number)
+        # Repeaters draw as render draws them, once every block of the document has ended: within the margin box
+        # from its top, with no indent, in the default text state, whatever bounds, indent or text state block the
+        # page broke in. Render draws them in the font the document ends in, unknown here: each draws in the font in
+        # effect where it was declared. On a page written before the last, the page count is unknown: reading it
+        # raises (see page_count).
+        def run_repeaters_on(number, written: false)
           bounds = @bounding_box
+          margin_box = @margin_box
+          text_state = TEXT_STATE_VARIABLES.map { instance_variable_get(_1) }
+          TEXT_STATE_VARIABLES.each { instance_variable_set(_1, nil) }
+          resume_text_state
+          @margin_box = nil
+          generate_margin_box
           @bounding_box = @margin_box
           @y = @margin_box.absolute_top
+          @stream.repeating_written = written
           repeaters.each do |repeater|
             save_font do
               set_font(*repeater.font_settings)
@@ -146,7 +164,10 @@ module Gamba
             end
           end
         ensure
+          @stream.repeating_written = false
           @bounding_box = bounds
+          @margin_box = margin_box
+          TEXT_STATE_VARIABLES.zip(text_state) { instance_variable_set(_1, _2) } if text_state
         end
 
         # Images are final once made: they go out with the first page drawing them.
@@ -169,7 +190,8 @@ module Gamba
         # What a block draws on this page needs the page total: the page shows a form XObject, which the block
         # draws into once the document closes, from state, the graphic state the page is in here, which the form
         # inherits. A drawer, a header or a footer, gives the same block and state on every page: only the number of
-        # each page and of its form are kept for it, and the form is made at the end.
+        # each page and of its form are kept for it, and the form is made at the end. The page dictionary waits too,
+        # small, for the links the block makes.
         def draw_when_total_known(drawer, state, &block)
           name = "Total#{(@stream.until_total.keys.index(drawer) || @stream.until_total.size) + 1}"
           pages_and_forms = (@stream.until_total[drawer] ||= [state, block, []]).last
@@ -177,9 +199,11 @@ module Gamba
           page.xobjects[name] = form
           add_content("/#{name} Do")
           pages_and_forms.push(page_number, form.identifier)
+          @stream.held[page_number] = true
         end
 
-        # Each form a written page shows, drawn on that page's geometry now that the total is known, and written.
+        # Each form a written page shows, drawn on that page's geometry now that the total is known, and written; the
+        # links drawn in it go to the page, where viewers look for them.
         def draw_page_totals
           @stream.total_known = true
           return if @stream.until_total.empty?
@@ -188,18 +212,26 @@ module Gamba
             pages_and_forms.each_slice(2) do |number, identifier|
               @page_number = number
               @page = pages[number - 1]
+              @margin_box = nil
               generate_margin_box
               _left, _bottom, width, height = page.dimensions
               form = @objects[identifier - 1]
               form.data = {Type: :XObject, Subtype: :Form, BBox: [0, 0, width, height]}
               form.empty_stream = true
               page.stamp_stream(form, frozen: false) { save_graphics_state(state, &block) }
+              annotations = form.data.delete(:Annots)
+              (page.dictionary.data[:Annots] ||= []).concat(annotations) if annotations
               @stream.writer.write_finished([form], [], nil)
               form.data = nil
             end
           end
-          @stream.until_total.clear
-          go_to_page(page_count)
+          # The last page may be written: once a trailing page is deleted, every page left is.
+          if written_page?(page_count)
+            @page_number = page_count
+            @page = pages.last
+          else
+            go_to_page(page_count)
+          end
         end
 
         # Blocks still open on a page being written began there or before, and end on a later page: as at render,
@@ -223,22 +255,22 @@ module Gamba
           raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless streaming?
           raise ArgumentError, "the document is closed already: it is written" unless @stream.is_a?(Stream)
 
-          stream = @stream
           draw_page_totals
           @gamba_watermark&.fill_stamps(self)
-          ((stream.written_pages + 1)..page_count).each do |number|
+          ((@stream.written_pages + 1)..page_count).each do |number|
             go_to_page(number)
             close_restored_graphics_states
             run_repeaters_on(number)
           end
-          finalize_document(stream.written_pages)
-          stream.writer.finish(version: @version)
-          stream.file&.commit
+          finalize_document(@stream.written_pages)
+          @stream.writer.finish(version: @version)
+          if @stream.file
+            @stream.file.commit
+          elsif @stream.io.respond_to?(:flush)
+            @stream.io.flush
+          end
           @stream = :closed
           self
-        rescue
-          abandon_stream
-          raise
         end
 
         # A document that raised while being built: its temporary file goes, the file it was to replace stays.
@@ -254,7 +286,9 @@ module Gamba
           @stream.is_a?(Stream) && number.between?(1, @stream.written_pages)
         end
 
+        # A number below 1 counts from the end, as go_to_page takes it.
         def refuse_written_page(number, what)
+          number = ((number - 1) % page_count) + 1 if number < 1
           return unless written_page?(number)
 
           raise Errors::PageWritten, "#{what} page #{number}, which is written already: a document written as it is built " \
@@ -265,7 +299,7 @@ module Gamba
           raise ArgumentError, "this document cannot be written as it is built (Gamba.document(to:)): #{reason}. Build it, then write it with write"
         end
 
-        def refuse_when_streaming(what, reason)
+        def refuse_when_streaming(what, reason = "its pages are written as it is built, and it is complete once closed")
           return unless streaming?
 
           raise ArgumentError, "#{what} cannot be used on a document written as it is built (Gamba.document(to:)): #{reason}"

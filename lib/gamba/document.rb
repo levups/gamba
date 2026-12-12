@@ -91,7 +91,6 @@ module Gamba
         (block.arity < 1) ? instance_eval(&block) : yield(self)
       end
 
-      # A document written as it is built writes the page it leaves.
       def start_new_page(options = {})
         open_new_page(options)
         write_finished_pages if @stream.is_a?(Streaming::Stream)
@@ -150,6 +149,8 @@ module Gamba
       end
 
       def page_count
+        refuse_streaming("a repeater reads page_count while a page is written, before the last page is known; a Gamba header or footer reading page.total is drawn once it is") if @stream.is_a?(Streaming::Stream) && @stream.repeating_written
+
         pages.size
       end
 
@@ -188,7 +189,7 @@ module Gamba
       end
 
       def render(*arguments)
-        refuse_when_streaming("render", "its pages are written as it is built, and it is complete once closed")
+        refuse_when_streaming("render")
         output = arguments.first
         gamba_run_repeaters
         pdf = render_document
@@ -218,7 +219,7 @@ module Gamba
       # document is final and every object serialized, so that an object which cannot be written leaves it as it was;
       # an interruption while writing leaves it partial, as in Prawn. Returns the size written.
       def render_file(filename)
-        refuse_when_streaming("render_file", "its pages are written as it is built, and it is complete once closed")
+        refuse_when_streaming("render_file")
         gamba_render_to_file(filename)
       end
 
@@ -325,7 +326,7 @@ module Gamba
       # wrapped or not, as File.binwrite of render wrote and to_s gives; else what it wrote to its output, as Prawn's
       # render_file writes; never an empty file. Kernel's method, since a subclass may have one of its own.
       def gamba_file_output
-        refuse_when_streaming("write", "its pages are written as it is built, and it is complete once closed")
+        refuse_when_streaming("write")
         render_method = Kernel.instance_method(:method).bind_call(self, :render)
         unless render_method.unbind == RENDER
           output = @gamba_render_output = StringIO.new(+"".b)

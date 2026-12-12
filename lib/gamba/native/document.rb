@@ -35,9 +35,10 @@ module Gamba
 
       @prawn = prawn || Prawn::Document.new(DEFAULT_PRAWN_OPTIONS.merge(options))
       Layout::DebugOverlay.attach(@prawn, debug)
-      @prawn.__send__(:stream_to, destination) if destination
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
+      # Last: an option refused leaves no file.
+      @prawn.__send__(:stream_to, destination) if destination
     end
 
     # The families tried, in order, for each character the text's own font lacks: registered with register_font,
@@ -146,15 +147,11 @@ module Gamba
     # Writes what is left of a document given to: (Gamba.document(to:) does it after its block): the last page,
     # the fonts, the page tree and the outline. A file name gets its file only then.
     def close
-      closed = false
-      begin
-        place_kept
-        @prawn.__send__(:close_stream)
-        closed = true
-      ensure
-        abandon unless closed || !@prawn.streaming?
-      end
+      place_kept
+      @prawn.__send__(:close_stream)
       self
+    ensure
+      @prawn.__send__(:abandon_stream)
     end
 
     # Stops writing a document given to: and leaves the rest out: a file name keeps the file it had, or gets none,
@@ -176,7 +173,7 @@ module Gamba
       # A patched to_s, or a Prawn::View or a delegator, which forward public methods only: the whole file, as before.
       if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !(Gamba::Prawn::Document === prawn) # rubocop:disable Style/CaseEquality -- a forwarder may answer is_a? for its document
         destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
-      elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:<<) && !destination.respond_to?(:to_path)))
+      elsif Prawn::Document::Streaming.appends?(destination)
         prawn.__send__(:gamba_render_to, destination)
       elsif !destination.respond_to?(:write) || (defined?(::Pathname) && destination.is_a?(::Pathname))
         prawn.__send__(:gamba_render_to_file, destination)

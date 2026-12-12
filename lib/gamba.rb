@@ -155,13 +155,11 @@ module Gamba
     return document.tap { yield _1 } unless options[:to]
 
     # Leaving the block any way but its end (an error, break, throw, return) leaves no file behind.
-    closed = false
     begin
       yield document
       document.close
-      closed = true
     ensure
-      document.abandon unless closed
+      document.abandon
     end
     document
   end
