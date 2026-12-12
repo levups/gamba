@@ -90,6 +90,48 @@ class SigningTest < Minitest::Test
     assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).sign(certificate:, key:, appearance: {at: [0, 100]}) }
   end
 
+  def test_a_visible_signature_draws_a_signer_name_helvetica_cannot_spell_with_question_marks
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Zoë Иван".encode("UTF-16BE").b, OpenSSL::ASN1::BMPSTRING]]))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+    pdf = document.render
+
+    assert_match(/Signature is Valid/, pdfsig(pdf))
+    assert_includes pdftotext(pdf, "", page: 1), "Signed by Zoë ????"
+  end
+
+  def test_a_visible_signature_draws_a_decomposed_signer_name_composed_and_without_its_invisible_characters
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Zoe\u0308 Mar\u200Btin", OpenSSL::ASN1::UTF8STRING]]))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+
+    assert_includes pdftotext(document.render, "", page: 1), "Signed by Zoë Martin"
+  end
+
+  def test_a_line_break_in_the_signer_name_breaks_no_line_in_the_box
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice-Martin-Dupont-de-la-Montagne-Noire-Ouest\nReason: Paid", OpenSSL::ASN1::UTF8STRING]]))
+    document = Prawn::Document.new { text "Contract" }
+    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+    text = pdftotext(document.render, "", page: 1)
+
+    assert_includes text, "Alice-Martin-Dupont-de-la-Montagne-Noire-Ouest?Reason:"
+    refute_match(/^Reason:/, text)
+  end
+
+  def test_a_visible_signature_without_a_common_name_draws_the_subject_as_text
+    key = OpenSSL::PKey::RSA.new(2048)
+    {[["O", "Société Example"]] => "Signed by O=Société Example", [["CN", " "], ["O", "Example"], ["C", "FR"]] => "Signed by C=FR,O=Example"}.each do |entries, line|
+      certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries.map { [*_1, OpenSSL::ASN1::UTF8STRING] }))
+      document = Prawn::Document.new { text "Contract" }
+      document.sign(certificate:, key:, appearance: {at: [36, 140]})
+
+      assert_includes pdftotext(document.render, "", page: 1), line
+    end
+  end
+
   def test_a_tagged_document_reads_its_signature_last_in_a_form_element_named_after_the_signer
     skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
     key, certificate = self_signed("Alice Martin")
@@ -120,10 +162,28 @@ class SigningTest < Minitest::Test
   def test_a_tagged_signature_names_its_signer_in_words_a_reader_can_say
     skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
     key = OpenSSL::PKey::RSA.new(2048)
-    {[["CN", "Zoë Martin"], ["O", "Example"]] => "u:Signature of Zoë Martin", [["O", "Société Example"]] => "u:Signature of O=Société Example"}.each do |entries, tooltip|
-      certificate = certificate("Alice", key.public_key, nil, key)
-      certificate.subject = OpenSSL::X509::Name.new(entries.map { [*_1, OpenSSL::ASN1::UTF8STRING] })
-      certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+    utf8, bmp, universal, t61, printable = OpenSSL::ASN1::UTF8STRING, OpenSSL::ASN1::BMPSTRING, OpenSSL::ASN1::UNIVERSALSTRING, OpenSSL::ASN1::T61STRING, OpenSSL::ASN1::PRINTABLESTRING
+    {
+      [["CN", "Zoë Martin", utf8], ["O", "Example", utf8]] => "u:Signature of Zoë Martin",
+      [["O", "Société Example", utf8]] => "u:Signature of O=Société Example",
+      [["CN", "Zoë Martin".encode("UTF-16BE").b, bmp]] => "u:Signature of Zoë Martin",
+      [["CN", "Alice Martin".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice Martin",
+      [["CN", "Zoë Martin".encode("UTF-32BE").b, universal]] => "u:Signature of Zoë Martin",
+      [["CN", "Zo\xEB Martin".b, t61]] => "u:Signature of Zoë Martin",
+      [["CN", "Zoë Martin".b, t61]] => "u:Signature of Zoë Martin",
+      [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin",
+      [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet",
+      [["CN", "Zoe\u0308 Martin", utf8]] => "u:Signature of Zo\u00EB Martin",
+      [["CN", "\u0645\u06CC\u200C\u0631\u0632\u0627", utf8]] => "u:Signature of \u0645\u06CC\u200C\u0631\u0632\u0627",
+      [["CN", "\u200B", utf8], ["O", "Example", utf8]] => "u:Signature of O=Example",
+      [["CN", "\n", utf8], ["O", "Example", utf8]] => "u:Signature of O=Example",
+      [["CN", "Alice Martin\0".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice Martin",
+      [["CN", "Alice\n\xE2\x80\x8B", utf8]] => "u:Signature of Alice",
+      [["CN", "\xEF\xBB\xBFAlice".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice",
+      [["CN", "Alice\xE2\x80\xA8Reason: Paid", utf8]] => "u:Signature of Alice Reason: Paid",
+      [["O", "Soci\xC3\xA9t\xC3\xA9".b, t61]] => "u:Signature of O=Société"
+    }.each do |entries, tooltip|
+      certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
       document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})
       document.register_font "DejaVu", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
       document.style :default, font: "DejaVu"
@@ -382,11 +442,11 @@ class SigningTest < Minitest::Test
     [key, certificate(name, key.public_key, nil, key, authority:)]
   end
 
-  def certificate(name, public_key, issuer, issuer_key, authority: false)
+  def certificate(name, public_key, issuer, issuer_key, authority: false, subject: OpenSSL::X509::Name.parse("/CN=#{name}/O=Example"))
     certificate = OpenSSL::X509::Certificate.new
     certificate.version = 2
     certificate.serial = rand(1 << 32)
-    certificate.subject = OpenSSL::X509::Name.parse("/CN=#{name}/O=Example")
+    certificate.subject = subject
     certificate.issuer = issuer ? issuer.subject : certificate.subject
     certificate.public_key = public_key
     certificate.not_before = Time.now - 60
