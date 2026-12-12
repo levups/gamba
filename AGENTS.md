@@ -19,6 +19,7 @@ LAYOUT_FUZZ_SEED=42 LAYOUT_FUZZ_CASES=1000 bundle exec ruby -Itest test/layout_f
 bundle exec rubocop
 bundle exec rake bench                                          # Prawn against Gamba, and Gamba tagged, writes docs/benchmarks.json
 bundle exec rake bench:combine                                  # Gamba.combine merging 500 labels, without JIT and with YJIT
+bundle exec ruby [--yjit] bench/stream.rb [PAGES...]            # peak memory of a long report, to_s against write
 bundle exec rake docs:reference                                 # docs/reference.html from script/reference.yml and the code
 ```
 

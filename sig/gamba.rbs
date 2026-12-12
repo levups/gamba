@@ -19,7 +19,7 @@ module Gamba
   def self.combine: (untyped sources, ?page_size: untyped, ?orientation: untyped) -> untyped
   def self.document: (**untyped options) -> untyped
   def self.eager_load!: () -> untyped
-  def self.fill: (untyped pdf, ?untyped values, ?flatten: untyped, **untyped named) -> untyped
+  def self.fill: (untyped pdf, ?untyped values, ?flatten: untyped, ?font: untyped, **untyped named) -> untyped
   def self.last_resort_font: () -> untyped
   def self.last_resort_font=: (untyped file) -> untyped
   def self.page_count: (untyped pdf) -> untyped
@@ -122,7 +122,7 @@ class Prawn::Document
   def cell: (?untyped options) -> untyped
   def character_spacing: (?untyped amount) ?{ (*untyped) -> untyped } -> untyped
   def check_box: (untyped name, at: untyped, ?size: untyped, ?checked: untyped, ?tooltip: untyped) -> untyped
-  def choice_field: (untyped name, at: untyped, width: untyped, height: untyped, options: untyped, ?value: untyped, ?size: untyped, ?list: untyped, ?tooltip: untyped) -> untyped
+  def choice_field: (untyped name, at: untyped, width: untyped, height: untyped, options: untyped, ?value: untyped, ?size: untyped, ?list: untyped, ?tooltip: untyped, ?font: untyped) -> untyped
   def circle: (untyped center, untyped radius) -> untyped
   def close_and_stroke: () -> untyped
   def close_path: () -> untyped
@@ -310,7 +310,7 @@ class Prawn::Document
   def text_box: (untyped string, ?untyped options) -> untyped
   def text_direction: (?untyped direction) -> untyped
   def text_direction=: (?untyped direction) -> untyped
-  def text_field: (untyped name, at: untyped, width: untyped, height: untyped, ?value: untyped, ?size: untyped, ?multiline: untyped, ?password: untyped, ?comb: untyped, ?max_length: untyped, ?tooltip: untyped) -> untyped
+  def text_field: (untyped name, at: untyped, width: untyped, height: untyped, ?value: untyped, ?size: untyped, ?multiline: untyped, ?password: untyped, ?comb: untyped, ?max_length: untyped, ?tooltip: untyped, ?font: untyped) -> untyped
   def text_formatter: () -> untyped
   def text_formatter=: (untyped) -> untyped
   def text_rendering_mode: (?untyped mode) ?{ (*untyped) -> untyped } -> untyped

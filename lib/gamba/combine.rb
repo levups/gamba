@@ -75,7 +75,8 @@ module Gamba
       finish_structure(root) if @structure
       finish_pdf_ua(root, info) if @pdf_ua_title
       finish_catalog(root)
-      PDF::Core::Writer.call(objects: reachable_objects(root, info), root:, info:, version:)
+      finish_info(info)
+      PDF::Core::Writer.call(objects: reachable_objects(root, info), root:, info:, version:, identified: identified?)
     ensure
       @io_uses = @bytes_by_io = nil
     end
@@ -84,6 +85,15 @@ module Gamba
 
     # What a subclass adds to the catalog once the pages are copied.
     def finish_catalog(_root)
+    end
+
+    # What a subclass puts in the information dictionary instead of Gamba's: a filled form keeps its source's.
+    def finish_info(_info)
+    end
+
+    # Whether the file gets an /ID in its trailer, which PDF/A asks for: one a subclass keeps PDF/A writes it.
+    def identified?
+      false
     end
 
     # The objects the catalog and the information dictionary lead to, numbered anew. What was copied for pages left
@@ -548,14 +558,76 @@ module Gamba
       resources = @copier.copy(form[:DR])
       @copier.finish
       kept = copies.flat_map { Array(value_of(_1.data[:Annots])) }.to_h { [_1, true] }.compare_by_identity
-      @form ||= {fields: [], names: {}, resources:, appearance: form[:DA], need_appearances: false}
+      source_appearance = reader.resolve(form[:DA])
+      source_appearance = nil unless source_appearance.is_a?(String)
+      if @form
+        renamed = merge_resources(resources)
+        appearance = source_appearance unless source_appearance == @form[:appearance] && renamed.empty?
+      else
+        @form = {fields: [], names: {}, resources:, appearance: source_appearance, need_appearances: false}
+        renamed = {}
+      end
       @form[:need_appearances] ||= form[:NeedAppearances] == true
       fields.each do |field|
         next unless keep_field?(field, kept, 0)
 
+        adopt_appearance(field, appearance, renamed, 0) if appearance || !renamed.empty?
         rename_field(field)
         @form[:fields] << field
       end
+    end
+
+    # A later source's form resources added to the combined form's: a font named like another of an earlier source
+    # takes a name of its own, returned by its old one, which its fields' default appearances are rewritten to.
+    def merge_resources(resources)
+      source = value_of(resources)
+      return {} unless source.is_a?(Hash)
+
+      target = value_of(@form[:resources])
+      unless target.is_a?(Hash)
+        @form[:resources] = resources
+        return {}
+      end
+
+      source.each { |key, value| target[key] = value unless key == :Font || target.key?(key) }
+      fonts = value_of(source[:Font])
+      return {} unless fonts.is_a?(Hash)
+
+      combined = value_of(target[:Font])
+      unless combined.is_a?(Hash)
+        target[:Font] = source[:Font]
+        return {}
+      end
+
+      fonts.each_with_object({}) do |(name, font), renamed|
+        existing = combined[name]
+        next combined[name] = font if existing.nil?
+        next if existing.equal?(font) || existing == font
+
+        index = 1
+        index += 1 while combined.key?(:"#{name}_#{index}") || fonts.key?(:"#{name}_#{index}")
+        combined[:"#{name}_#{index}"] = font
+        renamed[name.to_s.b] = "#{name}_#{index}"
+      end
+    end
+
+    # A field's default appearances, its own and its widgets', naming the fonts renamed by their new names; one that
+    # leans on its source form's default appearance takes it, when the combined form's differs.
+    def adopt_appearance(field, appearance, renamed, depth)
+      data = value_of(field)
+      return unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+
+      own = value_of(data[:DA])
+      own = (appearance if depth.zero?) unless own.is_a?(String)
+      data[:DA] = PDF::Core::ByteString.new(own.to_s.b.gsub(%r{/([^\s/\[\]()<>{}%]+)(?=\s+[-+]?[\d.]+\s+Tf)}n) { renamed_font(Regexp.last_match(0), renamed) }) if own
+      Array(value_of(data[:Kids])).each { adopt_appearance(_1, nil, renamed, depth + 1) }
+    end
+
+    # A font operand of a default appearance, by its new name when merge_resources renamed it: compared as it reads,
+    # its #xx escapes decoded, and written escaped.
+    def renamed_font(operand, renamed)
+      name = operand.byteslice(1..).gsub(/#(\h\h)/n) { Regexp.last_match(1).hex.chr }
+      renamed.key?(name) ? PDF::Core.escape_name(renamed[name]) : operand
     end
 
     # A field stays if one of its widgets does, its other kids going, and its triggers' actions as
