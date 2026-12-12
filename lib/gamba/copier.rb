@@ -47,15 +47,15 @@ module Gamba
           identifier = content_identifier(value.number)
           identifier ? (@shared[identifier] ||= pending_copy(value.number)) : pending_copy(value.number)
         end
-      when Hash then copy_hash(value)
-      when Array then value.map { copy(_1) }
+      when Hash, Array then copy_container(value)
       else value
       end
     end
 
-    # Whether the copied dictionary's key was a link to an object left out, rather than null in the source.
-    def led_nowhere?(dictionary, key)
-      @led_nowhere_keys&.[](dictionary)&.include?(key) || false
+    # Whether the copied dictionary's key, or array's index, was a link to an object left out rather than null in the
+    # source.
+    def led_nowhere?(container, key)
+      @led_nowhere_keys&.[](container)&.include?(key) || false
     end
 
     def finish
@@ -76,12 +76,13 @@ module Gamba
 
     private
 
-    # Keys linking to an object left out are noted only for a dictionary that had one, as rare as pages left out.
-    def copy_hash(value)
+    # The keys or indices linking to an object left out are noted only for a dictionary or an array that had one, as
+    # rare as pages left out.
+    def copy_container(value)
       outer, @led_nowhere = @led_nowhere, false
-      copied = value.transform_values { copy(_1) }
+      copied = value.is_a?(Hash) ? value.transform_values { copy(_1) } : value.map { copy(_1) }
       if @led_nowhere
-        keys = value.filter_map { |key, entry| key if entry.is_a?(PDF::Core::Reader::Ref) && copied[key].nil? }
+        keys = (value.is_a?(Hash) ? value.each_key : value.each_index).select { value[_1].is_a?(PDF::Core::Reader::Ref) && copied[_1].nil? }
         (@led_nowhere_keys ||= {}.compare_by_identity)[copied] = keys unless keys.empty?
       end
       @led_nowhere = outer

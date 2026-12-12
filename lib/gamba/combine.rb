@@ -295,13 +295,14 @@ module Gamba
 
     # Whether an element keeps content on the pages copied: its marked content and objects on pages left out go, then
     # the elements left empty. An element on a page left out, its own or else its parent's, keeps what it holds on pages
-    # kept; one that loses content loses the text standing for all of it too.
+    # kept; one that loses content loses the text standing for all of it too. A page the source names as null is its
+    # parent's.
     # Returns whether it keeps anything, and whether it lost content of a page left out, beneath it too.
     def prune_structure(element, depth, parent_left_out = false)
       data = value_of(element)
       return [false, false] unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
 
-      left_out = data.key?(:Pg) ? data[:Pg].nil? : parent_left_out
+      left_out = data[:Pg].nil? ? parent_left_out || @copier.led_nowhere?(data, :Pg) : false
       # An array of kids, inline or indirect, or a single kid.
       kids = value_of(data[:K])
       kids = [data[:K]] unless kids.is_a?(Array)
@@ -314,7 +315,7 @@ module Gamba
       # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
       @pruned ||= kept.size < kids.size
       REPLACEMENT_TEXT_KEYS.each { data.delete(_1) } if lost
-      data.delete(:Pg) if left_out
+      data.delete(:Pg) if data[:Pg].nil?
       data[:K] = kept
       [!kept.empty?, lost]
     end
@@ -334,11 +335,13 @@ module Gamba
     end
 
     # Whether a marked-content or object reference sits on a page kept, its own or else its element's; one to an
-    # annotation left out leads nowhere.
+    # annotation left out leads nowhere. A null the source wrote is no link to anything left out: it stands as the key
+    # left out would.
     def kept_content?(reference, element_left_out)
-      return false if reference.key?(:Obj) && reference[:Obj].nil?
+      return false if @copier.led_nowhere?(reference, :Obj)
+      return !element_left_out if reference[:Pg].nil? && !@copier.led_nowhere?(reference, :Pg)
 
-      reference.key?(:Pg) ? !reference[:Pg].nil? : !element_left_out
+      !reference[:Pg].nil?
     end
 
     # A marked-content or object reference, as opposed to an element.
@@ -671,10 +674,12 @@ module Gamba
     def leave_out_annotations(selected, all_pages)
       kept = annotation_numbers(selected)
       left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) }
+      return if left.empty?
+
       left.each_key { @copier.leave_out(_1) }
       form = @reader.resolve(@reader.catalog[:AcroForm])
       visited = {}
-      Array(@reader.resolve(form[:Fields])).each { leave_out_unless_kept(_1, kept, left, 0, visited) } if form.is_a?(Hash)
+      listed(form[:Fields]).each { leave_out_unless_kept(_1, kept, left, 0, visited) } if form.is_a?(Hash)
     end
 
     # An /Annots array the pages share is walked once.
@@ -685,19 +690,25 @@ module Gamba
         next if annotations.is_a?(PDF::Core::Reader::Ref) && walked.key?(annotations.number)
 
         walked[annotations.number] = true if annotations.is_a?(PDF::Core::Reader::Ref)
-        Array(@reader.resolve(annotations)).each { numbers[_1.number] = true if _1.is_a?(PDF::Core::Reader::Ref) }
+        listed(annotations).each { numbers[_1.number] = true if _1.is_a?(PDF::Core::Reader::Ref) }
       end
     end
 
-    # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays. Each field
-    # is walked once, however many parents list it.
+    # What an array of the source lists, or the one entry given without an array.
+    def listed(value)
+      entries = @reader.resolve(value)
+      entries.is_a?(Array) ? entries : [value].compact
+    end
+
+    # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays. A field
+    # out of reach, inline or too deep, stays. Each field is walked once, however many parents list it.
     def leave_out_unless_kept(reference, kept, left, depth, visited)
-      return false unless reference.is_a?(PDF::Core::Reader::Ref) && depth < MAX_NAME_TREE_DEPTH
+      return true unless reference.is_a?(PDF::Core::Reader::Ref) && depth < MAX_NAME_TREE_DEPTH
       return visited[reference.number] if visited.key?(reference.number)
 
       visited[reference.number] = false
       field = @reader.resolve(reference)
-      kids = field.is_a?(Hash) ? Array(@reader.resolve(field[:Kids])) : []
+      kids = field.is_a?(Hash) ? listed(field[:Kids]) : []
       found = kids.map { leave_out_unless_kept(_1, kept, left, depth + 1, visited) }.any? || kept.key?(reference.number)
       found ||= kids.empty? && !left.key?(reference.number)
       @copier.leave_out(reference.number) unless found
@@ -809,20 +820,21 @@ module Gamba
       key = FIELD_ACTION_TARGETS[type.respond_to?(:value) ? type.value : type.to_s]
       return true unless key && dictionary.key?(key)
 
+      # Only targets linking to a field left out go: a null the source wrote names none, as the key left out would.
       targets = dictionary[key]
-      # Fields is an array (§12.7.5.2): null there names none, as the key left out would, and stays. A field named
-      # without an array, left out, is one named no longer.
-      return true if key == :Fields && targets.nil? && !@copier.led_nowhere?(dictionary, :Fields)
-
       targets = targets.data if targets.is_a?(PDF::Core::Reference) && targets.data.is_a?(Array)
-      targets = [targets] unless targets.is_a?(Array)
-      return true if targets.empty?
+      lost = if targets.is_a?(Array)
+        targets.each_index.select { @copier.led_nowhere?(targets, _1) }
+      else
+        @copier.led_nowhere?(dictionary, key) ? [0] : []
+      end
+      return true if lost.empty?
 
-      kept = targets.compact
+      kept = targets.is_a?(Array) ? targets.reject.with_index { |_, index| lost.include?(index) } : []
       flags = value_of(dictionary[:Flags])
-      return false if kept.empty? && !(key == :Fields && flags.is_a?(Integer) && flags.odd?)
+      return false if kept.compact.empty? && !(key == :Fields && flags.is_a?(Integer) && flags.odd?)
 
-      dictionary[key] = kept unless kept.size == targets.size
+      dictionary[key] = kept
       true
     end
 

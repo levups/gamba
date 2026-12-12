@@ -640,6 +640,51 @@ d) Tj"
     assert_nil objects.value(objects.value(objects.pages.first)["/Annots"].last)["/A"]
   end
 
+  # A field naming its one kid without an array keeps it, and the kid its parent.
+  def test_a_field_naming_its_one_kid_without_array_stays
+    source = Prawn::Document.new do
+      text_field "alice_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      field = ref!(FT: :Tx, T: PDF::Core::LiteralString.new("solo"), Kids: widget)
+      widget.data[:Parent] = field
+      acro_form[:Fields].map! { _1.equal?(widget) ? field : _1 }
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+    end.render
+
+    [nil, [1]].each do |pages|
+      objects = PdfObjects.new(Gamba.combine([{pdf: source, pages:}]))
+      widget = objects.value(objects.value(objects.pages.first)["/Annots"].last)
+
+      assert_equal "u:solo", objects.value(widget["/Parent"])["/T"]
+    end
+  end
+
+  # Nulls the source wrote stand for nothing left out: an object reference naming none takes no text of its elements,
+  # and a submission naming only nulls stays.
+  def test_nulls_of_the_source_are_nothing_left_out
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      add_content "/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (alice) Tj ET EMC"
+      page = state.page.dictionary
+      link_annotation([0, 0, 50, 50], A: {S: :SubmitForm, F: literal.call("https://example.com/submit"), Fields: [nil]})
+      root = ref!(Type: :StructTreeRoot)
+      section = ref!(Type: :StructElem, S: :Sect, P: root, T: literal.call("Chapter one"), Alt: literal.call("chapter alt"))
+      link = ref!(Type: :StructElem, S: :Link, P: section, Pg: page, K: [{Type: :OBJR, Obj: nil}, 0])
+      section.data[:K] = [link]
+      root.data.update(K: [section], ParentTree: ref!(Nums: [0, [link]]), ParentTreeNextKey: 1)
+      page.data[:StructParents] = 0
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+      start_new_page
+    end.render
+
+    [nil, [1]].each do |pages|
+      written = qpdf(Gamba.combine([{pdf: source, pages:}]), %w[--qdf --object-streams=disable])
+
+      ["Chapter one", "chapter alt", "/SubmitForm"].each { assert_includes written, _1 }
+    end
+  end
+
   def test_unknown_options_are_refused
     alice = document("alice")
 
