@@ -35,6 +35,14 @@ module Oracle
     manual_chapters + table_manual_examples + sample_svgs + Dir[File.join(EXAMPLES_DIRECTORY, "*.rb")].sort
   end
 
+  # The file holding an example: one of ours, or the chapter of Prawn's manual numbering it.
+  def self.example_file(name)
+    ours = File.join(EXAMPLES_DIRECTORY, "#{name}.rb")
+    return ours if File.exist?(ours)
+
+    manual_chapters.find { name.start_with?("#{_1.delete_prefix("#{MANUAL_DIRECTORY}/").delete_suffix(".rb").tr("/", "-")}-") }
+  end
+
   def self.sample_svgs
     Dir[File.join(ROOT, "corpus/cache/prawn-svg/spec/sample_svg/*.svg")].sort
   end
@@ -42,6 +50,12 @@ module Oracle
   # prawn-table's manual, without its table of contents.
   def self.table_manual_examples
     Dir[File.join(ROOT, "corpus/cache/prawn-table/manual/table/*.rb")].sort.select { File.read(_1).include?("Example.generate(filename)") }
+  end
+
+  # Prawn with prawn_switches of test/divergences.yml, going past the crash Gamba fixes on blocks still open at a page
+  # break too: a switch can move such a block onto another page, where Prawn would raise and Gamba draws on.
+  def self.render_switched_prawn(paths, directory, switches)
+    render("prawn", paths, directory, {"ORACLE_PAST_GRAPHIC_STATE_CRASH" => "1", **switches})
   end
 
   def self.render(engine, paths, directory, environment = {})
@@ -80,9 +94,10 @@ module Oracle
     [invalidity(pdf)].compact.map { "invalid PDF: #{_1}" }
   end
 
-  # Whether Prawn, rendered with a prawn_switch of test/divergences.yml, went where the switch changes what it draws.
-  def self.switched?(rendering, name)
-    File.exist?(File.join(rendering.directory, "#{name}.switched"))
+  # Whether Prawn, rendered with prawn_switches of test/divergences.yml, went where one changes what it draws, or
+  # where the one named does.
+  def self.switched?(rendering, name, switch = nil)
+    File.exist?(File.join(rendering.directory, switch ? "#{name}.switched-#{switch}" : "#{name}.switched"))
   end
 
   def self.error_class(rendering, name)

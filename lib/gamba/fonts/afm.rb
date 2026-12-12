@@ -77,6 +77,8 @@ module Gamba
         def normalize_encoding(text)
           text.encode(::Encoding::Windows_1252)
         rescue ::Encoding::InvalidByteSequenceError, ::Encoding::UndefinedConversionError => error
+          raise Errors.invalid_text(text) unless text.valid_encoding?
+
           character = error.respond_to?(:error_char) ? error.error_char : nil
           named = " #{character.inspect} (U+#{format("%04X", character.ord)}) is not one of them." if character&.valid_encoding?
           raise Errors::IncompatibleStringEncoding,

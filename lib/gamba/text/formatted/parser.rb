@@ -28,6 +28,8 @@ module Gamba
           SUFFIX_BY_STYLE = PREFIX_BY_STYLE.transform_values { _1.sub("<", "</") }.freeze
 
           def self.format(string, *_arguments)
+            raise Errors.invalid_text(string) unless string.valid_encoding?
+
             array_from_tokens(tokens(string.gsub(%r{<br\s*/?>}, "\n")))
           end
 
@@ -82,6 +84,8 @@ module Gamba
             paragraph = []
             previous_string = "\n"
             array.each do |hash|
+              raise Errors.invalid_text(hash[:text]) unless hash[:text].valid_encoding?
+
               hash[:text].scan(/[^\n]+|\n/).each do |string|
                 if string == "\n"
                   paragraph << hash.merge(text: "\n") if previous_string == "\n"

@@ -31,6 +31,8 @@ class Gamba::Document
   def abandon: () -> untyped
   def barcode: (untyped data, **untyped options) -> untyped
   def canvas: () -> untyped
+  def check_box: (untyped name, **untyped options) -> untyped
+  def choice_field: (untyped name, options: untyped, **untyped settings) -> untyped
   def close: () -> untyped
   def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
@@ -46,15 +48,17 @@ class Gamba::Document
   def pdf_page: (untyped source, ?page: untyped, **untyped options) -> untyped
   def prawn: () -> untyped
   def qr_code: (untyped text, ?level: untyped, **untyped options) -> untyped
+  def radio_button: (untyped name, value: untyped, **untyped options) -> untyped
   def register_font: (untyped family, normal: untyped, ?bold: untyped, ?italic: untyped, ?bold_italic: untyped, ?features: untyped) -> untyped
   def row: (**untyped options) -> untyped
-  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
+  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped, ?tooltip: untyped) -> untyped
   def spot_color: (untyped name, ?cmyk: untyped, ?rgb: untyped, ?tint: untyped) -> untyped
   def stack: (**untyped options) -> untyped
   def style: (untyped name, **untyped attributes) -> untyped
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
   def text: (untyped content, ?style: untyped, **untyped attributes) -> untyped
+  def text_field: (untyped name, **untyped options) -> untyped
   def text_width: (untyped content, ?style: untyped, **untyped attributes) -> untyped
   def to_s: () -> untyped
   def write: (untyped destination) -> untyped
@@ -85,6 +89,8 @@ end
 
 class Gamba::Layout::Container < ::Gamba::Layout::Node
   def barcode: (untyped data, **untyped options) -> untyped
+  def check_box: (untyped name, **untyped options) -> untyped
+  def choice_field: (untyped name, options: untyped, **untyped settings) -> untyped
   def columns: (count: untyped, **untyped options) -> untyped
   def data_matrix: (untyped data, **untyped options) -> untyped
   def draw: (untyped component) -> untyped
@@ -92,11 +98,13 @@ class Gamba::Layout::Container < ::Gamba::Layout::Node
   def image: (untyped source, **untyped options) -> untyped
   def pdf_page: (untyped source, ?page: untyped, **untyped options) -> untyped
   def qr_code: (untyped text, ?level: untyped, **untyped options) -> untyped
+  def radio_button: (untyped name, value: untyped, **untyped options) -> untyped
   def row: (**untyped options) -> untyped
   def stack: (**untyped options) -> untyped
   def svg: (untyped source, **untyped options) -> untyped
   def table: (untyped rows, **untyped options) ?{ (*untyped) -> untyped } -> untyped
   def text: (untyped content, ?style: untyped, ?width: untyped, ?grow: untyped, **untyped attributes) -> untyped
+  def text_field: (untyped name, **untyped options) -> untyped
 end
 
 class Prawn::Document
@@ -115,8 +123,8 @@ class Prawn::Document
   def cap_style=: (?untyped style) -> untyped
   def cell: (?untyped options) -> untyped
   def character_spacing: (?untyped amount) ?{ (*untyped) -> untyped } -> untyped
-  def check_box: (untyped name, at: untyped, ?size: untyped, ?checked: untyped) -> untyped
-  def choice_field: (untyped name, at: untyped, width: untyped, height: untyped, options: untyped, ?value: untyped, ?size: untyped, ?list: untyped) -> untyped
+  def check_box: (untyped name, at: untyped, ?size: untyped, ?checked: untyped, ?tooltip: untyped) -> untyped
+  def choice_field: (untyped name, at: untyped, width: untyped, height: untyped, options: untyped, ?value: untyped, ?size: untyped, ?list: untyped, ?tooltip: untyped) -> untyped
   def circle: (untyped center, untyped radius) -> untyped
   def close_and_stroke: () -> untyped
   def close_path: () -> untyped
@@ -202,7 +210,7 @@ class Prawn::Document
   def forget_text_rendering_mode!: () -> untyped
   def formatted_text: (untyped array, ?untyped options) -> untyped
   def formatted_text_box: (untyped array, ?untyped options) -> untyped
-  def gamba: () -> untyped
+  def gamba: (?debug: untyped) -> untyped
   def go_to_page: (untyped page_number) -> untyped
   def graphic_state: () -> untyped
   def grid: (*untyped args) -> untyped
@@ -245,7 +253,7 @@ class Prawn::Document
   def page_number=: (untyped) -> untyped
   def polygon: (*untyped points) -> untyped
   def process_text_options: (untyped options) -> untyped
-  def radio_buttons: (untyped name, buttons: untyped, ?size: untyped, ?selected: untyped) -> untyped
+  def radio_buttons: (untyped name, buttons: untyped, ?size: untyped, ?selected: untyped, ?tooltip: untyped) -> untyped
   def rectangle: (untyped point, untyped width, untyped height) -> untyped
   def ref: (untyped data) -> untyped
   def ref!: (untyped data) -> untyped
@@ -267,7 +275,7 @@ class Prawn::Document
   def save_transformation_stack: () -> untyped
   def scale: (untyped factor, ?untyped options) ?{ (*untyped) -> untyped } -> untyped
   def set_font: (untyped font, ?untyped size) -> untyped
-  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped) -> untyped
+  def sign: (certificate: untyped, ?key: untyped, ?signer: untyped, ?chain: untyped, ?timestamp: untyped, ?reason: untyped, ?location: untyped, ?contact: untyped, ?signed_at: untyped, ?appearance: untyped, ?tooltip: untyped) -> untyped
   def skip_encoding: () -> untyped
   def soft_mask: () ?{ (*untyped) -> untyped } -> untyped
   def span: (untyped width, ?untyped options) -> untyped
@@ -304,7 +312,7 @@ class Prawn::Document
   def text_box: (untyped string, ?untyped options) -> untyped
   def text_direction: (?untyped direction) -> untyped
   def text_direction=: (?untyped direction) -> untyped
-  def text_field: (untyped name, at: untyped, width: untyped, height: untyped, ?value: untyped, ?size: untyped, ?multiline: untyped, ?password: untyped, ?comb: untyped, ?max_length: untyped) -> untyped
+  def text_field: (untyped name, at: untyped, width: untyped, height: untyped, ?value: untyped, ?size: untyped, ?multiline: untyped, ?password: untyped, ?comb: untyped, ?max_length: untyped, ?tooltip: untyped) -> untyped
   def text_formatter: () -> untyped
   def text_formatter=: (untyped) -> untyped
   def text_rendering_mode: (?untyped mode) ?{ (*untyped) -> untyped } -> untyped

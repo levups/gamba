@@ -16,7 +16,7 @@ class StreamingTest < Minitest::Test
   FONT = File.join(DATA, "fonts/DejaVuSans.ttf")
   BOLD_FONT = File.join(DATA, "fonts/DejaVuSans-Bold.ttf")
 
-  # An IO that keeps what it is given, and when.
+  # A stream that appends what it is given, as a Rack 3 stream does, and keeps it, and when.
   class Recorder
     attr_reader :pieces
 
@@ -27,6 +27,11 @@ class StreamingTest < Minitest::Test
     def write(bytes)
       @pieces << bytes.b
       bytes.bytesize
+    end
+
+    def <<(bytes)
+      write(bytes)
+      self
     end
 
     def bytes
@@ -133,6 +138,21 @@ class StreamingTest < Minitest::Test
     assert_includes refusal(to: StringIO.new) { _1.prawn.number_pages("<page>", at: [0, 0]) }, "number_pages cannot be used"
     assert_includes refusal(to: StringIO.new) { _1.to_s }, "render cannot be used"
     assert_includes refusal(to: StringIO.new) { _1.write(StringIO.new) }, "write cannot be used"
+    assert_includes refusal { Gamba.document(to: StringIO.new, debug: true) }, "debug: true draws over every page"
+  end
+
+  # The many pieces go only where they are appended: an object answering write alone, which may keep only the last
+  # one, is refused, as a file name it does not give.
+  def test_to_takes_what_appends_the_pieces
+    store = Struct.new(:blob) { def write(bytes) = (self.blob = bytes).bytesize }.new
+
+    assert_includes refusal { Gamba.document(to: store) }, "to: takes a file name or an IO, anything that appends"
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "hello.pdf")
+      Gamba.document(to: Pathname(path)) { _1.text "Hello" }
+
+      assert_equal Gamba.document { _1.text "Hello" }.to_s, File.binread(path)
+    end
   end
 
   def test_a_written_page_cannot_be_drawn_on_again

@@ -4,6 +4,7 @@ require_relative "layout"
 require_relative "table"
 require_relative "band"
 require_relative "canvas"
+require_relative "debug_overlay"
 
 module Gamba
   # Gamba's own API, over a Prawn::Document that stays reachable through #prawn. Blocks receive this object,
@@ -13,19 +14,27 @@ module Gamba
 
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
-      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts to
+      pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts debug
+      output_intent image_profiles to
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
     DEFAULT_FONT_FEATURES = %i[liga kern].freeze
+    FONT_FACE_OPTIONS = %i[file variations instance].freeze
+    # Images keep the colours their ICC profile gives them, as browsers show them; image_profiles: false paints
+    # their values as device colour, as Prawn does.
+    DEFAULT_PRAWN_OPTIONS = {image_profiles: true}.freeze
 
     def initialize(prawn = nil, **options)
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
+      debug = options.delete(:debug)
       destination = options.delete(:to)
       raise ArgumentError, "to: is given to Gamba.document, not to a document of Prawn's code" if prawn && destination
+      raise ArgumentError, "debug: true draws over every page at the end, and to: writes each page as the next one starts: give one of them" if debug && destination
 
-      @prawn = prawn || Prawn::Document.new(options)
+      @prawn = prawn || Prawn::Document.new(DEFAULT_PRAWN_OPTIONS.merge(options))
+      Layout::DebugOverlay.attach(@prawn, debug)
       @prawn.__send__(:stream_to, destination) if destination
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
@@ -58,9 +67,11 @@ module Gamba
       self
     end
 
+    # Each face is a file, or a hash of a variable font's file and its position: {file:, variations: {wght: 700}}
+    # or {file:, instance: "Bold"}.
     def register_font(family, normal:, bold: nil, italic: nil, bold_italic: nil, features: DEFAULT_FONT_FEATURES)
-      files = {normal:, bold:, italic:, bold_italic:}.compact
-      prawn.font_families[family] = files.transform_values { |file| {file:, features:} }
+      faces = {normal:, bold:, italic:, bold_italic:}.compact
+      prawn.font_families[family] = faces.transform_values { |face| font_face(face, features) }
       self
     end
 
@@ -121,14 +132,16 @@ module Gamba
     end
 
     # Signs the document when it is written: see Gamba::Signing#sign.
-    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil)
-      @prawn.sign(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:, appearance:)
+    def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil, tooltip: nil)
+      @prawn.sign(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:, appearance:, tooltip:)
       self
     end
 
     def to_s
       prawn.render
     end
+    # Patched by a subclass or a plugin, to_s is what write writes.
+    TO_S = instance_method(:to_s)
 
     # Writes what is left of a document given to: (Gamba.document(to:) does it after its block): the last page,
     # the fonts, the page tree and the outline. A file name gets its file only then.
@@ -154,14 +167,35 @@ module Gamba
       self
     end
 
-    # Writes the file to an IO, anything answering write (a File, a socket, a Rack stream), or a file name, in pieces:
-    # each stream goes out once compressed, and the file is never held whole in memory.
+    # Writes the file to an IO (a Tempfile, a delegator answering to_io), anything else that appends, answering write
+    # and << but not to_path (a socket, a Rack 3 stream, a StringIO), or a file name (a String, a Pathname, an upload
+    # answering to_path but not write), in pieces: each stream goes out once compressed, and the file is never held
+    # whole in memory. Any other object answering write, which may keep only what it was last given or upload it, gets
+    # the whole file in one write, as before.
     def write(destination)
-      prawn.__send__(:render_to, destination)
+      # A patched to_s, or a Prawn::View or a delegator, which forward public methods only: the whole file, as before.
+      if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !(Gamba::Prawn::Document === prawn) # rubocop:disable Style/CaseEquality -- a forwarder may answer is_a? for its document
+        destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
+      elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:<<) && !destination.respond_to?(:to_path)))
+        prawn.__send__(:gamba_render_to, destination)
+      elsif !destination.respond_to?(:write) || (defined?(::Pathname) && destination.is_a?(::Pathname))
+        prawn.__send__(:gamba_render_to_file, destination)
+      else
+        destination.write(to_s)
+      end
       self
     end
 
     private
+
+    def font_face(face, features)
+      return {file: face, features:} unless face.is_a?(Hash)
+
+      Layout::Styles.check_options(face, FONT_FACE_OPTIONS)
+      raise ArgumentError, "a face given as a hash names its font with file:, such as {file: \"Inter.ttf\", variations: {wght: 700}}" unless face[:file]
+
+      face.merge(features:)
+    end
 
     def declare_band(name, gap, block)
       raise ArgumentError, "the #{name} takes a block, which receives a stack and the page" unless block

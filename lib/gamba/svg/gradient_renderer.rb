@@ -21,7 +21,7 @@ module Gamba
       end
 
       @stop_offsets, @color_stops, @opacity_stops = process_stop_arguments(stops)
-      @gradient_matrix = matrix ? load_matrix(matrix) : Matrix.identity(3)
+      @gradient_matrix = matrix ? load_matrix(matrix) : Prawn::SVG::Matrix3.identity
       @wrap = wrap
     end
 
@@ -211,16 +211,13 @@ module Gamba
     def current_pdf_translation
       @current_pdf_translation ||= begin
         bounds_x, bounds_y = prawn.bounds.anchor
-        Matrix[[1, 0, bounds_x], [0, 1, bounds_y], [0, 0, 1]]
+        Prawn::SVG::Matrix3.new(1, 0, bounds_x, 0, 1, bounds_y, 0, 0, 1)
       end
     end
 
     def bounding_box_corners(matrix)
-      if bounding_box
-        transformed_corners(gradient_matrix.inverse, *bounding_box)
-      else
-        transformed_corners(matrix.inverse, *prawn_bounding_box)
-      end
+      inverse, box = bounding_box ? [gradient_matrix.inverse, bounding_box] : [matrix.inverse, prawn_bounding_box]
+      transformed_corners(inverse, *box) if inverse
     end
 
     def prawn_bounding_box
@@ -229,10 +226,10 @@ module Gamba
 
     def transformed_corners(matrix, left, top, right, bottom)
       [
-        matrix * Vector[left, top, 1.0],
-        matrix * Vector[left, bottom, 1.0],
-        matrix * Vector[right, top, 1.0],
-        matrix * Vector[right, bottom, 1.0]
+        matrix.apply(left, top, 1.0),
+        matrix.apply(left, bottom, 1.0),
+        matrix.apply(right, top, 1.0),
+        matrix.apply(right, bottom, 1.0)
       ]
     end
 
@@ -241,12 +238,15 @@ module Gamba
 
       return [1, 0, matrix] if wrap == :pad
 
-      from = Vector[from[0], from[1], 1.0]
-      to = Vector[to[0], to[1], 1.0]
+      from = [from[0], from[1], 1.0]
+      to = [to[0], to[1], 1.0]
 
       # Transform the bounding box into gradient space where lines are straight
       # and circles are round.
       box_corners = bounding_box_corners(matrix)
+      # Gamba: prawn-svg raised Matrix's ErrNotRegular here. A flattened gradient has no area to repeat across: it
+      # paints as a padded one does, which leaves nothing on the page.
+      return [1, 0, matrix] unless box_corners
 
       repeat_count, repeat_offset, delta = if shading_type == 2 # Linear
         project_bounding_box_for_linear(from, to, box_corners)
@@ -265,7 +265,7 @@ module Gamba
     end
 
     def project_bounding_box_for_linear(from, to, box_corners)
-      ab = to - from
+      ab = subtract(to, from)
 
       # Project each corner of the bounding box onto the line made by the
       # gradient. The formula for projecting a point C onto a line formed from
@@ -279,8 +279,8 @@ module Gamba
       # We don't actually need the final point P, we only need the parameter "t",
       # so that we know how many times to repeat the gradient.
       t_for_corners = box_corners.map do |corner|
-        ac = corner - from
-        ab.dot(ac) / ab.dot(ab)
+        ac = subtract(corner, from)
+        dot(ab, ac) / dot(ab, ab)
       end
 
       t_min, t_max = t_for_corners.minmax
@@ -288,7 +288,7 @@ module Gamba
       repeat_count = (t_max - t_min).ceil + 1
 
       shift_count = t_min.floor
-      delta = ab * shift_count
+      delta = ab.map { _1 * shift_count }
       repeat_offset = shift_count % 2
 
       [repeat_count, repeat_offset, delta]
@@ -308,8 +308,8 @@ module Gamba
       #
       # Do this for all 4 corners and pick the biggest number to repeat.
       t = box_corners.reduce(1) do |max, corner|
-        cdx, cdy = *(to - from)
-        pdx, pdy = *(corner - from)
+        cdx, cdy = subtract(to, from)
+        pdx, pdy = subtract(corner, from)
         dr = r2 - r1
 
         a = cdx.abs2 + cdy.abs2 - dr.abs2
@@ -329,6 +329,15 @@ module Gamba
       repeat_offset = 0
 
       [repeat_count, repeat_offset, delta]
+    end
+
+    # The vector arithmetic of the matrix gem's Vector, on three-number arrays, with its order of operations.
+    def subtract(left, right)
+      [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
+    end
+
+    def dot(left, right)
+      0 + (left[0] * right[0]) + (left[1] * right[1]) + (left[2] * right[2])
     end
   end
 end

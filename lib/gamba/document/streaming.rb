@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tmpdir"
+
 module Gamba
   module Prawn
     class Document
@@ -22,13 +24,59 @@ module Gamba
           !@stream.nil?
         end
 
+        # The path a destination names, as Gamba::Document#write takes one: a String, a Pathname, or anything else
+        # answering to_path but not write; nil for anything else.
+        def self.file_name(destination)
+          return destination if destination.is_a?(String)
+          return destination.to_path if (defined?(::Pathname) && destination.is_a?(::Pathname)) || (destination.respond_to?(:to_path) && !destination.respond_to?(:write))
+
+          nil
+        end
+
+        # Whether destination takes the file in pieces, as Gamba::Document#write gives them: an IO, a wrapper answering
+        # to_io, or anything that appends, answering write and << but not to_path (a socket, a Rack 3 stream).
+        def self.appends?(destination)
+          destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:<<) && !destination.respond_to?(:to_path)))
+        end
+
+        # A new file next to path, renamed over it once complete, so that an error while writing, which may last as
+        # long as building the document does, leaves path as it was. Like File.binwrite, the file written follows a
+        # symbolic link, keeps an existing file's permissions, and a new one gets the umask's.
+        class ReplacingFile
+          attr_reader :file
+
+          def initialize(path)
+            @path = (File.symlink?(path) && File.exist?(path)) ? File.realpath(path) : path
+            @mode = File.stat(@path).mode & 0o7777 if File.file?(@path)
+            @temporary = Dir::Tmpname.create([".#{File.basename(@path)}.", ".tmp"], File.dirname(@path)) do |name|
+              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
+            end
+          end
+
+          # Renames the file over path; returns the size written.
+          def commit
+            size = file.pos
+            file.close
+            File.chmod(@mode, @temporary) if @mode
+            File.rename(@temporary, @path)
+            size
+          end
+
+          # Removes the file unless committed.
+          def discard
+            file.close unless file.closed?
+            File.delete(@temporary) if File.exist?(@temporary)
+          end
+        end
+        private_constant :ReplacingFile
+
         private
 
         Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known)
 
-        # Opens destination, a file name (see Internals.file_name) or an IO, anything answering
-        # write, and writes the header. A file name gets a new file next to it, renamed over it when the document
-        # closes (see Internals::ReplacingFile): an error leaves the previous file as it was.
+        # Opens destination, a file name or an IO, told apart as Gamba::Document#write tells them (see
+        # Streaming.file_name), and writes the header. A file name gets a new file next to it, renamed over it when the
+        # document closes (see ReplacingFile): an error leaves the previous file as it was.
         def stream_to(destination)
           refuse_streaming("a tagged PDF (pdf: :ua) writes its structure tree from every page's marked content") if tagged?
           refuse_streaming("an encrypted document hashes its whole content into its keys") if @encryption
@@ -36,10 +84,13 @@ module Gamba
           raise ArgumentError, "the document is already being written" if streaming?
           raise ArgumentError, "a document is written as it is built from its first page" if page_count > 1
 
-          path = Internals.file_name(destination)
-          raise ArgumentError, "to: takes a file name or an IO, anything answering write, such as a File, a socket or a Rack stream" unless path || destination.respond_to?(:write)
+          path = Streaming.file_name(destination)
+          unless path || Streaming.appends?(destination)
+            raise ArgumentError, "to: takes a file name or an IO, anything that appends what it is given (answering write and <<), " \
+              "such as a File, a socket or a Rack stream: #{destination.class} may keep only the last of the many pieces it would be given"
+          end
 
-          file = Internals::ReplacingFile.new(path) if path
+          file = ReplacingFile.new(path) if path
           begin
             io = file ? file.file : destination
             version = pdf_a? ? 1.7 : @version

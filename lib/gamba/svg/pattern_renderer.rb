@@ -73,11 +73,11 @@ module Gamba
       bounds_x, bounds_y = prawn.bounds.anchor
       output_height = prawn.bounds.height
 
-      Matrix[
-        [1.0, 0.0, bounds_x.to_f],
-        [0.0, -1.0, bounds_y.to_f + output_height],
-        [0.0, 0.0, 1.0]
-      ]
+      Prawn::SVG::Matrix3.new(
+        1.0, 0.0, bounds_x.to_f,
+        0.0, -1.0, bounds_y.to_f + output_height,
+        0.0, 0.0, 1.0
+      )
     end
 
     def pattern_to_svg_matrix
@@ -85,11 +85,11 @@ module Gamba
       svg_x = tile_x.to_f
       svg_y = (output_height - tile_y - tile_height).to_f
 
-      Matrix[
-        [1.0, 0.0, svg_x],
-        [0.0, -1.0, svg_y + tile_height],
-        [0.0, 0.0, 1.0]
-      ]
+      Prawn::SVG::Matrix3.new(
+        1.0, 0.0, svg_x,
+        0.0, -1.0, svg_y + tile_height,
+        0.0, 0.0, 1.0
+      )
     end
 
     # Maps pattern space to page space WITHOUT patternTransform.

@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require_relative "support/pdf_objects"
 require "gamba/prawn"
+require "timeout"
 require_relative "../bench/native_bench"
 
 # Tagged PDF, PDF/UA-1 and PDF/A-3a: a structure tree read back with qpdf, checked by veraPDF when installed
@@ -12,6 +13,8 @@ class TaggingTest < Minitest::Test
   # veraPDF's profile for each standard of the benchmarks page.
   PROFILE_BY_STANDARD = {"pdf_ua" => "ua1"}.freeze
   TAGGED = {pdf: :ua, pdf_a: :a, lang: "en", info: {Title: "Quarterly report"}}.freeze
+  # XMP claiming PDF/UA-1, and nothing else.
+  PDF_UA_DESCRIPTION = %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/>)
 
   def setup
     skip CORPUS_MISSING_MESSAGE unless File.directory?(DATA_DIRECTORY)
@@ -548,6 +551,222 @@ class TaggingTest < Minitest::Test
     assert_equal %w[/Note /Note_2 /Note], tree["/K"].map { objects.value(_1)["/S"] }
   end
 
+  def test_combined_pdf_ua_documents_pass_pdf_ua_1_titled_as_the_first
+    linked = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "carol"}))
+    linked.text [{text: "carol's page", link: "https://example.com/carol"}]
+    sources = [tagged_pages("Alice’s report & notes", 2), {pdf: tagged_pages("bob", 3), rotate: 90}, linked.to_s]
+    combined = Gamba.combine(sources)
+    reader = PdfObjects.new(combined)
+
+    assert_equal "u:Alice’s report & notes", reader.info["/Title"]
+    assert_includes reader.metadata, "<rdf:li xml:lang=\"x-default\">Alice’s report &amp; notes</rdf:li>"
+    assert_valid "ua1", combined
+    # Its headings' bookmarks would read in English.
+    assert_nil PdfObjects.new(Gamba.combine([sources.first, tagged_pages("bob", 1, lang: "fr")])).info["/Title"]
+  end
+
+  # A page moved to a new size keeps the claim: the clip around it paints nothing, so needs no tag.
+  def test_pdf_ua_documents_combined_to_a_page_size_pass_pdf_ua_1
+    combined = Gamba.combine([tagged_pages("alice", 2), tagged_pages("bob", 1)], page_size: "A4", orientation: :landscape)
+
+    assert_equal "u:alice", PdfObjects.new(combined).info["/Title"]
+    assert_valid "ua1", combined
+  end
+
+  # Pages picked prune and reorder the structure, which can break what PDF/UA asks of tables, lists and headings.
+  def test_pages_picked_or_split_stay_tagged_but_claim_nothing
+    pdf = tagged_pages("alice", 2)
+    [Gamba.combine([{pdf:, pages: [1]}]), Gamba.combine([{pdf:, pages: [2, 1]}]), *Gamba.split(pdf)].each do |part|
+      reader = PdfObjects.new(part)
+
+      assert_nil reader.info["/Title"]
+      refute_empty reader.value(reader.catalog["/StructTreeRoot"])["/K"]
+    end
+    assert_equal "u:alice", PdfObjects.new(Gamba.combine([{pdf:, pages: [1, 2]}])).info["/Title"]
+  end
+
+  def test_an_untagged_source_or_one_claiming_no_pdf_ua_leaves_the_combined_file_claiming_nothing
+    untagged_claiming = Prawn::Document.new(info: {Title: "dave"}) do |pdf|
+      pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML}, xmp_packet(PDF_UA_DESCRIPTION).b)
+      pdf.text "dave"
+    end
+    [Prawn::Document.new { text "dave" }.render, untagged_claiming.render, custom_role_pdf(:P, "dave")].each do |other|
+      catalog = PdfObjects.new(Gamba.combine([tagged_pages("alice", 1), other])).catalog
+
+      assert_equal({"/Marked" => true}, catalog["/MarkInfo"])
+      assert_nil catalog["/Metadata"]
+      assert_nil catalog["/ViewerPreferences"]
+    end
+  end
+
+  def test_a_source_claims_pdf_ua_by_its_xmp_part_in_the_pdf_ua_namespace_and_is_titled_from_its_xmp_without_one
+    titled = ->(xmp, **info) { PdfObjects.new(Gamba.combine([custom_role_pdf(:P, "alice", info:, xmp:)])).info["/Title"] }
+    dc_title = '<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li xml:lang="de">Bericht</rdf:li><rdf:li xml:lang="x-default">alice &amp; bob</rdf:li></rdf:Alt></dc:title>'
+    claims = {
+      "an element" => %(<rdf:Description rdf:about="" xmlns:ua="http://www.aiim.org/pdfua/ns/id/"><ua:part> 1 </ua:part>#{dc_title}</rdf:Description>),
+      "an attribute" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1">#{dc_title}</rdf:Description>),
+      "the document named" => %(<rdf:Description rdf:about="uuid:alice" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/><rdf:Description rdf:about="uuid:alice">#{dc_title}</rdf:Description>)
+    }
+    none = {
+      # XMP Part 1 §7.4: the descriptions of a packet all name the same resource, the document.
+      "another resource" => %(<rdf:Description rdf:about="https://example.com/bob.pdf" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/" pdfuaid:part="1"/><rdf:Description rdf:about="">#{dc_title}</rdf:Description>),
+      "a comment" => %(<!-- <pdfuaid:part>1</pdfuaid:part> --><rdf:Description rdf:about="">#{dc_title}</rdf:Description>),
+      "another namespace" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://example.com/ns/"><pdfuaid:part>1</pdfuaid:part>#{dc_title}</rdf:Description>),
+      "another part" => %(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><pdfuaid:part>2</pdfuaid:part>#{dc_title}</rdf:Description>),
+      "no XML" => "<rdf:Description <pdfuaid:part>1</pdfuaid:part>"
+    }
+
+    claims.each do |form, description|
+      assert_equal "u:alice & bob", titled.call(xmp_packet(description)), form
+      assert_equal "u:Report", titled.call(xmp_packet(description), Title: "Report"), form
+    end
+    none.each { |form, description| assert_nil titled.call(xmp_packet(description)), form }
+  end
+
+  def test_a_title_in_pdf_doc_encoding_is_read_as_it_means
+    title = PDF::Core::LiteralString.new("\x8Dalice\x8E \x85 \x18 caf\xE9 \xA0".b)
+    combined = Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: title}, xmp: xmp_packet(PDF_UA_DESCRIPTION))])
+    reader = PdfObjects.new(combined)
+
+    assert_equal "u:\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC", reader.info["/Title"]
+    assert_includes reader.metadata, "\u201Calice\u201D \u2013 \u02D8 caf\u00E9 \u20AC"
+  end
+
+  def test_a_title_in_utf_8_reads_as_utf_8_and_one_that_does_not_decode_gives_way_to_the_xmp_title
+    dc_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li xml:lang="x-default">alice</rdf:li></rdf:Alt></dc:title>)
+    xmp = xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{dc_title}</rdf:Description>"))
+    titled = ->(title) { PdfObjects.new(Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: PDF::Core::LiteralString.new(title.b)}, xmp:)])).info["/Title"] }
+
+    assert_equal "u:Caf\u00E9", titled.call("\xEF\xBB\xBFCaf\xC3\xA9")
+    assert_equal "u:alice", titled.call("\xFE\xFF\x00\x41\x00")
+    assert_equal "u:alice", titled.call("\xFE\xFF\xD8\x00")
+    assert_equal "u:alice", titled.call("\xEF\xBB\xBFCaf\xE9")
+  end
+
+  def test_metadata_that_cannot_be_read_safely_claims_nothing_and_combines
+    nested = "#{"<a>" * 10_000}<pdfuaid:part>1</pdfuaid:part>#{"</a>" * 10_000}"
+    deep = xmp_packet(%(<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">#{nested}</rdf:Description>))
+    entities = (1..9).map { %(<!ENTITY e#{_1} "#{"&e#{_1 - 1};" * 10}">) }.join
+    dc_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li>&e9;</rdf:li></rdf:Alt></dc:title>)
+    bomb = xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{dc_title}</rdf:Description>"))
+      .sub("<x:xmpmeta", %(<!DOCTYPE x:xmpmeta [<!ENTITY e0 "alice">#{entities}]><x:xmpmeta))
+    long_title = %(<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt><rdf:li>#{"&amp;" * 10_300}</rdf:li></rdf:Alt></dc:title>)
+    sources = {
+      "nested 10,000 deep" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: deep),
+      "a title expanding too far" => custom_role_pdf(:P, "alice", xmp: xmp_packet(PDF_UA_DESCRIPTION.sub("/>", ">#{long_title}</rdf:Description>"))),
+      "an entity bomb" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: bomb),
+      "an unsupported filter" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), metadata: {Filter: :ASCIIHexDecode}),
+      "damaged Flate" => custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: "http://www.aiim.org/pdfua/ns/id/ damaged", metadata: {Filter: :FlateDecode})
+    }
+
+    sources.each do |form, pdf|
+      Timeout.timeout(10) { assert_nil PdfObjects.new(Gamba.combine([pdf])).info["/Title"], form }
+    end
+  end
+
+  # Each role of a long chain is read once, however many elements name it.
+  def test_a_long_chain_of_roles_is_read_quickly
+    chain = {Note: :R0, **(0...4000).to_h { [:"R#{_1}", :"R#{_1 + 1}"] }, R4000: :P}
+    kids = ->(element, pdf) { Array.new(400) { pdf.ref!(element.data.dup) } }
+    pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), tree: {RoleMap: chain}, kids:)
+
+    Timeout.timeout(5) { assert_equal "u:alice", PdfObjects.new(Gamba.combine([pdf])).info["/Title"] }
+  end
+
+  # On a cycle of roles each one stands for the role before it, whichever element names the cycle first.
+  def test_a_cycle_of_roles_reads_the_same_in_any_order
+    {
+      {Note: :H, H: :Note} => [:H, :Note],
+      {Note: :R0, R0: :H, H: :Note} => [:H, :Note],
+      {A: :B, B: :H, H: :B} => [:H, :A]
+    }.each do |role_map, types|
+      kids = ->(element, pdf) { types.map { pdf.ref!(element.data.merge(S: _1)) } }
+      pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), tree: {RoleMap: role_map}, kids:)
+
+      assert_nil PdfObjects.new(Gamba.combine([pdf])).info["/Title"], role_map.inspect
+    end
+  end
+
+  # Past what the file may decode, the reader refuses the file, whichever stream it was reading.
+  def test_metadata_inflating_past_what_the_file_may_decode_refuses_the_file
+    bomb = Zlib::Deflate.deflate(xmp_packet(PDF_UA_DESCRIPTION) + " " * 2_000_000)
+    pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: bomb, metadata: {Filter: :FlateDecode})
+
+    assert_raises(Gamba::PDF::Core::Reader::LimitExceeded) { Gamba.combine([pdf]) }
+  end
+
+  def test_a_structure_not_carried_over_whole_claims_nothing
+    source = ->(role = :P, **options) { custom_role_pdf(role, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), **options) }
+    titled = ->(*sources) { PdfObjects.new(Gamba.combine(sources)).info["/Title"] }
+
+    assert_equal "u:alice", titled.call(source.call, source.call)
+    assert_nil titled.call({pdf: source.call, pages: [1, 1]})
+    assert_nil titled.call(source.call(tree: {ClassMap: {Wide: {O: :Layout, Width: 400}}}))
+    assert_nil titled.call(source.call(tree: {IDTree: {Names: [PDF::Core::LiteralString.new("TH_1"), {}]}}))
+    # An ID without an ID tree is not merged either: PDF/UA asks a Note's to be unique.
+    with_id = ->(element, _pdf) { [element.tap { _1.data[:ID] = PDF::Core::LiteralString.new("n1") }] }
+    assert_nil titled.call(source.call(:Note, kids: with_id))
+    assert_nil titled.call(source.call(:H), source.call(:H1))
+    # A language given on elements only: the merged catalog, its title and the later sources' outlines would have none.
+    assert_nil titled.call(source.call(lang: nil))
+    assert_nil titled.call(source.call, source.call(lang: nil))
+    assert_nil titled.call(source.call(lang: PDF::Core::ByteString.new("\xFE\xFF\x00 ".b)))
+    # Bookmarks name no language of their own: a later source's would read in the first source's.
+    bookmarked = lambda do |element, pdf|
+      pdf.outline.define { section("Sommaire", destination: 1) }
+      [element]
+    end
+    assert_equal "u:alice", titled.call(source.call, source.call(kids: bookmarked))
+    assert_nil titled.call(source.call, source.call(kids: bookmarked, lang: "fr"))
+    # A language tag reads the same in any encoding or case.
+    assert_equal "u:alice", titled.call(source.call(lang: "en-US"), source.call(kids: bookmarked, lang: PDF::Core::LiteralString.new("en-us")))
+    # A key no page or annotation copied holds, such as a form XObject's, would point nowhere.
+    assert_nil titled.call(source.call(parents: ->(element) { [0, [element], 1, [element]] }))
+    # Empty cells go, which would move "$2.00" under the name column.
+    table = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "alice"}))
+    table.table([{name: "alice", total: ""}, {name: "", total: "$2.00"}])
+
+    assert_nil titled.call(table.to_s)
+  end
+
+  # An annotation listed on two pages, or copied with a page taken twice, is renumbered once and keeps its element.
+  def test_an_annotation_listed_on_two_pages_keeps_its_element
+    link = nil
+    kids = lambda do |element, pdf|
+      annotation = pdf.ref!(Type: :Annot, Subtype: :Link, Rect: [0, 0, 10, 10], Contents: PDF::Core::LiteralString.new("example.com"), A: {S: :URI, URI: PDF::Core::LiteralString.new("https://example.com")}, StructParent: 2)
+      link = pdf.ref!(Type: :StructElem, S: :Link, P: element.data[:P], Pg: pdf.state.page.dictionary, K: {Type: :OBJR, Obj: annotation})
+      annotations = pdf.ref!([annotation])
+      pdf.state.page.dictionary.data[:Annots] = annotations
+      pdf.start_new_page
+      pdf.state.page.dictionary.data.update(Annots: annotations, StructParents: 1)
+      [element, link]
+    end
+    pdf = custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), kids:, parents: ->(element) { [0, [element], 1, [], 2, link] })
+    linked = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "bob"}))
+    linked.text [{text: "bob's page", link: "https://example.com/bob"}]
+
+    [Gamba.combine([pdf]), Gamba.combine([tagged_pages("carol", 1), {pdf: linked.to_s, pages: [1, 1]}])].each do |combined|
+      objects = PdfObjects.new(combined)
+      annotations = objects.of_type("/Annot")
+      element = objects.value(objects.parent_tree.fetch(annotations.first["/StructParent"]))
+
+      assert_equal 1, annotations.size
+      assert_kind_of Hash, element
+      assert_equal "/Link", element["/S"]
+    end
+  end
+
+  # ISO 32000-1 §14.7.2: an element's kids, the root's included, are an array, direct or indirect, or a single kid.
+  def test_a_structure_whose_kids_are_one_element_or_an_indirect_array_comes_over_whole
+    kids = ->(element, pdf) { pdf.ref!(Type: :StructElem, S: :Document, K: pdf.ref!([element])) }
+    reader = PdfObjects.new(Gamba.combine([custom_role_pdf(:P, "alice", info: {Title: "alice"}, xmp: xmp_packet(PDF_UA_DESCRIPTION), kids:)]))
+    document = reader.value(reader.value(reader.catalog["/StructTreeRoot"])["/K"].first)
+
+    assert_equal "/Document", document["/S"]
+    assert_equal ["/Note"], document["/K"].map { reader.value(_1)["/S"] }
+    assert_equal "u:alice", reader.info["/Title"]
+  end
+
   # A decoration within an artifact is moved beneath what the artifact holds on each page: it is an artifact too.
   def test_a_stack_header_drawn_again_on_the_next_pages_is_an_artifact_read_once
     document = dejavu(Gamba.document(**TAGGED))
@@ -583,18 +802,26 @@ class TaggingTest < Minitest::Test
 
   private
 
-  # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given.
-  def custom_role_pdf(role, text)
-    Prawn::Document.new do |pdf|
+  # An XMP packet around the rdf:Description given.
+  def xmp_packet(description)
+    %(<?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">#{description}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>)
+  end
+
+  # A one-page tagged PDF whose single element is of the custom type /Note, mapped to the role given, with the XMP
+  # packet given as its metadata; kids gives the root's kids from that element, parents the parent tree's numbers,
+  # lang the catalog's language.
+  def custom_role_pdf(role, text, info: {}, xmp: nil, metadata: {}, tree: {}, kids: ->(element, _pdf) { [element] }, parents: ->(element) { [0, [element]] }, lang: "en")
+    Prawn::Document.new(info:) do |pdf|
+      pdf.instance_variable_get(:@root).data[:Metadata] = pdf.ref!({Type: :Metadata, Subtype: :XML, **metadata}, xmp.b) if xmp
       pdf.add_content "/Note <</MCID 0>> BDC"
       pdf.text text
       pdf.add_content "EMC"
       page = pdf.state.page.dictionary
       root = pdf.ref!(Type: :StructTreeRoot, RoleMap: {Note: role})
       element = pdf.ref!(Type: :StructElem, S: :Note, P: root, Pg: page, K: 0)
-      root.data.update(K: [element], ParentTree: pdf.ref!(Nums: [0, [element]]), ParentTreeNextKey: 1)
+      root.data.update(K: kids.call(element, pdf), ParentTree: pdf.ref!(Nums: parents.call(element)), ParentTreeNextKey: 1, **tree)
       page.data[:StructParents] = 0
-      pdf.instance_variable_get(:@root).data.update(StructTreeRoot: root, MarkInfo: {Marked: true}) # the catalog
+      pdf.instance_variable_get(:@root).data.update({StructTreeRoot: root, MarkInfo: {Marked: true}, Lang: lang}.compact) # the catalog
     end.render
   end
 

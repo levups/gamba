@@ -24,6 +24,38 @@ class LoadTest < Minitest::Test
     RUBY
   end
 
+  # The gemspec does not list matrix: nothing in SVG, gradients and patterns included, may load it.
+  def test_svg_draws_without_the_matrix_gem
+    assert_equal "nil", ruby(<<~RUBY)
+      require "gamba"
+      Gamba.eager_load!
+      Gamba::Prawn::Document.new do
+        svg <<~SVG
+          <svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+            <linearGradient id="g" spreadMethod="reflect" x2="0.3"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+            <pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><rect width="2" height="2"/></pattern>
+            <rect width="20" height="20" fill="url(#g)" transform="skewX(10)"/><rect x="20" width="20" height="20" fill="url(#p)"/>
+          </svg>
+        SVG
+      end.render
+      print defined?(::Matrix).inspect
+    RUBY
+  end
+
+  # The first native call of a process may be a gamba block in Prawn code, debug on or off.
+  def test_a_gamba_block_is_the_first_native_call_under_either_require
+    ["gamba", "gamba/prawn"].each do |feature|
+      assert_equal "ok", ruby(<<~RUBY)
+        require #{feature.inspect}
+        Gamba::Prawn::Document.new
+        Gamba::Layout::Stack # still autoloaded once a Prawn document is made
+        Gamba::Prawn::Document.new { gamba { _1.text "Alice" } }.render
+        Gamba::Prawn::Document.new { gamba(debug: true) { _1.text "Bob" } }.render
+        print "ok"
+      RUBY
+    end
+  end
+
   def test_gamba_prawn_gives_prawn_names_to_the_same_modules
     assert_equal "Prawn::Document Prawn::Errors::UnknownFont true true 2.5.0", ruby(<<~RUBY)
       require "gamba/prawn"

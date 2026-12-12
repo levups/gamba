@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-require "pathname"
-require "tmpdir"
-
 module Gamba
   module Prawn
     class Document
@@ -23,16 +20,6 @@ module Gamba
         RESUMED_STATE = %i[fill_color fill_pattern stroke_color stroke_pattern line_width cap_style join_style dash blend_mode].freeze
 
         attr_reader :page, :pages, :pages_reference
-
-        # The path a destination names, or nil for an IO: a String, a Pathname, or anything else answering to_path but
-        # not write. Every IO answers to_path from Ruby 3.2 ($stdout's is "<STDOUT>", a pipe's nil), and a Tempfile
-        # does too: those are written to, as anything answering write.
-        def self.file_name(destination)
-          return destination if destination.is_a?(String)
-          return destination.to_path if destination.is_a?(Pathname) || (destination.respond_to?(:to_path) && !destination.respond_to?(:write))
-
-          nil
-        end
 
         def ref(data)
           ref!(data).identifier
@@ -140,6 +127,15 @@ module Gamba
 
         def info
           @info.data
+        end
+
+        # Closes every state still open on the current page, as rendering does: what is drawn next starts from the
+        # page's own state, whatever transformation or clip the content left behind.
+        def close_graphics_states
+          until page.stack.empty?
+            page.content_stream << "Q\n"
+            page.stack.pop
+          end
         end
 
         private
@@ -267,82 +263,39 @@ module Gamba
           pages_reference.data[:Count] += 1
         end
 
-        # Each page's graphic states closed, then what only the end of the document knows. A document written as it is
-        # built skips the pages it has written.
+        def render_document
+          output = gamba_render_output
+          output.is_a?(String) ? output : output.call
+        end
+
+        # The document finalized, and what writes it: a writer, whose call gives the file's bytes or writes them in
+        # pieces to an IO, or for a signed document, the file's bytes, patched once whole.
+        def gamba_render_output
+          signature = finalize_document
+          writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
+            identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
+          signature ? sign_written(writer.call) : writer.prepare
+        end
+
+        # Each page's graphic states closed, then what only the end of the document knows; returns the signature to
+        # write, if signed. A document written as it is built skips the pages it has written.
         def finalize_document(written_pages = 0)
           pages.each_with_index do |page, index|
             next if index < written_pages
 
             go_to_page(index + 1)
-            until page.stack.empty?
-              page.content_stream << "Q\n"
-              page.stack.pop
-            end
+            close_graphics_states
             page.finalize
           end
           @before_render_callbacks.each { _1.call(self) }
+          # A tagged document's signature field goes in the structure tree, written next; an untagged one keeps the
+          # object numbers it always had.
+          signature = prepare_signature if @signing && tagged?
           finalize_tagging if tagged?
+          finalize_output_intent if @output_intent
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
-        end
-
-        # The file's bytes; given a destination, the file written to it in pieces, each stream as soon as it is
-        # compressed. A file name (see Internals.file_name) gets the file once it is complete and returns its size:
-        # see write_file. Anything else answering write, an IO, gets the pieces and is returned. A signed document is
-        # patched once whole, before anything is written.
-        def render_document(destination = nil)
-          finalize_document
-          signature = prepare_signature if @signing
-          writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
-            identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          signed = sign_written(writer.call) if signature
-          if destination.nil?
-            signed || writer.call
-          elsif (path = Internals.file_name(destination))
-            write_file(path) { |file| signed ? file.write(signed) : writer.call(file) }
-          else
-            signed ? destination.tap { _1.write(signed) } : writer.call(destination)
-          end
-        end
-
-        # Writes into a new file next to path, renamed over it once complete: see ReplacingFile. Returns the size
-        # written.
-        def write_file(path)
-          replacing = ReplacingFile.new(path)
-          yield replacing.file
-          replacing.commit
-        ensure
-          replacing&.discard
-        end
-
-        # A new file next to path, renamed over it once complete, so that an error while writing leaves path as it
-        # was. Like File.binwrite, the file written follows a symbolic link, keeps an existing file's permissions, and
-        # a new one gets the umask's.
-        class ReplacingFile
-          attr_reader :file
-
-          def initialize(path)
-            @path = (File.symlink?(path) && File.exist?(path)) ? File.realpath(path) : path
-            @mode = File.stat(@path).mode & 0o7777 if File.file?(@path)
-            @temporary = Dir::Tmpname.create([".#{File.basename(@path)}.", ".tmp"], File.dirname(@path)) do |name|
-              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
-            end
-          end
-
-          # Renames the file over path; returns the size written.
-          def commit
-            size = file.pos
-            file.close
-            File.chmod(@mode, @temporary) if @mode
-            File.rename(@temporary, @path)
-            size
-          end
-
-          # Removes the file unless committed.
-          def discard
-            file.close unless file.closed?
-            File.delete(@temporary) if File.exist?(@temporary)
-          end
+          (@signing && !tagged?) ? prepare_signature : signature
         end
       end
     end

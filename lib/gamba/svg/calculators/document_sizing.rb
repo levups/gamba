@@ -34,7 +34,8 @@ module Gamba
 
         if @view_box
           values = @view_box.strip.split(Prawn::SVG::Elements::COMMA_WSP_REGEXP)
-          @x_offset, @y_offset, @viewport_width, @viewport_height = values.map(&:to_f)
+          # Corrupt input: a viewBox short of four numbers reads the missing ones as 0, as it reads a word.
+          @x_offset, @y_offset, @viewport_width, @viewport_height = Array.new(4) { |index| values[index].to_f }
 
           if @viewport_width.positive? && @viewport_height.positive?
             # If neither the width nor height was specified, use the entire width and the viewbox ratio
@@ -61,10 +62,10 @@ module Gamba
           @viewport_height = @output_height
         end
 
-        return if invalid?
-
-        # SVG 1.1 section 7.10
+        # SVG 1.1 section 7.10. Computed for an invalid viewport too, which a nested svg still draws into.
         @viewport_diagonal = Math.sqrt((@viewport_width**2) + (@viewport_height**2)) / Math.sqrt(2)
+
+        return if invalid?
 
         if @requested_width
           scale = @requested_width / @output_width

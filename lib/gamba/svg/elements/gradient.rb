@@ -13,7 +13,7 @@ module Gamba
       raise SkipElementQuietly if attributes["id"].nil?
 
       @parent_gradient = document.gradients[href_attribute[1..]] if href_attribute && href_attribute[0] == "#" # rubocop:disable Performance/ArraySemiInfiniteRangeSlice -- String
-      @transform_matrix = Matrix.identity(3)
+      @transform_matrix = Prawn::SVG::Matrix3.identity
       @wrap = :pad
 
       assert_compatible_prawn_version
@@ -68,11 +68,11 @@ module Gamba
         width = bounding_x2 - bounding_x1
         height = bounding_y1 - bounding_y2
 
-        bounding_box_to_user_space_matrix = Matrix[
-          [width, 0.0, bounding_x1],
-          [0.0, height, document.sizing.output_height - bounding_y1],
-          [0.0, 0.0, 1.0]
-        ]
+        bounding_box_to_user_space_matrix = Prawn::SVG::Matrix3.new(
+          width, 0.0, bounding_x1,
+          0.0, height, document.sizing.output_height - bounding_y1,
+          0.0, 0.0, 1.0
+        )
 
         svg_to_pdf_matrix * bounding_box_to_user_space_matrix * transform_matrix
       else
@@ -81,7 +81,11 @@ module Gamba
     end
 
     def svg_to_pdf_matrix
-      @svg_to_pdf_matrix ||= Matrix[[1.0, 0.0, 0.0], [0.0, -1.0, document.sizing.output_height], [0.0, 0.0, 1.0]]
+      @svg_to_pdf_matrix ||= Prawn::SVG::Matrix3.new(
+        1.0, 0.0, 0.0,
+        0.0, -1.0, document.sizing.output_height,
+        0.0, 0.0, 1.0
+      )
     end
 
     def type
@@ -115,11 +119,13 @@ module Gamba
         @x2 = percentage_or_proportion(derive_attribute("x2"), 1.0)
         @y2 = percentage_or_proportion(derive_attribute("y2"), 0.0)
 
+      # SVG 1.1 §13.2.2 and §13.2.3 default the coordinates as for objectBoundingBox above, resolved against the
+      # viewport: prawn-svg left them nil, and wrote null into the shading's /Coords.
       when [:linear, :user_space]
-        @x1 = x(derive_attribute("x1"))
-        @y1 = y_pixels(derive_attribute("y1"))
-        @x2 = x(derive_attribute("x2"))
-        @y2 = y_pixels(derive_attribute("y2"))
+        @x1 = x(derive_attribute("x1") || "0%")
+        @y1 = y_pixels(derive_attribute("y1") || "0%")
+        @x2 = x(derive_attribute("x2") || "100%")
+        @y2 = y_pixels(derive_attribute("y2") || "0%")
 
       when [:radial, :bounding_box]
         @cx = percentage_or_proportion(derive_attribute("cx"), 0.5)
@@ -133,8 +139,8 @@ module Gamba
         @cx = x(derive_attribute("cx") || "50%")
         @cy = y_pixels(derive_attribute("cy") || "50%")
         @r = pixels(derive_attribute("r") || "50%")
-        @fx = x(derive_attribute("fx") || derive_attribute("cx"))
-        @fy = y_pixels(derive_attribute("fy") || derive_attribute("cy"))
+        @fx = x(derive_attribute("fx")) || cx
+        @fy = y_pixels(derive_attribute("fy")) || cy
         @fr = pixels(derive_attribute("fr") || "0%")
 
       else

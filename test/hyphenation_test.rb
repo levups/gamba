@@ -320,6 +320,21 @@ class HyphenationTest < Minitest::Test
     assert_equal "de", Gamba::Layout::Table.new([{name: "alice"}], nil, styles, lang: "de").lang
   end
 
+  def test_the_text_a_box_gives_back_keeps_its_soft_hyphens_and_zero_width_spaces
+    skip CORPUS_MISSING_MESSAGE unless File.exist?(FONT)
+
+    excess = ->(text) { Prawn::Document.new.tap { _1.font FONT }.text_box("alice\n#{text}", at: [0, 700], width: 70, height: 16) }
+
+    ["Ex­tra­or­di­nary carol", "over​flow​ing carol"].each { |text| assert_equal text, excess.call(text) }
+  end
+
+  def test_the_text_a_box_gives_back_keeps_right_to_left_text_in_reading_order
+    excess = Prawn::Document.new.formatted_text_box([{text: "alice\n"}, {text: "abc def", direction: :rtl}, {text: " carol"}],
+      at: [0, 700], width: 70, height: 16)
+
+    assert_equal "abc def carol", excess.sum("") { _1[:text] }
+  end
+
   private
 
   # Every line but the last that ends where the patterns allow a break shows its hyphen, unless it holds a single

@@ -8,7 +8,8 @@ require "yaml"
 class OracleTest < Minitest::Test
   PASSING_LIST = File.join(__dir__, "oracle_passing.txt")
   DIVERGENCES = YAML.load_file(File.join(__dir__, "divergences.yml"))
-  DIVERGENCE_BY_EXAMPLE = DIVERGENCES.flat_map { |divergence| divergence.fetch("examples").map { [_1, divergence] } }.to_h
+  DIVERGENCES_BY_EXAMPLE = DIVERGENCES.flat_map { |divergence| divergence.fetch("examples").map { [_1, divergence] } }
+    .group_by(&:first).transform_values { _1.map(&:last) }
   CANDIDATE = ENV.fetch("ORACLE_CANDIDATE", "gamba")
   OUTPUT_DIRECTORY = File.join(Oracle::ROOT, "tmp/oracle")
 
@@ -19,33 +20,39 @@ class OracleTest < Minitest::Test
     raise "Prawn cannot render the manual: #{reference.failure}" if reference.failure
 
     candidate = Oracle.render(CANDIDATE, Oracle.example_files, File.join(OUTPUT_DIRECTORY, CANDIDATE))
-    # Prawn fixing a bug as Gamba does, through a switch of test/support/oracle_render.rb (prawn_switch), for the
-    # examples of the bugs it fixes only.
+    # Prawn fixing the bugs as Gamba does, through the switches of test/support/oracle_render.rb (prawn_switch), for
+    # the examples of those bugs only: all of them at once to compare with Gamba, as an example can show two, and each
+    # alone on its own examples, to prove it still fixes them.
     names_by_switch = DIVERGENCES.select { _1.key?("prawn_switch") }.group_by { _1["prawn_switch"] }
-      .transform_values { |divergences| divergences.flat_map { _1["examples"] } }
-    switched_by_example = names_by_switch.flat_map do |switch, names|
-      paths = names.map { File.join(Oracle::EXAMPLES_DIRECTORY, "#{_1}.rb") }
-      switched = Oracle.render("prawn", paths, File.join(OUTPUT_DIRECTORY, switch.downcase), switch => "1")
-      raise "Prawn cannot render with #{switch}: #{switched.failure}" if switched.failure
-      names.map { [_1, switched] }
-    end.to_h
+      .transform_values { |divergences| divergences.flat_map { _1["examples"] }.uniq }
+    switched_names = names_by_switch.values.flatten.uniq
+    render_switched = lambda do |names, directory, switches|
+      paths = names.map { Oracle.example_file(_1) || raise("test/divergences.yml names an unknown example: #{_1}") }.uniq
+      Oracle.render_switched_prawn(paths, File.join(OUTPUT_DIRECTORY, directory), switches).tap do |rendering|
+        raise "Prawn cannot render with #{switches.keys.join(", ")}: #{rendering.failure}" if rendering.failure
+      end
+    end
+    switched = render_switched.call(switched_names, "switched", names_by_switch.keys.to_h { [_1, "1"] })
+    switched_by_example = switched_names.to_h { [_1, switched] }
+    alone_by_switch = names_by_switch.to_h { |switch, names| [switch, render_switched.call(names, switch.downcase, switch => "1")] }
     passing_names = File.foreach(PASSING_LIST, chomp: true).reject { |line| line.empty? || line.start_with?("#") }
     passing_names = Oracle.example_names(reference) if CANDIDATE == "prawn"
 
     Oracle.example_names(reference).each do |name|
       define_method("test_#{name}") do
-        divergence = DIVERGENCE_BY_EXAMPLE[name]
-        skip "Prawn bug, see test/divergences.yml: #{divergence["bug"]}" if CANDIDATE == "prawn" && divergence
+        divergences = DIVERGENCES_BY_EXAMPLE.fetch(name, [])
+        skip "Prawn bug, see test/divergences.yml: #{divergences.first["bug"]}" if CANDIDATE == "prawn" && divergences.any?
 
-        differences = if divergence&.key?("prawn_raises")
-          Oracle.fixed_crash_differences(reference, candidate, name, divergence["prawn_raises"])
+        crash = divergences.find { _1.key?("prawn_raises") }
+        differences = if crash
+          Oracle.fixed_crash_differences(reference, candidate, name, crash["prawn_raises"])
         elsif (switched = switched_by_example[name])
-          assert Oracle.switched?(switched, name), "#{divergence["prawn_switch"]} no longer changes how Prawn draws #{name}"
+          assert Oracle.switched?(switched, name), "the switches of test/divergences.yml no longer change how Prawn draws #{name}"
           Oracle.differences(switched, candidate, name)
         else
           Oracle.differences(reference, candidate, name)
         end
-        expected_differences = divergence&.fetch("differences", nil) || []
+        expected_differences = divergences.flat_map { _1["differences"] || [] }
         if passing_names.include?(name)
           assert expected?(differences, expected_differences),
             "#{name} no longer matches Prawn, but for test/divergences.yml: #{differences.inspect}"
@@ -58,14 +65,17 @@ class OracleTest < Minitest::Test
     end
 
     define_method(:test_every_divergence_still_shows_in_prawn) do
-      DIVERGENCE_BY_EXAMPLE.each do |name, divergence|
+      DIVERGENCES_BY_EXAMPLE.each do |name, divergences|
         assert_includes Oracle.example_names(reference), name, "test/divergences.yml names an unknown example"
-        if (switched = switched_by_example[name])
-          refute_empty Oracle.differences(switched, reference, name), "Prawn no longer shows the bug in #{name}"
-        end
-        next unless divergence["prawn_writes_invalid_pdf"]
+        next unless divergences.any? { _1["prawn_writes_invalid_pdf"] }
 
         refute_nil Oracle.invalidity(File.join(reference.directory, "#{name}.pdf")), "Prawn no longer shows the bug in #{name}"
+      end
+      alone_by_switch.each do |switch, alone|
+        names_by_switch[switch].each do |name|
+          assert Oracle.switched?(alone, name, switch), "#{switch} no longer changes how Prawn draws #{name}"
+          refute_empty Oracle.differences(alone, reference, name), "Prawn no longer shows the bug in #{name} with #{switch} alone"
+        end
       end
     end
 

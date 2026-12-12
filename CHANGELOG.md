@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+## [4.5.0] — 2026-12-12
+
+Form fields join the native layout and PDF/UA, PDF/UA documents combine into one, variable fonts draw at any weight, and fonts built to exhaust memory no longer do.
+
+**Breaking**
+- `Gamba.document` keeps the ICC profile a JPEG or PNG carries, as the image's `ICCBased` colour space, where it wrote `DeviceRGB` or `DeviceCMYK`. `image_profiles: false` writes device colour as before. Prawn's API is unchanged unless given `image_profiles: true`, and a CMYK JPEG with its profile now goes into PDF/A.
+
+**New**
+- `text_field`, `check_box`, `radio_button` and `choice_field` in the native layout, on the document and in every container, each a box placed like an image and written as Prawn's API writes it.
+- In a PDF/UA or tagged document, form fields and signatures are tagged (`Form`, with an OBJR where the field is drawn), and every field takes `tooltip:`, which screen readers speak.
+- `Gamba.combine` keeps the PDF/UA-1 claim, the title and the metadata when every source claims it and is given whole; the result passes veraPDF. A source keeps its own language and its own custom structure roles, renamed `Note_2`… where an earlier source maps the same name to another role.
+- `font "Inter.ttf", variations: {wght: 650}` or `instance: "SemiBold"` draws a variable font at that position, per face in a family.
+- `features:` applies OpenType single substitutions, such as tabular figures (`tnum`) and small caps (`smcp`), where the font has them.
+- `output_intent:` declares the press's ICC profile as the document's output intent, from Prawn's API and from `Gamba.document`.
+- `debug: true` outlines boxes in magenta, the margin box in grey and baselines in blue, without moving anything.
+- A native table too wide for its box names the columns that take the most room, why, and how to narrow them.
+- `last_resort_font` takes a WOFF 2 font.
+
+**Faster**
+- SVGs parse 1.4 to 1.8 times faster, into the same REXML tree, and SVG no longer needs the `matrix` gem.
+
+**Fixed**
+- A font whose cmap claims huge code ranges no longer holds tens of megabytes while cached: codes are looked up as text needs them.
+- Kerning with `features: [:kern]` stays within the parsing budget: crafted GPOS pair tables no longer allocate gigabytes or take seconds per pair.
+- Text with bytes its encoding cannot read, such as truncated UTF-8, raises `Prawn::Errors::IncompatibleStringEncoding` naming them, in every font, where it crashed with `ArgumentError`.
+- Text a box cannot hold keeps its soft hyphens when it flows into the next box or page.
+- Wrapped text with `character_spacing` stays inside its box.
+- A paragraph continued on a new page stays above the bottom margin.
+- Font subsets no longer get a name starting with `DF` or `DLC`, which made MuPDF-based readers hint their glyphs and could drop text at a page's edge.
+- An SVG whose `viewBox` holds fewer than four numbers, or a nested `<svg>` of zero or negative size, no longer raises; a gradient without coordinates gets its spec defaults instead of `null`.
+- `Gamba.fill` reads field names as PDFDocEncoding, and a combined tagged structure with a single or indirect kid is no longer emptied.
+
 ## [4.4.0] — 2026-12-04
 
 A tagged document reads aloud as it reads on the page: words apart at the end of a line, list markers as labels, totals under their row's header.
@@ -330,7 +362,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.4.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/levups/gamba/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/levups/gamba/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/levups/gamba/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/levups/gamba/compare/v4.1.1...v4.2.0

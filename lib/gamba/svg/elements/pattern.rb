@@ -28,7 +28,7 @@ module Gamba
 
       tile_x, tile_y_bottom, tile_w, tile_h = tile
 
-      transform = Matrix.identity(3)
+      transform = Prawn::SVG::Matrix3.identity
       if (transform_attr = derive_attribute("patternTransform"))
         transform = parse_transform_attribute(transform_attr, space: :svg)
       end

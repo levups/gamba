@@ -16,7 +16,8 @@ module Gamba
       add_call "transformation_matrix", 1, 0, 0, 1, @x, -@y if @x != 0 || @y != 0
 
       if overflow_hidden?
-        add_call "rectangle", [0, y(0)], @sizing.output_width, @sizing.output_height
+        # Corrupt input: a viewBox of zero or negative size, without a width or height, leaves nothing to clip to.
+        add_call "rectangle", [0, y(0)], @sizing.output_width || 0, @sizing.output_height || 0
         add_call "clip"
       end
 

@@ -162,11 +162,12 @@ module Gamba
             @fragments.shift
           end
 
+          # The text as it was given, not as drawn: the next box breaks its words again at its soft hyphens and
+          # zero-width spaces, and reverses right-to-left text itself.
           def repack_unretrieved
             new_unconsumed = []
             while (fragment = retrieve_fragment)
-              fragment.include_trailing_white_space!
-              new_unconsumed << fragment.format_state.merge(text: fragment.text)
+              new_unconsumed << fragment.format_state.except(:exclude_trailing_white_space).merge(text: fragment.original_text)
             end
             @unconsumed = new_unconsumed.concat(@unconsumed)
           end

@@ -3,7 +3,7 @@ module Gamba
     include Prawn::SVG::PDFMatrix
 
     def parse_transform_attribute(transform, space: :pdf)
-      matrix = Matrix.identity(3)
+      matrix = Prawn::SVG::Matrix3.identity
 
       flip = (space == :svg) ? 1.0 : -1.0
 
@@ -45,16 +45,16 @@ module Gamba
 
         when "skewX"
           angle = arguments[0].to_f * Math::PI / 180.0
-          matrix *= Matrix[[1, flip * Math.tan(angle), 0], [0, 1, 0], [0, 0, 1]]
+          matrix *= Prawn::SVG::Matrix3.new(1, flip * Math.tan(angle), 0, 0, 1, 0, 0, 0, 1)
 
         when "skewY"
           angle = arguments[0].to_f * Math::PI / 180.0
-          matrix *= Matrix[[1, 0, 0], [flip * Math.tan(angle), 1, 0], [0, 0, 1]]
+          matrix *= Prawn::SVG::Matrix3.new(1, 0, 0, flip * Math.tan(angle), 1, 0, 0, 0, 1)
 
         when "matrix"
           if arguments.length == 6
             a, b, c, d, e, f = arguments.collect(&:to_f)
-            matrix *= Matrix[[a, flip * c, e], [flip * b, d, flip * f], [0, 0, 1]]
+            matrix *= Prawn::SVG::Matrix3.new(a, flip * c, e, flip * b, d, flip * f, 0, 0, 1)
           else
             warnings << "transform 'matrix' must have six arguments"
           end

@@ -11,19 +11,12 @@ require "json"
 require "open3"
 require "shellwords"
 require_relative "../test/support/oracle"
+require_relative "measurement"
 require_relative "native_bench"
 
 ITERATIONS = Integer(ENV.fetch("BENCH_ITERATIONS", "20"))
 PROCESSES = Integer(ENV.fetch("BENCH_PROCESSES", "8"))
-TIME_COMMAND = RUBY_PLATFORM.include?("darwin") ? ["/usr/bin/time", "-l"] : ["/usr/bin/time", "-v"]
-
-def peak_memory_megabytes(time_report)
-  if RUBY_PLATFORM.include?("darwin")
-    (Integer(time_report[/(\d+)\s+maximum resident set size/, 1]) / 1_048_576.0).round(1)
-  else
-    (Integer(time_report[/Maximum resident set size \(kbytes\): (\d+)/, 1]) / 1024.0).round(1)
-  end
-end
+TIME_COMMAND = Measurement::TIME_COMMAND
 
 def measure(engine, document, standard = nil)
   settings = Oracle::ENGINES.fetch(engine)
@@ -36,18 +29,7 @@ def measure(engine, document, standard = nil)
       "BUNDLE_GEMFILE=#{Shellwords.escape(settings[:gemfile])} #{Shellwords.join(command.drop(TIME_COMMAND.size))}:\n#{report.scrub}"
   end
 
-  JSON.parse(output.lines.last, symbolize_names: true).merge(peak_memory_megabytes: peak_memory_megabytes(report))
-end
-
-# Of an even count, the mean of the two middle values, so that no column leans to its slower half, rounded half to
-# even so that ties do not all lean up.
-def median(values)
-  sorted = values.sort
-  middle = sorted.size / 2
-  return sorted[middle] if sorted.size.odd?
-
-  mean = (sorted[middle - 1] + sorted[middle]) / 2.0
-  sorted.all?(Integer) ? mean.round(half: :even) : mean.round(1, half: :even)
+  JSON.parse(output.lines.last, symbolize_names: true).merge(peak_memory_megabytes: Measurement.peak_memory_megabytes(report))
 end
 
 # What each column of the results renders: the document with Prawn's API on each engine, with one native block where
@@ -77,9 +59,7 @@ def median_measures(document)
   PROCESSES.times do |round|
     columns.to_a.values_at(*order(columns.size, round)).each { |column, (engine, path, standard)| samples_by_column[column] << measure(engine, path, standard) }
   end
-  samples_by_column.transform_values do |samples|
-    samples.first.keys.to_h { |name| [name, median(samples.map { |sample| sample[name] })] }
-  end
+  samples_by_column.transform_values { |samples| Measurement.median_by_key(samples) }
 end
 
 results = Dir[File.join(__dir__, "documents/*.rb")].sort.to_h do |document|
