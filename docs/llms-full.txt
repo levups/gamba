@@ -1839,7 +1839,7 @@ Fields a reader fills in, placed as boxes where the layout puts them: a text or 
 
 text_field
 
-`width` `grow` `keep_with_next` `tooltip` `height` `value` `size` `multiline` `password` `comb` `max_length`
+`width` `grow` `keep_with_next` `tooltip` `height` `value` `size` `multiline` `password` `comb` `max_length` `font`
 
 check_box
 
@@ -1851,7 +1851,7 @@ radio_button
 
 choice_field
 
-`width` `grow` `keep_with_next` `tooltip` `height` `value` `size` `list`
+`width` `grow` `keep_with_next` `tooltip` `height` `value` `size` `list` `font`
 
 ```ruby
 document.stack(gap: 8) do |form|
@@ -1868,7 +1868,7 @@ document.stack(gap: 8) do |form|
 end
 ```
 
-#### `pdf.text_field(name, at:, width:, height:, value: …, size: …, multiline: …, password: …, comb: …, max_length: …, tooltip: …)` `pdf.check_box(name, at:, size: …, checked: …, tooltip: …)` `pdf.radio_buttons(name, buttons:, size: …, selected: …, tooltip: …)` `pdf.choice_field(name, at:, width:, height:, options:, value: …, size: …, list: …, tooltip: …)`
+#### `pdf.text_field(name, at:, width:, height:, value: …, size: …, multiline: …, password: …, comb: …, max_length: …, tooltip: …, font: …)` `pdf.check_box(name, at:, size: …, checked: …, tooltip: …)` `pdf.radio_buttons(name, buttons:, size: …, selected: …, tooltip: …)` `pdf.choice_field(name, at:, width:, height:, options:, value: …, size: …, list: …, tooltip: …, font: …)`
 
 Fields a reader fills in, placed like Prawn’s boxes, `at:` being the top left corner in the current bounding box. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
 
@@ -1881,7 +1881,7 @@ Prawn::Document.new(page_size: [360, 90], margin: 18) do
 end.render
 ```
 
-#### `Gamba.fill(pdf, values = …, flatten: …, **named)`
+#### `Gamba.fill(pdf, values = …, flatten: …, font: …, **named)`
 
 A PDF form with its fields set by full name: a text or a choice takes its value, a check box true or false, radio buttons the state to turn on. `flatten: true` draws the values into the pages and leaves no form. [More in the guide](https://levups.github.io/gamba/guide.html#forms).
 
