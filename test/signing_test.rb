@@ -110,7 +110,7 @@ class SigningTest < Minitest::Test
     assert_includes pdftotext(document.render, "", page: 1), "Signed by Zoë Martin"
   end
 
-  def test_a_line_break_in_the_signer_name_draws_no_line_of_its_own
+  def test_a_line_break_in_the_signer_name_breaks_no_line_in_the_box
     key = OpenSSL::PKey::RSA.new(2048)
     certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice\nReason: Paid", OpenSSL::ASN1::UTF8STRING]]))
     document = Prawn::Document.new { text "Contract" }
@@ -161,7 +161,9 @@ class SigningTest < Minitest::Test
       [["CN", "Zo\xEB Martin".b, t61]] => "u:Signature of Zoë Martin",
       [["CN", "Zoë Martin".b, t61]] => "u:Signature of Zoë Martin",
       [["CN", "Zo\xEB Martin".b, printable]] => "u:Signature of Zoë Martin",
-      [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet"
+      [["CN", "L\x9Cuillet".b, t61]] => "u:Signature of Lœuillet",
+      [["CN", "Zoë Martin", utf8]] => "u:Signature of Zoë Martin",
+      [["CN", "می‌رزا", utf8]] => "u:Signature of می‌رزا"
     }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
       document = Gamba.document(pdf: :ua, lang: "en", info: {Title: "Contract"})

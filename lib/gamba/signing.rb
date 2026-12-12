@@ -86,10 +86,11 @@ module Gamba
     end
 
     # The signer, the time and what viewers show of the signature, one per line in the box. The box draws in Helvetica:
-    # a letter of the certificate's name it cannot spell shows as a question mark, as the name is no text the caller
-    # chose.
+    # the common name loses its invisible formatting characters, so none splits a letter from its accent, and a letter
+    # of the certificate's name Helvetica cannot spell shows as a question mark, as the name is no text the caller chose.
     def self.appearance_text(signing)
-      signer = signer_name(signing[:certificate]).to_s.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
+      name = common_name(signing[:certificate])&.gsub(/\p{Cf}/, "")&.unicode_normalize(:nfc) || signing[:certificate].subject.to_s
+      signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
       lines = ["Signed by #{signer}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
@@ -100,14 +101,15 @@ module Gamba
     WIDE_NAME_ENCODINGS = {OpenSSL::ASN1::BMPSTRING => Encoding::UTF_16BE, OpenSSL::ASN1::UNIVERSALSTRING => Encoding::UTF_32BE}.freeze
     private_constant :WIDE_NAME_ENCODINGS
 
-    # The certificate's common name as one line of composed (NFC) UTF-8 text, nil when it spells nothing: its invisible
-    # formatting characters dropped, so they split no letter from its accent, and its control characters shown as
-    # question marks, so a line break in it draws no line of its own under "Signed by".
+    # The certificate's common name as composed (NFC) UTF-8 text, nil when empty, its control characters shown as
+    # question marks, so a line break in it breaks no line in the visible box (a long name still wraps at the box's
+    # width). Its invisible formatting
+    # characters stay, as Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
     def self.common_name(certificate)
       _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
       return unless value
 
-      name = decode_name(value, type).gsub(/\p{Cf}/, "").unicode_normalize(:nfc).gsub(/\p{Cc}/, "?")
+      name = decode_name(value, type).unicode_normalize(:nfc).gsub(/\p{Cc}/, "?")
       name unless name.empty?
     end
 
@@ -122,10 +124,6 @@ module Gamba
       utf8.valid_encoding? ? utf8 : utf8.force_encoding(Encoding::Windows_1252).encode(Encoding::UTF_8, undef: :replace)
     end
     private_class_method :decode_name
-
-    def self.signer_name(certificate)
-      common_name(certificate) || certificate.subject
-    end
 
     # The signer as a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253), never its escaped
     # bytes.
