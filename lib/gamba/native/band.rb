@@ -56,31 +56,45 @@ module Gamba
         stack
       end
 
-      # A page written before the total is known, whose band reads it, shows a form XObject drawn at the end.
+      # A page written before the total is known, whose band reads it, shows a form XObject drawn at the end. The
+      # band may read it while it is built or measured (a table's block, a row answering lazily): measuring stops
+      # there too, in the font it began in.
       def paint
         number = @prawn.page_number
         total = @prawn.streaming? ? @prawn.__send__(:known_page_total) : @prawn.page_count
-        stack = catch(WrittenPage) { stack(total ? Page.new(number:, total:) : WrittenPage.new(number:)) }
+        page = total ? Page.new(number:, total:) : WrittenPage.new(number:)
+        measured = @prawn.__send__(:save_font) do
+          catch(WrittenPage) do
+            stack = stack(page)
+            [stack, stack.height(@prawn, @prawn.margin_box.width)]
+          end
+        end
         # The repeater draws each page from the same graphic state.
-        return @prawn.__send__(:draw_when_total_known, self, @total_state ||= @prawn.graphic_state.dup) { paint } if stack.equal?(WrittenPage)
+        return @prawn.__send__(:draw_when_total_known, self, @total_state ||= @prawn.graphic_state.dup) { paint } if measured.equal?(WrittenPage)
 
-        draw(stack, number)
+        draw(*measured, number)
       end
 
       # On the whole page as bounds: a table of the band then finds room where the margin box has none.
-      def draw(stack, number)
-        body = @prawn.margin_box
-        height = stack.height(@prawn, body.width)
+      def draw(stack, height, number)
         if height > @height + FIT_TOLERANCE_POINTS
           raise Prawn::Errors::CannotFit, "the #{@name} is #{height.round(1)} pt high on page #{number}, " \
             "#{@height.round(1)} pt were kept for it, its height on the page it was declared on"
         end
 
+        body = @prawn.margin_box
         top = (@name == :header) ? body.absolute_top + @gap + @height : body.absolute_bottom - @gap
         @prawn.debug_overlay&.outline(body.absolute_left, top, body.width, height)
-        @prawn.tag_artifact(:Pagination, @name.capitalize) do
-          @prawn.canvas { stack.paint(@prawn, body.absolute_left, top, body.width) }
+        thrown = catch(WrittenPage) do
+          @prawn.tag_artifact(:Pagination, @name.capitalize) do
+            @prawn.canvas { stack.paint(@prawn, body.absolute_left, top, body.width) }
+          end
+          nil
         end
+        return unless thrown
+
+        raise ArgumentError, "the #{@name} reads page.total on page #{number} only once drawing, after it was built and " \
+          "measured without it: in a document written as it is built (Gamba.document(to:)), read it in the #{@name}'s block"
       end
     end
   end

@@ -174,6 +174,27 @@ class StreamingTest < Minitest::Test
     assert_includes error.message, "go_to_page goes back to page 1, which is written already"
   end
 
+  # A band reading the total while it is measured, as a table's block does, waits for it as one reading it in its
+  # block; a form field drawn once the total is known names the page it is on.
+  def test_a_band_reading_the_total_while_measured_and_its_fields_are_drawn_as_render_draws_them
+    build = lambda do |document|
+      document.footer do |footer, page|
+        footer.table([{label: "Page", value: page.number.to_s}]) { |table| table.row(0).font_style = :bold if page.number == page.total }
+        footer.text_field "initials#{page.number}", width: 60, height: 14
+      end
+      2.times { |index| document.text "Alice #{index}" and document.page_break }
+      document.text "Bob"
+    end
+    built = Gamba.document { build.call(_1) }.to_s
+    pdf = streamed { build.call(_1) }
+
+    assert_empty Gamba::PdfCheck.page_differences(built, pdf)
+    reader = PDF::Core::Reader.new(pdf)
+    reader.pages.each do |reference, page|
+      Array(reader.resolve(page[:Annots])).each { assert_equal reference, reader.resolve(_1)[:P] }
+    end
+  end
+
   # A band drawn once the total is known links from the page it is on, as render's does.
   def test_a_band_reading_the_total_links_from_each_page
     build = lambda do |document|
@@ -332,6 +353,66 @@ class StreamingTest < Minitest::Test
       assert_includes error.message, "total"
       assert_empty Dir.children(directory)
     end
+  end
+
+  # A relative file name names the file in the directory the document began in; a path rename cannot replace (a
+  # mount point) gets the file copied in place.
+  def test_a_file_name_is_the_one_given_when_the_document_began
+    hello = streamed { _1.text "Hello" }
+    Dir.mktmpdir do |directory|
+      first = File.join(directory, "first")
+      second = File.join(directory, "second")
+      Dir.mkdir(first)
+      Dir.mkdir(second)
+      document = Dir.chdir(first) { Gamba.document(to: "out.pdf").tap { _1.text "Hello" } }
+      Dir.chdir(second) { document.close }
+      assert_equal hello, File.binread(File.join(first, "out.pdf"))
+      assert_equal ["out.pdf"], Dir.children(first)
+
+      mounted = File.join(directory, "mounted.pdf")
+      File.write(mounted, "old")
+      document = Gamba.document(to: mounted).tap { _1.text "Hello" }
+      File.singleton_class.alias_method(:gamba_rename, :rename)
+      File.define_singleton_method(:rename) { |*| raise Errno::EBUSY }
+      begin
+        document.close
+      ensure
+        File.singleton_class.alias_method(:rename, :gamba_rename)
+        File.singleton_class.remove_method(:gamba_rename)
+      end
+      assert_equal hello, File.binread(mounted)
+      assert_equal %w[first mounted.pdf second], Dir.children(directory).sort
+    end
+  end
+
+  # A block may close or abandon its document itself.
+  def test_a_block_closing_or_abandoning_its_document_is_left_as_it_did
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      Gamba.document(to: path) { |document| document.text "Hello" and document.close }
+      assert_equal 1, Gamba.page_count(File.binread(path))
+      File.delete(path)
+      document = Gamba.document(to: path) { |inside| inside.text "Hello" and inside.abandon }
+      assert_empty Dir.children(directory)
+      assert_includes refusal { document.close }, "the document was abandoned"
+    end
+  end
+
+  # An image written goes with its pixels; drawn again, it is the same image.
+  def test_an_image_written_lets_its_pixels_go
+    build = lambda do |document|
+      document.image IMAGE, width: 100
+      document.page_break
+      document.image IMAGE, width: 50
+    end
+    registry = nil
+    pdf = streamed do |document|
+      build.call(document)
+      registry = document.prawn.__send__(:image_registry)
+    end
+
+    assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, pdf)
+    assert_nil registry.values.first[:info].instance_variable_get(:@compressed_data)
   end
 
   # Render draws repeaters within the margin box: a page that breaks within other bounds, or in another font, writes

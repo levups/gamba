@@ -50,6 +50,8 @@ module Gamba
           attr_reader :file
 
           def initialize(path)
+            # Absolute: the document may close after the working directory changed.
+            path = File.expand_path(path)
             path = File.realpath(path) if File.symlink?(path) && File.exist?(path)
             stat = File.lstat(path) if File.exist?(path) || File.symlink?(path)
             replaceable = (stat.nil? || (stat.file? && stat.nlink == 1 && stat.owned? && stat.writable?)) && File.writable?(File.dirname(path))
@@ -59,19 +61,29 @@ module Gamba
             end
 
             @path = path
-            @mode = stat.mode & 0o7777 if stat
+            # A new file's mode is the umask's, which the system applies: read here, rather than from File.umask,
+            # which sets the process's umask to 0 for a moment, a moment in which another thread's new file is
+            # world-writable.
             @temporary = Dir::Tmpname.create([".gamba.", ".tmp"], File.dirname(path)) do |name|
-              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o600)
+              @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o666)
             end
+            @mode = (stat || @file.stat).mode & 0o7777
+            @file.chmod(0o600)
           end
 
-          # Closes the file, and renames it over path when it was written next to it.
+          # Closes the file, and renames it over path when it was written next to it. A path rename cannot replace,
+          # a mount point, gets the file copied in place.
           def commit
             file.close
             return unless @temporary
 
-            File.chmod(@mode || (0o666 & ~File.umask), @temporary)
-            File.rename(@temporary, @path)
+            File.chmod(@mode, @temporary)
+            begin
+              File.rename(@temporary, @path)
+            rescue Errno::EXDEV, Errno::EBUSY
+              File.open(@path, "wb") { IO.copy_stream(@temporary, _1) }
+              File.delete(@temporary)
+            end
           end
 
           # Removes the file unless committed; the error that stopped the document stands, not one closing raises.
@@ -171,9 +183,14 @@ module Gamba
         end
 
         # Images are final once made: they go out with the first page drawing them.
+        # Drawn again, an image needs only its size: its pixels go once it is written.
         def new_images
           images = @objects[@stream.written_objects..].select { _1.stream? && _1.data.is_a?(Hash) && _1.data[:Subtype] == :Image }
           @stream.written_objects = @objects.size
+          unless images.empty? || @image_registry.nil?
+            written = images.to_h { [_1, true] }.compare_by_identity
+            @image_registry.each_value { _1[:info].release_data if written[_1[:obj]] && _1[:info].respond_to?(:release_data) }
+          end
           images
         end
 
@@ -220,7 +237,11 @@ module Gamba
               form.empty_stream = true
               page.stamp_stream(form, frozen: false) { save_graphics_state(state, &block) }
               annotations = form.data.delete(:Annots)
-              (page.dictionary.data[:Annots] ||= []).concat(annotations) if annotations
+              if annotations
+                # A widget names the page it is on, which the form stood for while it was drawn.
+                annotations.each { _1.data[:P] = page.dictionary if _1.data.is_a?(Hash) && _1.data.key?(:P) }
+                (page.dictionary.data[:Annots] ||= []).concat(annotations)
+              end
               @stream.writer.write_finished([form], [], nil)
               form.data = nil
             end
@@ -253,6 +274,7 @@ module Gamba
         # The pages left, then what only the end knows, then the cross-reference stream; a file name gets its file.
         def close_stream
           raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless streaming?
+          raise ArgumentError, "the document was abandoned: nothing more is written" if @stream == :abandoned
           raise ArgumentError, "the document is closed already: it is written" unless @stream.is_a?(Stream)
 
           draw_page_totals
@@ -278,8 +300,12 @@ module Gamba
           return unless @stream.is_a?(Stream)
 
           stream = @stream
-          @stream = :closed
+          @stream = :abandoned
           stream.file&.discard
+        end
+
+        def stream_open?
+          @stream.is_a?(Stream)
         end
 
         def written_page?(number)
