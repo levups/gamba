@@ -11,7 +11,7 @@ class PdfObjects
   PAINTING = /(?:\A|\s)(?:BT|BI|Do|m|re|sh)\z/
   def initialize(pdf)
     json = Gamba::PdfCheck.with_path(pdf) do |path|
-      Open3.capture2("qpdf", "--json=2", "--json-stream-data=inline", "--decode-level=generalized", path).first
+      Open3.capture2("qpdf", "--json=2", "--json-stream-data=inline", "--decode-level=generalized", path).first.force_encoding(Encoding::UTF_8)
     end
     @objects = JSON.parse(json).fetch("qpdf").last
   end

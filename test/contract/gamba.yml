@@ -5,7 +5,7 @@ Gamba:
   ".combine": [req sources, key page_size, key orientation]
   ".document": [keyrest options]
   ".eager_load!": []
-  ".fill": [req pdf, opt values, key flatten, keyrest named]
+  ".fill": [req pdf, opt values, key flatten, key font, keyrest named]
   ".last_resort_font": []
   ".last_resort_font=": [req file]
   ".page_count": [req pdf]
@@ -70,10 +70,10 @@ Gamba::Layout::Canvas:
 Prawn::Document:
   "#gamba": [key debug]
   "#check_box": [req name, keyreq at, key size, key checked, key tooltip]
-  "#choice_field": [req name, keyreq at, keyreq width, keyreq height, keyreq options, key value, key size, key list, key tooltip]
+  "#choice_field": [req name, keyreq at, keyreq width, keyreq height, keyreq options, key value, key size, key list, key tooltip, key font]
   "#factur_x": [req invoice, key profile, key rules, key filename, key description]
   "#radio_buttons": [req name, keyreq buttons, key size, key selected, key tooltip]
-  "#text_field": [req name, keyreq at, keyreq width, keyreq height, key value, key size, key multiline, key password, key comb, key max_length, key tooltip]
+  "#text_field": [req name, keyreq at, keyreq width, keyreq height, key value, key size, key multiline, key password, key comb, key max_length, key tooltip, key font]
   "#sign": [keyreq certificate, key key, key signer, key chain, key timestamp, key reason, key location, key contact, key signed_at, key appearance, key tooltip]
   "#spot_color": [req name, key cmyk, key rgb, key tint]
 # An invoice as data, for Factur-X: what it computes, and its XML.

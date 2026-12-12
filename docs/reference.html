@@ -377,10 +377,10 @@
         <h3 class="reference-signature"><code>document.text_field(name, **options)</code><br><code>container.text_field(name, **options)</code><br><code>document.check_box(name, **options)</code><br><code>container.check_box(name, **options)</code><br><code>document.radio_button(name, value:, **options)</code><br><code>container.radio_button(name, value:, **options)</code><br><code>document.choice_field(name, options:, **settings)</code><br><code>container.choice_field(name, options:, **settings)</code></h3>
         <p>Fields a reader fills in, placed as boxes where the layout puts them: a text or choice field takes the width of its box, one line high, a check box or radio button its <code>size</code>, 12 unless told. Radio buttons of one name form one field, whatever boxes hold them; a field named like one already written is that field again. <a href="guide.html#forms">More in the guide</a>.</p>
         <dl class="reference-options">
-          <dt>text_field</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>tooltip</code> <code>height</code> <code>value</code> <code>size</code> <code>multiline</code> <code>password</code> <code>comb</code> <code>max_length</code></dd>
+          <dt>text_field</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>tooltip</code> <code>height</code> <code>value</code> <code>size</code> <code>multiline</code> <code>password</code> <code>comb</code> <code>max_length</code> <code>font</code></dd>
           <dt>check_box</dt><dd><code>width</code> <code>keep_with_next</code> <code>tooltip</code> <code>size</code> <code>checked</code></dd>
           <dt>radio_button</dt><dd><code>width</code> <code>keep_with_next</code> <code>tooltip</code> <code>size</code> <code>selected</code></dd>
-          <dt>choice_field</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>tooltip</code> <code>height</code> <code>value</code> <code>size</code> <code>list</code></dd>
+          <dt>choice_field</dt><dd><code>width</code> <code>grow</code> <code>keep_with_next</code> <code>tooltip</code> <code>height</code> <code>value</code> <code>size</code> <code>list</code> <code>font</code></dd>
         </dl>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">document</span><span class="p">.</span><span class="nf">stack</span><span class="p">(</span><span class="ss">gap: </span><span class="mi">8</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">form</span><span class="o">|</span>
@@ -399,7 +399,7 @@
         </div>
       </article>
       <article id="form-fields" class="reference-entry">
-        <h3 class="reference-signature"><code>pdf.text_field(name, at:, width:, height:, value: …, size: …, multiline: …, password: …, comb: …, max_length: …, tooltip: …)</code><br><code>pdf.check_box(name, at:, size: …, checked: …, tooltip: …)</code><br><code>pdf.radio_buttons(name, buttons:, size: …, selected: …, tooltip: …)</code><br><code>pdf.choice_field(name, at:, width:, height:, options:, value: …, size: …, list: …, tooltip: …)</code></h3>
+        <h3 class="reference-signature"><code>pdf.text_field(name, at:, width:, height:, value: …, size: …, multiline: …, password: …, comb: …, max_length: …, tooltip: …, font: …)</code><br><code>pdf.check_box(name, at:, size: …, checked: …, tooltip: …)</code><br><code>pdf.radio_buttons(name, buttons:, size: …, selected: …, tooltip: …)</code><br><code>pdf.choice_field(name, at:, width:, height:, options:, value: …, size: …, list: …, tooltip: …, font: …)</code></h3>
         <p>Fields a reader fills in, placed like Prawn’s boxes, <code>at:</code> being the top left corner in the current bounding box. <a href="guide.html#forms">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="no">Prawn</span><span class="o">::</span><span class="no">Document</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="ss">page_size: </span><span class="p">[</span><span class="mi">360</span><span class="p">,</span> <span class="mi">90</span><span class="p">],</span> <span class="ss">margin: </span><span class="mi">18</span><span class="p">)</span> <span class="k">do</span>
@@ -412,7 +412,7 @@
         </div>
       </article>
       <article id="fill" class="reference-entry">
-        <h3 class="reference-signature"><code>Gamba.fill(pdf, values = …, flatten: …, **named)</code></h3>
+        <h3 class="reference-signature"><code>Gamba.fill(pdf, values = …, flatten: …, font: …, **named)</code></h3>
         <p>A PDF form with its fields set by full name: a text or a choice takes its value, a check box true or false, radio buttons the state to turn on. <code>flatten: true</code> draws the values into the pages and leaves no form. <a href="guide.html#forms">More in the guide</a>.</p>
         <div class="reference-example">
 <pre><code class="language-ruby"><span class="n">form</span> <span class="o">=</span> <span class="no">Prawn</span><span class="o">::</span><span class="no">Document</span><span class="p">.</span><span class="nf">new</span><span class="p">(</span><span class="ss">page_size: </span><span class="p">[</span><span class="mi">360</span><span class="p">,</span> <span class="mi">60</span><span class="p">],</span> <span class="ss">margin: </span><span class="mi">18</span><span class="p">)</span> <span class="k">do</span>
