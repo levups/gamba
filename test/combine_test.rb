@@ -720,6 +720,75 @@ d) Tj"
     assert Timeout.timeout(10) { Gamba.combine([{pdf: source, pages: [1]}]) }
   end
 
+  # A chain looping back through an action that goes to a kept action leaves nothing of the one that goes.
+  def test_a_kept_action_looping_back_through_one_left_out_leaves_nothing_of_it
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      kept = ref!(S: :URI, URI: literal.call("https://example.com/a"))
+      kept.data[:Next] = ref!(S: :ResetForm, Fields: [widget], Next: [kept, ref!(S: :URI, URI: literal.call("https://example.com/b"))])
+      link_annotation([0, 0, 50, 50], A: kept)
+    end.render
+
+    written = qpdf(Gamba.combine([{pdf: source, pages: [1]}]), %w[--qdf --object-streams=disable])
+
+    ["null", "/ResetForm"].each { refute_includes written, _1 }
+    assert_includes written, "example.com/b"
+  end
+
+  # A source leaving nothing out keeps its action chains whole, however long.
+  def test_a_source_leaving_nothing_out_keeps_long_action_chains
+    source = Prawn::Document.new do
+      chain = nil
+      71.times { |index| chain = ref!({S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/#{index}"), Next: chain}.compact) }
+      link_annotation([0, 0, 50, 50], A: chain)
+    end.render
+
+    written = qpdf(Gamba.combine([source]), %w[--qdf --object-streams=disable])
+
+    assert_equal 71, written.scan("/S /URI").size
+  end
+
+  # What a page left out lists among its annotations that is no annotation is not left out: the page kept that uses
+  # it keeps it.
+  def test_what_a_page_left_out_lists_as_annotation_but_is_none_stays
+    source = Prawn::Document.new do
+      text "alice body"
+      contents = state.page.dictionary.data[:Contents]
+      start_new_page
+      text "bob body"
+      state.page.dictionary.data[:Annots] = [contents]
+    end.render
+
+    written = qpdf(Gamba.combine([{pdf: source, pages: [1]}]), %w[--qdf --object-streams=disable])
+
+    assert_includes written, "alice body"
+  end
+
+  # A field whose listed kids all sit on pages left out stays when a widget of a page kept names it as its parent.
+  def test_a_field_named_as_parent_by_a_kept_widget_stays
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      text_field "alice_field", at: [0, 600], width: 100, height: 20
+      alice = state.page.dictionary.data[:Annots].last
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      bob = state.page.dictionary.data[:Annots].last
+      field = ref!(FT: :Tx, T: literal.call("shared"), V: literal.call("alice value"), Kids: [bob])
+      [alice, bob].each { _1.data[:Parent] = field }
+      acro_form[:Fields].reject! { _1.equal?(alice) || _1.equal?(bob) }
+      acro_form[:Fields] << field
+    end.render
+
+    objects = PdfObjects.new(Gamba.combine([{pdf: source, pages: [1]}]))
+    widget = objects.value(objects.value(objects.pages.first)["/Annots"].last)
+
+    assert_equal "u:alice value", objects.value(widget["/Parent"])["/V"]
+  end
+
   # A submission naming many fields left out is answered in time linear in its list. They are many and repeated far
   # apart, so that the list does not deflate past what a file may decode.
   def test_a_long_list_of_fields_left_out_is_answered_in_linear_time

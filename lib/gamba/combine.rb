@@ -672,16 +672,43 @@ module Gamba
 
     # The annotations of pages left out, and the fields whose widgets all sit on pages left out, are left out too: an
     # action, a structure element or a popup of what is kept that names one leads nowhere, instead of writing it. A
-    # field with no widget on any page sits on none left out.
+    # field with no widget on any page sits on none left out, and one a widget kept names as its parent, or its
+    # parent's, stays. What a page lists among its annotations that is none, without a rectangle, is not left out. A
+    # source leaving no annotation out leaves its actions as they are.
     def leave_out_annotations(selected, all_pages)
       kept = annotation_numbers(selected)
-      left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) }
-      return if left.empty?
+      left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) || !annotation?(@reader.object(number)) }
+      @leaving_out = !left.empty?
+      return unless @leaving_out
 
       left.each_key { @copier.leave_out(_1) }
+      keep_widgets_parents(kept)
       form = @reader.resolve(@reader.catalog[:AcroForm])
       visited = {}
       listed(form[:Fields]).each { leave_out_unless_kept(_1, kept, left, 0, visited) } if form.is_a?(Hash)
+    end
+
+    def annotation?(object)
+      object.is_a?(Hash) && object.key?(:Rect)
+    end
+
+    # The fields above the widgets kept, added to them: a field stays when one of its widgets does, whether or not
+    # its kids list it.
+    def keep_widgets_parents(kept)
+      kept.keys.each do |number|
+        object = @reader.object(number)
+        subtype = object.is_a?(Hash) && object[:Subtype]
+        next unless (subtype.respond_to?(:value) ? subtype.value : subtype.to_s) == "Widget"
+
+        MAX_NAME_TREE_DEPTH.times do
+          parent = object[:Parent]
+          break unless parent.is_a?(PDF::Core::Reader::Ref) && !kept.key?(parent.number)
+
+          kept[parent.number] = true
+          object = @reader.resolve(parent)
+          break unless object.is_a?(Hash)
+        end
+      end
     end
 
     # An /Annots array the pages share is walked once.
@@ -777,7 +804,7 @@ module Gamba
     # action taking another's place is one object they all share.
     def acting_on_fields_kept(action)
       dictionary = value_of(action)
-      return action unless dictionary.is_a?(Hash)
+      return action unless @leaving_out && dictionary.is_a?(Hash)
 
       @actions_left.fetch(dictionary) { @actions_left[dictionary] = action_left(action) }
     end
@@ -793,15 +820,15 @@ module Gamba
 
     # An action as acting_on_fields_kept leaves it, followed by its chain: the actions that take its place when it goes,
     # none when nothing of it is left. Each action of the source is answered and walked once, however many actions
-    # chain to it. A chain looping back to an action while it is walked reaches it as it stands, or nothing of it when
-    # it goes, its chain taking its place where the walk first reached it; one reaching past MAX_NAME_TREE_DEPTH is cut
-    # there, as what lies beyond is not answered.
+    # chain to it. A chain looping back to an action while it is walked is cut there, so that what takes the place of
+    # one that goes is never copied from a chain not walked yet; one reaching past MAX_NAME_TREE_DEPTH is cut there,
+    # as what lies beyond is not answered. Only a source leaving annotations out walks them.
     def actions_kept(action, depth)
       dictionary = value_of(action)
       return [action] unless dictionary.is_a?(Hash)
 
       if @actions_walked.key?(dictionary)
-        return @actions_walked[dictionary] || (action_kept?(dictionary) ? [action] : [])
+        return @actions_walked[dictionary] || []
       end
       return [] if depth >= MAX_NAME_TREE_DEPTH
 
