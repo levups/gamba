@@ -157,19 +157,19 @@ module Gamba
     end
 
     # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
-    # (Factur-X's invoice), which the copy leaves out, or its metadata may claim PDF/A-1, whose file structure, without
-    # object streams, the copy does not write.
+    # (Factur-X's invoice), which the copy leaves out, or its metadata may claim a PDF/A part the copy does not write:
+    # PDF/A-1 forbids its object streams, PDF/A-4 its information dictionary.
     def claims_kept?
       catalog = @reader.catalog
       names = @reader.resolve(catalog[:Names])
       return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
 
-      no_pdf_a_1_claim?(catalog)
+      pdf_a_2_or_3_at_most?(catalog)
     end
 
-    # Metadata read, and claiming no PDF/A part 1, whatever prefix its namespace takes; metadata that cannot be read
-    # (too long, in a filter the reader does not decode, not UTF-8) may claim it.
-    def no_pdf_a_1_claim?(catalog)
+    # Metadata read, and claiming no PDF/A part but 2 or 3, whatever prefix its namespace takes; metadata that cannot
+    # be read (too long, in a filter the reader does not decode, not UTF-8) may claim another.
+    def pdf_a_2_or_3_at_most?(catalog)
       metadata = @reader.resolve(catalog[:Metadata])
       return true if metadata.nil?
       return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
@@ -180,7 +180,7 @@ module Gamba
 
       prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']http://www\.aiim\.org/pdfa/ns/id/["']}).map(&:first)
       parts = prefixes.flat_map { |prefix| xml.scan(/(?<![\w.-])#{Regexp.escape(prefix)}:part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first } }
-      !parts.empty? && parts.none?("1")
+      !parts.empty? && parts.all? { %w[2 3].include?(_1) }
     rescue PDF::Core::Reader::LimitExceeded
       raise
     rescue Prawn::Errors::MalformedPDF

@@ -172,7 +172,7 @@ class FormFontsTest < Minitest::Test
     end
 
     part = ->(prefix, number) { %(<rdf:Description rdf:about="" xmlns:#{prefix}="http://www.aiim.org/pdfa/ns/id/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><#{prefix}:part>#{number}</#{prefix}:part><pdfuaid:part>1</pdfuaid:part></rdf:Description>) }
-    {[part.call("a", 3)] => true, [part.call("a", 1)] => false, ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false}.each do |(xml, filter), kept|
+    {[part.call("a", 3)] => true, [part.call("a", 2)] => true, [part.call("a", 1)] => false, [part.call("a", 4)] => false, ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false}.each do |(xml, filter), kept|
       metadata = filter ? "#{xml.unpack1("H*")}>" : xml
       source = Prawn::Document.new do
         text_field "name", at: [0, 700], width: 100, height: 20
