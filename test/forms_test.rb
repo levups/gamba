@@ -54,7 +54,7 @@ class FormsTest < Minitest::Test
     assert_raises(ArgumentError) { document.text_field "", at: [0, 700], width: 100, height: 20 }
     assert_raises(ArgumentError) { document.radio_buttons "size", buttons: {"s" => [0, 0]}, selected: "xl" }
     assert_raises(ArgumentError) { document.choice_field "country", at: [0, 700], width: 100, height: 20, options: %w[France], value: "Spain" }
-    assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700] }
+    assert_raises(Prawn::Errors::PdfAViolation) { Prawn::Document.new(pdf_a: true).text_field "name", at: [0, 700], width: 100, height: 20, value: "Alice" }
     assert_raises(Prawn::Errors::PdfUaViolation) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).prawn.check_box "agree", at: [0, 700] }
     assert_raises(ArgumentError) { document.check_box "agree", at: [0, 700], tooltip: 42 }
     refute_includes Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(document.render), "-").first.b, "/Widget"
@@ -109,8 +109,7 @@ class FormsTest < Minitest::Test
     repeated.prawn.repeat(:all, dynamic: true) { repeated.prawn.text_field "initials", at: [0, 50], width: 50, height: 20, tooltip: "Initials" }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /by a repeater/) { repeated.to_s }
     assert_raises_with(Prawn::Errors::PdfUaViolation, /list items/) { ua.call.stack(role: :list) { _1.check_box "agree", tooltip: "Agree" } }
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { ua.call.text_field "name", tooltip: "Name", value: "Alice" }
-    assert_raises(Prawn::Errors::PdfAViolation) { Gamba.document(pdf_a: :a, lang: "en").prawn.check_box "agree", at: [0, 700], tooltip: "Agree" }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).text_field "name", tooltip: "Name", value: "Alice" }
 
     [{}, {background: "eeeeee"}, {keep_together: true}].each do |options|
       assert_raises_with(Prawn::Errors::PdfUaViolation, /stack's header .* the field "all"/) do
@@ -129,8 +128,11 @@ class FormsTest < Minitest::Test
       end
     end
 
+    # A family registered as "Helvetica" is that font, embedded: never the unembedded /Helv.
     helvetica = ua.call.tap { _1.register_font "Helvetica", normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf") }
-    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) { helvetica.text_field "name", tooltip: "Name", value: "Zoë" }
+    helvetica.text_field "name", tooltip: "Name", value: "Zoë", font: "Helvetica"
+    default_appearance = qpdf_objects(helvetica.to_s).values.filter_map { _1["value"] }.grep(Hash).find { _1["/T"] }.fetch("/DA").delete_prefix("u:")
+    assert_match(%r{\A/F}, default_appearance)
 
     document = ua.call
     document.radio_button "size", value: "s", tooltip: "Size"
@@ -140,7 +142,7 @@ class FormsTest < Minitest::Test
   def test_a_field_whose_value_cannot_be_drawn_leaves_neither_widget_nor_element_behind
     document = dejavu(Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}))
     document.text "Order", role: :h1
-    assert_raises(Prawn::Errors::PdfUaViolation) { document.prawn.text_field "name", at: [0, 600], width: 100, height: 20, value: "Alice", tooltip: "Name" }
+    assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.prawn.text_field "name", at: [0, 600], width: 100, height: 20, value: "\u{10FFFD}", tooltip: "Name" }
     document.check_box "agree", tooltip: "I agree"
     pdf = document.to_s
     objects = PdfObjects.new(pdf)
