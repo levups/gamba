@@ -18,13 +18,69 @@ module Gamba
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
     MAX_FONT_SIZE_POINTS = 1000
 
+    # A document lending a font file its loading and subsetting: the objects the font embeds are written by the
+    # block, into the filled PDF, once every value is drawn. taken: font names the form uses already, which the
+    # font's skip, by the numbers of those named F<number>.<subset>, as the font's own are: looked up in a set, a
+    # crafted form naming thousands of fonts costs no more than one.
+    class FontHost < Prawn::Document
+      def initialize(taken, &reference)
+        super(&nil)
+        @taken_numbers = taken.filter_map { _1.to_s[/\AF(\d+)\./, 1]&.to_i }.to_set
+        @reference = reference
+        @embedding = []
+      end
+
+      def ref!(data, stream = nil)
+        @reference ? @reference.call(data, stream) : super
+      end
+
+      def before_render(&block)
+        @reference ? @embedding << block : super
+      end
+
+      def embed_fonts
+        @embedding.each(&:call)
+      end
+
+      private
+
+      def font_number_taken?(number)
+        @taken_numbers&.include?(number) || super
+      end
+    end
+
     # Draws field appearances with Gamba::Forms, its objects written by the block: the fill's, or a signature's.
+    # font: a TrueType or OpenType file drawn in and embedded instead of Helvetica; taken: the names of the form's
+    # fonts, which its own avoid.
     class Appearances
       include Gamba::Forms
 
-      def initialize(&reference)
+      attr_reader :font
+
+      def initialize(font: nil, taken: [], &reference)
         @reference = reference
         @fonts = {TEXT_FONT.to_sym => yield({Type: :Font, Subtype: :Type1, BaseFont: :Helvetica, Encoding: :WinAnsiEncoding}, nil)}
+        return unless font
+
+        @host = FontHost.new(taken.map(&:to_sym) + @fonts.keys, &reference)
+        @font = @host.find_font(font.to_s)
+        raise ArgumentError, "font is #{font.inspect}: give a TrueType or OpenType file, which the filled values embed" if @font.is_a?(Prawn::Fonts::AFM)
+      end
+
+      # The fonts the appearances drew in, embedded with the glyphs they used.
+      def finish
+        @host&.embed_fonts
+      end
+
+      # The default appearance of a field drawn in font, and the form's fonts it names, which hold every subset
+      # drawn in.
+      def setting(size)
+        named = EmbeddedFont.new(@font)
+        text_appearance_setting(size, named).tap { add_form_fonts(named) }
+      end
+
+      def form_fonts_used
+        @fonts.except(TEXT_FONT.to_sym)
       end
 
       def ref!(data, stream = nil)
@@ -45,21 +101,22 @@ module Gamba
       end
 
       def text(value, width, height, size, multiline:, cells:)
-        text_field_appearance(value, width, height, size, multiline:, cells:)
+        text_field_appearance(value, width, height, size, multiline:, cells:, font: @font)
       end
 
-      # A list box shows every option the file gives: a character of another option that Helvetica cannot draw
-      # shows as "?", and only the value set, the caller's own, raises.
+      # A list box shows every option the file gives: a character of another option that the font, Helvetica or
+      # font:, cannot draw shows as "?", and only the value set, the caller's own, raises.
       def list(options, value, width, height, size)
-        list_appearance(options, value, width, height, size, drawn: options.map { (_1 == value) ? _1 : drawable(_1) })
+        list_appearance(options, value, width, height, size, font: @font, drawn: options.map { (_1 == value) ? _1 : drawable(_1) })
       end
 
       def drawable(text)
-        text.each_char.map { drawable_character?(_1) ? _1 : "?" }.join
+        embedded = @font && EmbeddedFont.new(@font)
+        text.each_char.map { drawable_character?(_1, embedded) ? _1 : "?" }.join
       end
 
-      def drawable_character?(character)
-        form_text(character)
+      def drawable_character?(character, embedded)
+        form_text(character, embedded)
         true
       rescue Prawn::Errors::IncompatibleStringEncoding
         false
@@ -70,29 +127,95 @@ module Gamba
       end
     end
 
-    def initialize(values, flatten:)
+    def initialize(values, flatten:, font: nil)
       super()
       raise ArgumentError, "values is #{values.inspect}: give a Hash of field names and values" unless values.is_a?(Hash)
 
       @values = values.transform_keys(&:to_s)
       @flatten = flatten
+      @font = font
     end
 
     private
 
-    # A filled form claims no PDF/UA conformance: the appearances Gamba draws are not tagged.
-    def note_pdf_ua(_reader, _tagged, _bookmarks)
+    # Filled in an embedded font, the form keeps what the source claims and asks of viewers: its XMP metadata, where
+    # PDF/A and PDF/UA are declared, the output intents and the file identifier PDF/A asks for, and its viewer
+    # preferences. In Helvetica, which is not embedded, those claims would be false, as they would be for flattened
+    # values, drawn outside the structure tree: the filled PDF goes without them, as a combined one. So it does when
+    # the copy cannot keep them true (claims_kept?). The information dictionary comes along, which the XMP mirrors.
+    def copy_source(pdf:, **)
+      version = super
+      return version unless @font && !@flatten && claims_kept?
+
+      @kept_catalog = @reader.catalog.slice(:Metadata, :OutputIntents, :ViewerPreferences).transform_values { @copier.copy(_1) }
+      # PDF/A reads the metadata stream unfiltered, as Gamba writes its own.
+      @kept_catalog[:Metadata].uncompressed = true if @kept_catalog[:Metadata].respond_to?(:uncompressed=)
+      info = @reader.resolve(@reader.trailer[:Info])
+      @kept_info = info.transform_values { @copier.copy(_1) } if info.is_a?(Hash)
+      @copier.finish
+      version
+    end
+
+    # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
+    # (Factur-X's invoice), which the copy leaves out, or its metadata may claim PDF/A-1, whose file structure, without
+    # object streams, the copy does not write.
+    def claims_kept?
+      catalog = @reader.catalog
+      names = @reader.resolve(catalog[:Names])
+      return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
+
+      no_pdf_a_1_claim?(catalog)
+    end
+
+    # Metadata read, and claiming no PDF/A part 1, whatever prefix its namespace takes; metadata that cannot be read
+    # (too long, in a filter the reader does not decode, not UTF-8) may claim it.
+    def no_pdf_a_1_claim?(catalog)
+      metadata = @reader.resolve(catalog[:Metadata])
+      return true if metadata.nil?
+      return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
+
+      xml = @reader.decoded(metadata).b
+      return false if xml.bytesize > MAX_XMP_BYTES || xml.include?("\0")
+      return true unless xml.include?("http://www.aiim.org/pdfa/ns/id/")
+
+      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']http://www\.aiim\.org/pdfa/ns/id/["']}).map(&:first)
+      parts = prefixes.flat_map { |prefix| xml.scan(/(?<![\w.-])#{Regexp.escape(prefix)}:part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first } }
+      !parts.empty? && parts.none?("1")
+    rescue PDF::Core::Reader::LimitExceeded
+      raise
+    rescue Prawn::Errors::MalformedPDF
+      false
+    end
+
+    def identified?
+      !@kept_catalog.nil?
+    end
+
+    def finish_info(info)
+      info.data.replace(@kept_info) if @kept_info
+    end
+
+    # A filled form makes no PDF/UA claim of its own: in an embedded font, it keeps the source's metadata, and its
+    # claim with it; in Helvetica, it claims nothing. whole is false when a tagged source's structure did not come
+    # over whole.
+    def note_pdf_ua(_reader, whole, _bookmarks)
+      @whole_structure = whole
     end
 
     def finish_catalog(root)
+      root.data.merge!(@kept_catalog) if @kept_catalog
       @page_copies = @kids
       form = value_of(root.data[:AcroForm])
-      fields = form.is_a?(Hash) ? terminal_fields(form[:Fields], "", {}, 0) : {}
+      # A field with no default appearance of its own, or from its parents, takes the form's (ISO 32000-1 §12.7.3.3).
+      fields = form.is_a?(Hash) ? terminal_fields(form[:Fields], "", form.slice(:DA), 0) : {}
       unknown = @values.keys - fields.keys
       raise ArgumentError, "this PDF has no field #{unknown.map(&:inspect).join(", ")}: its fields are #{fields.keys.inspect}" unless unknown.empty?
 
-      @appearances = Appearances.new { |data, stream| reference(data).tap { _1.stream = stream if stream } }
+      taken = form_font_dictionary(form)&.keys || []
+      @appearances = Appearances.new(font: @font, taken:) { |data, stream| reference(data).tap { _1.stream = stream if stream } }
       @values.each { |name, value| fill(fields.fetch(name), value) }
+      @appearances.finish
+      merge_form_fonts(form) unless @flatten
       fields.each_value { |field| strip_actions(field) }
       if @flatten
         root.data.delete(:AcroForm)
@@ -148,8 +271,8 @@ module Gamba
       max_length = value_of(field[:MaxLen])
       # A crafted file's MaxLen may be anything: the value is then drawn on one line, not in cells.
       cells = max_length if flags.anybits?(Forms::COMB) && max_length.is_a?(Integer) && max_length.positive?
-      each_widget(field) do |widget, width, height|
-        widget[:AP] = {N: @appearances.text(shown, width, height, font_size(field, widget), multiline: flags.anybits?(Forms::MULTILINE), cells:)}
+      each_widget(field) do |widget, width, height, size|
+        widget[:AP] = {N: @appearances.text(shown, width, height, size, multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end
     end
 
@@ -174,17 +297,60 @@ module Gamba
 
       field[:dictionary][:V] = @appearances.string(value.to_s)
       combo = field[:Ff].to_i.anybits?(Forms::COMBO)
-      each_widget(field) do |widget, width, height|
-        size = font_size(field, widget)
+      each_widget(field) do |widget, width, height, size|
         widget[:AP] = {N: combo ? @appearances.text(value.to_s, width, height, size, multiline: false, cells: nil) : @appearances.list(options, value.to_s, width, height, size)}
       end
     end
 
+    # Each widget, its size and font size; drawn in an embedded font, the widget's default appearance names it, and so
+    # does its field's where it has its own.
     def each_widget(field)
+      dictionary = field[:dictionary]
+      if @appearances.font && dictionary.key?(:DA) && !field[:widgets].any? { _1.equal?(dictionary) }
+        dictionary[:DA] = embedded_default_appearance(field, dictionary)
+      end
       field[:widgets].each do |widget|
         left, bottom, right, top = rectangle(widget)
-        yield widget, (right - left).abs, (top - bottom).abs
+        size = font_size(field, widget)
+        widget[:DA] = embedded_default_appearance(field, widget) if @appearances.font
+        yield widget, (right - left).abs, (top - bottom).abs, size
       end
+    end
+
+    # The default appearance the field had, its font the embedded one: its size, 0 for one that fits the box, and
+    # its colour stay for what readers type. One with no font to replace, or too long to read, is written anew.
+    def embedded_default_appearance(field, holder)
+      setting = @appearances.setting(font_size(field, holder))
+      appearance = (value_of(holder[:DA]) || field[:DA]).to_s.b
+      return setting if appearance.bytesize > MAX_DEFAULT_APPEARANCE_BYTES
+
+      appearance = appearance.gsub(/%[^\r\n]*/, " ")
+      font = nil
+      appearance.scan(%r{/[^\0\t\n\f\r /()<>\[\]{}%]+(?=[\0\t\n\f\r ]+[-+.\d]+[\0\t\n\f\r ]+Tf(?![^\0\t\n\f\r ()<>\[\]{}/%]))}) { font = Regexp.last_match }
+      return setting unless font
+
+      PDF::Core::LiteralString.new(appearance.dup.tap { _1[font.begin(0)...font.end(0)] = setting.to_s[%r{\A/\S+}] })
+    end
+
+    # The fonts of the form's resources, nil when a crafted file gives none, or not as dictionaries. create: makes
+    # them where missing.
+    def form_font_dictionary(form, create: false)
+      return unless form.is_a?(Hash)
+
+      resources = value_of(form[:DR])
+      return unless resources.is_a?(Hash) || create
+
+      form[:DR] = resources = {} unless resources.is_a?(Hash)
+      fonts = value_of(resources[:Font])
+      return fonts if fonts.is_a?(Hash)
+
+      resources[:Font] = {} if create
+    end
+
+    # The form's resources name the fonts the filled fields' default appearances point to.
+    def merge_form_fonts(form)
+      fonts = @appearances.form_fonts_used
+      form_font_dictionary(form, create: true)&.merge!(fonts) unless fonts.empty?
     end
 
     def on_states(widget)

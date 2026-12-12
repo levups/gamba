@@ -70,7 +70,8 @@ module Gamba
       finish_structure(root) if @structure
       finish_pdf_ua(root, info) if @pdf_ua_title
       finish_catalog(root)
-      PDF::Core::Writer.call(objects: @objects, root:, info:, version:)
+      finish_info(info)
+      PDF::Core::Writer.call(objects: @objects, root:, info:, version:, identified: identified?)
     ensure
       @io_uses = @bytes_by_io = nil
     end
@@ -79,6 +80,15 @@ module Gamba
 
     # What a subclass adds to the catalog once the pages are copied.
     def finish_catalog(_root)
+    end
+
+    # What a subclass puts in the information dictionary instead of Gamba's: a filled form keeps its source's.
+    def finish_info(_info)
+    end
+
+    # Whether the file gets an /ID in its trailer, which PDF/A asks for: one a subclass keeps PDF/A writes it.
+    def identified?
+      false
     end
 
     def page_size_in_points(page_size)

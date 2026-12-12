@@ -1,0 +1,277 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "json"
+require "open3"
+require "gamba/prawn"
+require_relative "support/pdf_objects"
+require_relative "../bench/native_bench"
+
+# Form fields drawn in an embedded font: the font: option, the current font of tagged and PDF/A documents, and
+# Gamba.fill's font:, checked by veraPDF and read back by qpdf and Poppler.
+class FormFontsTest < Minitest::Test
+  def test_a_pdf_ua_form_draws_values_and_list_boxes_in_its_embedded_font
+    pdf = order_form(pdf: :ua, lang: "en", info: {Title: "Order"}).to_s
+    fields = acro_form_fields(pdf).to_h { [_1["fullname"], _1] }
+
+    assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(pdf).fetch("name")
+    assert_equal "u:Ελένη Martin", fields.fetch("name")["value"]
+    refute_includes pdf, "/BaseFont /Helvetica"
+    assert_includes output("pdftotext", write(pdf), "-"), "Ελένη Martin"
+    assert_valid pdf, "ua1"
+  end
+
+  def test_pdf_a_documents_take_form_fields_drawn_in_their_font
+    pdf = order_form(pdf_a: :a, lang: "en", info: {Title: "Order"}).to_s
+
+    assert_equal %w[agree city code country name notes size], acro_form_fields(pdf).map { _1["fullname"] }.uniq.sort
+    assert_valid pdf, "3a"
+    assert_valid order_form(pdf_a: true).to_s, "3b"
+  end
+
+  def test_fill_in_an_embedded_font_names_it_in_linear_time_past_a_form_naming_thousands_of_fonts
+    font = dejavu_file
+    form = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 100, height: 20
+      fonts = send(:acro_form)[:DR][:Font]
+      (1..20_000).each { fonts[:"F#{_1}.0"] = fonts[:Helv] }
+    end.render
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    filled = Gamba.fill(form, {"name" => "Alice"}, font:)
+
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    assert_match(%r{\A/F20001\.0 }, default_appearances(filled).fetch("name"))
+  end
+
+  def test_fill_in_an_embedded_font_keeps_the_forms_own_default_appearance_and_turns_tabs_into_spaces
+    font = dejavu_file
+    form = Prawn::Document.new do
+      text_field("name", at: [0, 700], width: 100, height: 20).data.delete(:DA)
+      text_field "notes", at: [0, 650], width: 100, height: 40, multiline: true
+      send(:acro_form)[:DA] = PDF::Core::LiteralString.new("/Helv 0 Tf 0 0 1 rg")
+    end.render
+    filled = Gamba.fill(form, {"name" => "one\ttwo", "notes" => "three\tfour"}, font:)
+
+    assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, default_appearances(filled).fetch("name"))
+    assert_equal ["one two"], output("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").b.scan(/^\((one.*?)\) Tj$/).flatten
+    drawn = Prawn::Document.new { text_field "notes", at: [0, 700], width: 100, height: 40, value: "one\ttwo", multiline: true, font: }.render
+    assert_includes output("pdftotext", write(drawn), "-"), "one two"
+  end
+
+  def test_fill_in_an_embedded_font_keeps_the_size_and_colour_readers_type_in
+    font = dejavu_file
+    appearances = {"auto" => "/Helv 0 Tf 0 0 1 rg", "sized" => "0.5 g /Helv 12 Tf", "none" => "0 g"}
+    form = Prawn::Document.new do
+      appearances.each_with_index do |(name, appearance), index|
+        text_field(name, at: [0, 700 - (30 * index)], width: 100, height: 20).data[:DA] = PDF::Core::LiteralString.new(appearance)
+      end
+    end.render
+    filled = default_appearances(Gamba.fill(form, appearances.keys.to_h { [_1, "Alice"] }, font:))
+
+    assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, filled.fetch("auto"))
+    assert_match(%r{\A0\.5 g /F1\.0 12 Tf\z}, filled.fetch("sized"))
+    assert_match(%r{\A/F1\.0 10\.0 Tf 0 g\z}, filled.fetch("none"))
+  end
+
+  def test_a_line_break_in_one_line_of_an_embedded_font_shows_as_a_space
+    document = Prawn::Document.new
+    document.text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice\nMartin", font: dejavu_file
+    blank = Prawn::Document.new.tap { _1.text_field "name", at: [0, 700], width: 200, height: 20 }.render
+    filled = Gamba.fill(blank, {"name" => "Alice\nMartin"}, font: dejavu_file)
+
+    [document.render, filled].each do |pdf|
+      shown = output("qpdf", "--qdf", "--object-streams=disable", write(pdf), "-").b.scan(/^\((.*?)\) Tj$/m).flatten
+
+      assert_equal ["Alice Martin"], shown
+    end
+  end
+
+  def test_font_names_the_font_of_a_field_in_any_document
+    document = Prawn::Document.new
+    document.font_families["DejaVu"] = {normal: dejavu_file}
+    document.text_field "name", at: [0, 700], width: 200, height: 20, value: "Ελένη", font: "DejaVu"
+    document.choice_field "city", at: [0, 650], width: 200, height: 40, options: %w[Paris Zürich], value: "Zürich", list: true, font: dejavu_file
+    pdf = document.render
+    resources = PdfObjects.new(pdf).then { |objects| objects.value(objects.catalog["/AcroForm"])["/DR"] }
+
+    assert_includes output("pdftotext", write(pdf), "-"), "Ελένη"
+    assert(default_appearances(pdf).values.all? { _1.match?(%r{\A/F\d+\.0 10\.0 Tf 0 g\z}) })
+    assert resources["/Font"].keys.any? { _1.start_with?("/F") }
+    assert_raises_with(ArgumentError, /Helvetica or in an embedded font/) { document.text_field "other", at: [0, 600], width: 100, height: 20, font: "Courier" }
+    assert_raises_with(Prawn::Errors::IncompatibleStringEncoding, /no glyph/) { document.text_field "other", at: [0, 600], width: 100, height: 20, value: "\u{10FFFD}", font: "DejaVu" }
+    assert_equal 2, document.page.dictionary.data[:Annots].size, "a field that raises leaves no widget"
+  end
+
+  def test_a_field_that_raises_adds_no_font_to_the_form
+    document = Prawn::Document.new
+    document.check_box "agree", at: [0, 700]
+    raised = assert_raises(Prawn::Errors::IncompatibleStringEncoding) { document.text_field "name", at: [0, 600], width: 100, height: 20, value: "a\u{10FFFD}", font: dejavu_file }
+
+    assert_match(/\Athe field's font \(DejaVuSans\) has no glyph for ".+", in ".+"\z/, raised.message)
+    assert_equal %i[Helv ZaDb], document.send(:acro_form)[:DR][:Font].keys
+  end
+
+  def test_pdf_a_and_pdf_ua_refuse_a_text_field_left_in_helvetica_even_empty
+    assert_raises_with(Prawn::Errors::PdfAViolation, /Helvetica/) { Prawn::Document.new(pdf_a: true).text_field "name", at: [0, 700], width: 100, height: 20 }
+    assert_raises_with(Prawn::Errors::PdfUaViolation, /Helvetica/) do
+      Gamba.document(pdf: :ua, lang: "en", info: {Title: "Order"}).choice_field "city", options: %w[Paris], tooltip: "City"
+    end
+    Prawn::Document.new(pdf_a: true).check_box "agree", at: [0, 700]
+  end
+
+  def test_native_fields_take_a_font_too_and_both_viewers_draw_it
+    document = Gamba.document(margin: 36)
+    document.register_font "DejaVu", normal: dejavu_file
+    document.text_field "name", value: "Ελένη Martin", font: "DejaVu"
+    document.choice_field "city", options: %w[Paris Zürich], value: "Zürich", list: true, font: "DejaVu"
+    path = write(document.to_s)
+
+    assert(default_appearances(document.to_s).values.all? { _1.start_with?("/F") })
+    ["Ελένη Martin", "Zürich"].each do |text|
+      assert_includes output("pdftotext", path, "-"), text
+      assert_includes output("mutool", "draw", "-F", "txt", path), text
+    end
+  end
+
+  def test_an_untagged_document_keeps_helvetica_unless_told
+    document = Prawn::Document.new
+    document.font dejavu_file
+    document.text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice"
+
+    assert_equal({"name" => "/Helv 10.0 Tf 0 g"}, default_appearances(document.render))
+  end
+
+  def test_fill_draws_values_in_an_embedded_font_and_keeps_a_pdf_ua_form_valid
+    blank = order_form(pdf: :ua, lang: "en", info: {Title: "Order"}, values: false).to_s
+    filled = Gamba.fill(blank, {"name" => "Ελένη Martin", "notes" => "Two lines\nof notes", "agree" => true, "city" => "Zürich"}, font: dejavu_file)
+    fields = acro_form_fields(filled).to_h { [_1["fullname"], _1] }
+
+    assert_equal "u:Ελένη Martin", fields.fetch("name")["value"]
+    assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(filled).fetch("notes")
+    assert_includes output("pdftotext", write(filled), "-"), "Ελένη Martin"
+    assert_valid filled, "ua1"
+    refute Gamba::PdfCheck.pdf_a_failure(Gamba.fill(blank, "name" => "Alice"), flavour: "ua1").nil?, "a fill in Helvetica is not PDF/UA"
+    assert_raises_with(ArgumentError, /TrueType or OpenType/) { Gamba.fill(blank, {"name" => "Alice"}, font: "Courier") }
+  end
+
+  def test_a_filled_form_keeps_its_source_claims_only_where_they_stay_true
+    blank = order_form(pdf_a: true, lang: "en", info: {Title: "Order", Author: "Alice"}, values: false).to_s
+    filled = Gamba.fill(blank, {"name" => "Ελένη"}, font: dejavu_file)
+    objects = PdfObjects.new(filled)
+
+    assert_equal ["Order", "Alice"], objects.info.values_at("/Title", "/Author").map { _1.delete_prefix("u:") }
+    assert_includes filled.b, "<pdfaid:part>3</pdfaid:part>", "the metadata stream stays unfiltered"
+
+    part_one = blank.b.sub("<pdfaid:part>3</pdfaid:part>", "<pdfaid:part>1</pdfaid:part>")
+    invoice = order_form(pdf_a: true, lang: "en", info: {Title: "Order"}, values: false).tap { _1.factur_x("<rsm:CrossIndustryInvoice/>") }.to_s
+    [part_one, invoice].each do |source|
+      catalog = PdfObjects.new(Gamba.fill(source, {"name" => "Ελένη"}, font: dejavu_file)).catalog
+
+      refute catalog.key?("/Metadata")
+      refute catalog.key?("/OutputIntents")
+    end
+
+    part = ->(prefix, number) { %(<rdf:Description rdf:about="" xmlns:#{prefix}="http://www.aiim.org/pdfa/ns/id/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><#{prefix}:part>#{number}</#{prefix}:part><pdfuaid:part>1</pdfuaid:part></rdf:Description>) }
+    {[part.call("a", 3)] => true, [part.call("a", 1)] => false, ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false}.each do |(xml, filter), kept|
+      metadata = filter ? "#{xml.unpack1("H*")}>" : xml
+      source = Prawn::Document.new do
+        text_field "name", at: [0, 700], width: 100, height: 20
+        @root.data[:Metadata] = ref!({Type: :Metadata, Subtype: :XML, Filter: filter}.compact, metadata).tap { _1.uncompressed = true }
+      end.render
+      assert_equal kept, PdfObjects.new(Gamba.fill(source, {"name" => "Alice"}, font: dejavu_file)).catalog.key?("/Metadata"), [xml[0, 100], filter].inspect
+    end
+  end
+
+  def test_a_pdf_a_form_filled_in_an_embedded_font_stays_pdf_a
+    ["3a", "3b"].each do |flavour|
+      blank = order_form(pdf_a: (flavour == "3a") ? :a : true, lang: "en", info: {Title: "Order"}, values: false).to_s
+      filled = Gamba.fill(blank, {"name" => "Ελένη", "city" => "Zürich"}, font: dejavu_file)
+      catalog = PdfObjects.new(filled).catalog
+
+      assert catalog.key?("/OutputIntents")
+      assert_valid filled, flavour
+    end
+  end
+
+  def test_fill_in_an_embedded_font_adds_it_to_the_forms_fonts_under_a_name_of_its_own
+    blank = Prawn::Document.new.tap { |d| d.text_field "name", at: [0, 700], width: 200, height: 20 }.render
+    filled = Gamba.fill(blank, {"name" => "Ελένη"}, font: dejavu_file)
+    resources = PdfObjects.new(filled).then { |objects| objects.value(objects.catalog["/AcroForm"])["/DR"] }
+
+    assert_equal %w[/Helv /ZaDb], resources["/Font"].keys.sort.last(2)
+    assert_includes resources["/Font"].keys, default_appearances(filled).fetch("name")[/\A\S+/]
+    assert_includes output("pdftotext", write(filled), "-"), "Ελένη"
+  end
+
+  def test_fill_in_an_embedded_font_shows_each_option_of_a_list_box_the_font_can_draw
+    blank = Prawn::Document.new do
+      widget = choice_field "city", at: [0, 700], width: 200, height: 60, options: %w[Paris Lyon Nice], list: true
+      widget.data[:Opt] = ["Αθήνα", "Ελένη", "x\u{10FFFD}"].map { field_text(_1) }
+    end.render
+    filled = Gamba.fill(blank, {"city" => "Ελένη"}, font: dejavu_file)
+    text = output("pdftotext", write(filled), "-")
+
+    assert_includes text, "Αθήνα"
+    assert_includes text, "x?"
+  end
+
+  private
+
+  def order_form(values: true, **options)
+    document = Gamba.document(margin: 36, **options)
+    document.register_font "DejaVu", normal: dejavu_file
+    document.style :default, font: "DejaVu"
+    document.text "Order", role: :h1
+    document.row(gap: 6) do |row|
+      row.text "Name", width: 80
+      row.text_field "name", tooltip: "Your name", value: values ? "Ελένη Martin" : nil
+    end
+    document.text_field "notes", value: values ? "Two lines\nof notes" : nil, multiline: true, tooltip: "Notes"
+    document.text_field "code", value: values ? "12345" : nil, comb: true, max_length: 5, tooltip: "Code"
+    document.check_box "agree", tooltip: "I agree to the terms", checked: values
+    document.row(gap: 4) do |row|
+      row.radio_button "size", value: "s", tooltip: "Size"
+      row.radio_button "size", value: "m", selected: values
+    end
+    document.choice_field "country", options: %w[France Belgique], tooltip: "Country", value: values ? "Belgique" : nil
+    document.choice_field "city", options: %w[Paris Liège Zürich], tooltip: "City", value: values ? "Liège" : nil, list: true
+    document
+  end
+
+  def dejavu_file
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")
+  end
+
+  def assert_valid(pdf, flavour)
+    require_verapdf
+
+    assert_nil Gamba::PdfCheck.pdf_a_failure(pdf, flavour:)
+  end
+
+  def assert_raises_with(error, message, &)
+    raised = assert_raises(error, &)
+    assert_match message, raised.message
+  end
+
+  # A tool's output as the UTF-8 it is, whatever the locale reads it as.
+  def output(*command)
+    Open3.capture2(*command).first.force_encoding(Encoding::UTF_8)
+  end
+
+  def write(pdf)
+    path = File.join(Dir.mktmpdir, "form.pdf")
+    File.binwrite(path, pdf)
+    path
+  end
+
+  # Each field's default appearance by its name.
+  def default_appearances(pdf)
+    objects = JSON.parse(output("qpdf", "--json=2", "--json-key=qpdf", write(pdf))).fetch("qpdf").last
+    objects.values.filter_map { _1["value"] }.grep(Hash).select { _1.key?("/DA") && _1.key?("/T") }.to_h { [_1["/T"].delete_prefix("u:"), _1["/DA"].delete_prefix("u:")] }
+  end
+
+  def acro_form_fields(pdf)
+    JSON.parse(output("qpdf", "--json=2", "--json-key=acroform", write(pdf))).fetch("acroform").fetch("fields")
+  end
+end
