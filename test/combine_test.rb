@@ -752,6 +752,22 @@ d) Tj"
     assert_equal 71, written.scan("/S /URI").size
   end
 
+  # A source leaving an annotation out keeps its action chains whole too, however long: they are walked without a
+  # depth to stop at.
+  def test_a_source_leaving_an_annotation_out_keeps_long_action_chains
+    source = Prawn::Document.new do
+      chain = nil
+      71.times { |index| chain = ref!({S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/#{index}"), Next: chain}.compact) }
+      link_annotation([0, 0, 50, 50], A: chain)
+      start_new_page
+      link_annotation([0, 0, 50, 50], A: {S: :URI, URI: PDF::Core::LiteralString.new("https://example.com/bob")})
+    end.render
+
+    written = qpdf(Gamba.combine([{pdf: source, pages: [1]}]), %w[--qdf --object-streams=disable])
+
+    assert_equal 71, written.scan("/S /URI").size
+  end
+
   # What a page left out lists among its annotations that is no annotation is not left out: the page kept that uses
   # it keeps it.
   def test_what_a_page_left_out_lists_as_annotation_but_is_none_stays

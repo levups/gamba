@@ -810,7 +810,7 @@ module Gamba
     end
 
     def action_left(action)
-      first, *rest = actions_kept(action, 0)
+      first, *rest = actions_kept(action)
       return first if first.nil? || (rest.empty? && (first.equal?(action) || first.is_a?(PDF::Core::Reference)))
 
       # Run depth first (§12.6.2): what followed the first action runs before the actions that came after it.
@@ -821,20 +821,41 @@ module Gamba
     # An action as acting_on_fields_kept leaves it, followed by its chain: the actions that take its place when it goes,
     # none when nothing of it is left. Each action of the source is answered and walked once, however many actions
     # chain to it. A chain looping back to an action while it is walked is cut there, so that what takes the place of
-    # one that goes is never copied from a chain not walked yet; one reaching past MAX_NAME_TREE_DEPTH is cut there,
-    # as what lies beyond is not answered. Only a source leaving annotations out walks them.
-    def actions_kept(action, depth)
+    # one that goes is never copied from a chain not walked yet. The walk keeps its own stack, so that a chain of any
+    # length is walked whole. Only a source leaving annotations out walks them.
+    def actions_kept(action)
       dictionary = value_of(action)
       return [action] unless dictionary.is_a?(Hash)
-
-      if @actions_walked.key?(dictionary)
-        return @actions_walked[dictionary] || []
-      end
-      return [] if depth >= MAX_NAME_TREE_DEPTH
+      return @actions_walked[dictionary] || [] if @actions_walked.key?(dictionary)
 
       @actions_walked[dictionary] = nil
+      # Each frame: the action, its dictionary, its chain, how far the chain is walked, what of it is kept.
+      stack = [[action, dictionary, chained_actions(dictionary), 0, []]]
+      until stack.empty?
+        frame = stack.last
+        chain = frame[2]
+        if frame[3] < chain.size
+          following = chain[frame[3]]
+          frame[3] += 1
+          walked = value_of(following)
+          if @actions_walked.key?(walked)
+            frame[4].concat(@actions_walked[walked] || [])
+          else
+            @actions_walked[walked] = nil
+            stack << [following, walked, chained_actions(walked), 0, []]
+          end
+        else
+          stack.pop
+          answer = action_answered(frame[0], frame[1], frame[4])
+          stack.last[4].concat(answer) unless stack.empty?
+        end
+      end
+      @actions_walked[dictionary]
+    end
+
+    # An action once its chain is walked, its /Next left with what of it is kept: itself, or what takes its place.
+    def action_answered(action, dictionary, kept)
       following = next_entries(dictionary)
-      kept = chained_actions(dictionary).flat_map { actions_kept(_1, depth + 1) }
       if kept.empty? && !following.empty?
         dictionary.delete(:Next)
       elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
