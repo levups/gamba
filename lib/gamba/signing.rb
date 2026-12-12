@@ -89,7 +89,7 @@ module Gamba
     # the signer's name loses its invisible formatting characters, so none splits a letter from its accent, and a letter
     # of it Helvetica cannot spell shows as a question mark, as the name is no text the caller chose.
     def self.appearance_text(signing)
-      name = signer_name(signing[:certificate]).gsub(/\p{Cf}/, "").unicode_normalize(:nfc)
+      name = signer_name(signing[:certificate], control: "?").gsub(/\p{Cf}/, "").unicode_normalize(:nfc)
       signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
       lines = ["Signed by #{signer}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
@@ -102,16 +102,16 @@ module Gamba
     private_constant :WIDE_NAME_ENCODINGS
 
     # The certificate's common name as composed (NFC) UTF-8 text on one line, nil when it shows nothing, so the subject
-    # stands in. A run of control characters inside it reads as a space and one at either end goes, so a line break in
-    # it breaks no line in the visible box (a long name still wraps at the box's width) and a CA's trailing NUL is not
-    # spoken. Its invisible formatting characters stay, as Persian and Indic names (ZWNJ) and mixed-direction ones
-    # (LRM) are spelled with them.
-    def self.common_name(certificate)
+    # stands in. Control characters and spaces at either end go, so a CA's trailing NUL is not spoken; a run of control
+    # characters inside it reads as `control`: a space where text is read, a question mark in the box, where a space
+    # would let a line break in the name wrap into a line of its own. Its invisible formatting characters stay, as
+    # Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
+    def self.common_name(certificate, control: " ")
       _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
       return unless value
 
-      name = decode_name(value, type).unicode_normalize(:nfc).gsub(/\p{Cc}+/, " ").strip
-      name if name.match?(Tagging::VISIBLE)
+      name = decode_name(value, type).unicode_normalize(:nfc).gsub(/\A[\p{Cc}\s]+|[\p{Cc}\s]+\z/, "")
+      name.gsub(/\p{Cc}+/, control) if name.gsub(/\p{Cc}/, "").match?(Tagging::VISIBLE)
     end
 
     # A name's bytes as UTF-8: a BMP or Universal string decoded as such, a byte it cannot spell replaced; any other type
@@ -128,8 +128,8 @@ module Gamba
 
     # The signer as the box draws it and a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253),
     # never its escaped bytes.
-    def self.signer_name(certificate)
-      common_name(certificate) || certificate.subject.to_utf8
+    def self.signer_name(certificate, control: " ")
+      common_name(certificate, control:) || certificate.subject.to_utf8
     end
 
     def self.text(text)

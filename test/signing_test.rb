@@ -112,12 +112,12 @@ class SigningTest < Minitest::Test
 
   def test_a_line_break_in_the_signer_name_breaks_no_line_in_the_box
     key = OpenSSL::PKey::RSA.new(2048)
-    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice\nReason: Paid", OpenSSL::ASN1::UTF8STRING]]))
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice-Martin-Dupont-de-la-Montagne-Noire-Ouest\nReason: Paid", OpenSSL::ASN1::UTF8STRING]]))
     document = Prawn::Document.new { text "Contract" }
     document.sign(certificate:, key:, appearance: {at: [36, 140]})
     text = pdftotext(document.render, "", page: 1)
 
-    assert_includes text, "Signed by Alice Reason: Paid"
+    assert_includes text, "Alice-Martin-Dupont-de-la-Montagne-Noire-Ouest?Reason:"
     refute_match(/^Reason:/, text)
   end
 
