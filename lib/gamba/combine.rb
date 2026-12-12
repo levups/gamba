@@ -522,7 +522,7 @@ module Gamba
         index = 1
         index += 1 while combined.key?(:"#{name}_#{index}") || fonts.key?(:"#{name}_#{index}")
         combined[:"#{name}_#{index}"] = font
-        renamed[name.to_s] = "#{name}_#{index}"
+        renamed[name.to_s.b] = "#{name}_#{index}"
       end
     end
 
@@ -534,8 +534,15 @@ module Gamba
 
       own = value_of(data[:DA])
       own = (appearance if depth.zero?) unless own.is_a?(String)
-      data[:DA] = PDF::Core::ByteString.new(own.to_s.b.gsub(%r{/([^\s/\[\]()<>{}%]+)(?=\s+[-+]?[\d.]+\s+Tf)}n) { "/#{renamed.fetch($1, $1)}" }) if own
+      data[:DA] = PDF::Core::ByteString.new(own.to_s.b.gsub(%r{/([^\s/\[\]()<>{}%]+)(?=\s+[-+]?[\d.]+\s+Tf)}n) { renamed_font(Regexp.last_match(0), renamed) }) if own
       Array(value_of(data[:Kids])).each { adopt_appearance(_1, nil, renamed, depth + 1) }
+    end
+
+    # A font operand of a default appearance, by its new name when merge_resources renamed it: compared as it reads,
+    # its #xx escapes decoded, and written escaped.
+    def renamed_font(operand, renamed)
+      name = operand.byteslice(1..).gsub(/#(\h\h)/n) { Regexp.last_match(1).hex.chr }
+      renamed.key?(name) ? PDF::Core.escape_name(renamed[name]) : operand
     end
 
     # A field stays if one of its widgets does, its other kids going.

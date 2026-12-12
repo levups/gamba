@@ -159,37 +159,44 @@ module Gamba
 
     # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
     # (Factur-X's invoice), which the copy leaves out, or its metadata may claim a PDF/A part the copy does not write
-    # (PDF/A-1 forbids its object streams, PDF/A-4 its information dictionary) or colours its output intent does not
-    # cover.
+    # (PDF/A-1 forbids its object streams, PDF/A-4 its information dictionary), colours its output intent does not
+    # cover, or a PDF/UA part but 1, the one whose structure the copy writes (PDF/UA-2's namespaces are left out).
     def claims_kept?
       catalog = @reader.catalog
       names = @reader.resolve(catalog[:Names])
       return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
 
-      pdf_a_claim_kept?(catalog)
+      metadata_claims_kept?(catalog)
     end
 
-    # No PDF/A claim, or metadata read claiming no part but 2 or 3, whatever prefix its namespace takes, over an RGB
-    # output intent; metadata that cannot be read (too long, in a filter the reader does not decode, not UTF-8) may
-    # claim another.
-    def pdf_a_claim_kept?(catalog)
+    # No metadata, or metadata read claiming PDF/UA-1 at most, and no PDF/A part or only 2 or 3 over an RGB output
+    # intent, whatever prefix each namespace takes; metadata that cannot be read (too long, in a filter the reader
+    # does not decode, not UTF-8) may claim another.
+    def metadata_claims_kept?(catalog)
       metadata = @reader.resolve(catalog[:Metadata])
       return true if metadata.nil?
       return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
 
       xml = @reader.decoded(metadata).b
       return false if xml.bytesize > MAX_XMP_BYTES || xml.include?("\0")
+      return false unless declared_parts(xml, "http://www.aiim.org/pdfua/ns/id/").all?("1")
       return true unless xml.include?("http://www.aiim.org/pdfa/ns/id/")
 
-      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']http://www\.aiim\.org/pdfa/ns/id/["']}).to_set(&:first)
-      return false if prefixes.empty?
-
-      parts = xml.scan(/(?<![\w.-])(?:#{Regexp.union(prefixes.to_a).source}):part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first }
+      parts = declared_parts(xml, "http://www.aiim.org/pdfa/ns/id/")
       !parts.empty? && parts.all? { %w[2 3].include?(_1) } && rgb_output_intent?(catalog)
     rescue PDF::Core::Reader::LimitExceeded
       raise
     rescue Prawn::Errors::MalformedPDF
       false
+    end
+
+    # The parts an XMP packet's identification schema claims, under any prefix it declares for the namespace, read in
+    # one pass however many times the prefix is declared.
+    def declared_parts(xml, namespace)
+      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']#{Regexp.escape(namespace)}["']}).to_set(&:first)
+      return [] if prefixes.empty?
+
+      xml.scan(/(?<![\w.-])(?:#{Regexp.union(prefixes.to_a).source}):part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first }
     end
 
     # Whether PDF/A's output intents all print RGB, as the redrawn fields paint: their borders and selections in
@@ -251,7 +258,7 @@ module Gamba
 
         partial = dictionary[:T]
         name = partial ? [prefix, decode_leniently(partial.to_s)].reject(&:empty?).join(".") : prefix
-        own = inherited.merge(dictionary.slice(:FT, :Ff, :DA, :Opt, :MaxLen))
+        own = inherited.merge(dictionary.slice(:FT, :Ff, :DA, :Opt, :MaxLen).transform_values { value_of(_1) })
         children = Array(value_of(dictionary[:Kids])).select { value_of(_1).is_a?(Hash) && value_of(_1)[:T] }
         if children.empty?
           widgets = Array(value_of(dictionary[:Kids])).filter_map { value_of(_1) if value_of(_1).is_a?(Hash) }

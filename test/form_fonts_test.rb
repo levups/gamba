@@ -72,6 +72,17 @@ class FormFontsTest < Minitest::Test
     assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, filled.fetch("auto"))
     assert_match(%r{\A0\.5 g /F1\.0 12 Tf\z}, filled.fetch("sized"))
     assert_match(%r{\A/F1\.0 10\.0 Tf 0 g\z}, filled.fetch("none"))
+
+    inherited = Prawn::Document.new do
+      widget = text_field("x", at: [0, 700], width: 100, height: 20)
+      parent = ref!({T: PDF::Core::LiteralString.new("parent"), FT: :Tx, DA: ref!(PDF::Core::LiteralString.new("/Helv 14 Tf 1 0 0 rg")), Kids: [widget]})
+      %i[T FT DA].each { widget.data.delete(_1) }
+      widget.data[:Parent] = parent
+      acro_form[:Fields] = [parent]
+    end.render
+    widget = PdfObjects.new(Gamba.fill(inherited, {"parent" => "Alice"}, font:)).of_type("/Annot").first
+
+    assert_match(%r{\A/F1\.0 14 Tf 1 0 0 rg\z}, widget["/DA"].delete_prefix("u:"))
   end
 
   def test_a_line_break_in_one_line_of_an_embedded_font_shows_as_a_space
@@ -179,6 +190,7 @@ class FormFontsTest < Minitest::Test
       [part.call("a", 3)] => true, [part.call("a", 2)] => true, [part.call("a", 1)] => false, [part.call("a", 4)] => false,
       ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false,
       [part.call("a", 3), nil, CmykProfile.bytes] => false, [part.call("a", 3), nil, :none] => false, [ua_only, nil, :none] => true,
+      [ua_only.sub("<pdfuaid:part>1<", "<pdfuaid:part>2<"), nil, :none] => false, [part.call("a", 3).sub("<pdfuaid:part>1<", "<pdfuaid:part>2<")] => false,
       ["#{%(<x xmlns:a="http://www.aiim.org/pdfa/ns/id/"/>) * 500}#{"<a:part>3</a:part>" * 2000}"] => true
     }.each do |(xml, filter, profile), kept|
       metadata = filter ? "#{xml.unpack1("H*")}>" : xml
@@ -239,6 +251,19 @@ class FormFontsTest < Minitest::Test
     appearances = default_appearances(Gamba.combine([form.call("dejavu", dejavu_file), indirect]))
 
     assert_equal({"red" => "/Helv 12 Tf 1 0 0 rg", "inherited" => "/Helv 9 Tf 0 g"}, appearances.slice("red", "inherited"))
+
+    spaced = ->(name, base_font) do
+      Prawn::Document.new do
+        text_field(name, at: [0, 700], width: 200, height: 20).data[:DA] = PDF::Core::LiteralString.new("/Helv#20Bold 12 Tf 0 g")
+        acro_form[:DR][:Font][:"Helv Bold"] = ref!({Type: :Font, Subtype: :Type1, BaseFont: base_font})
+      end.render
+    end
+    combined = Gamba.combine([spaced.call("helvetica", :"Helvetica-Bold"), spaced.call("courier", :"Courier-Bold")])
+    objects = PdfObjects.new(combined)
+    fonts = objects.value(objects.value(objects.catalog["/AcroForm"])["/DR"])["/Font"]
+    named = default_appearances(combined).transform_values { |appearance| objects.value(fonts.fetch(appearance[%r{\A/\S+}].gsub(/#(\h\h)/) { $1.hex.chr }))["/BaseFont"] }
+
+    assert_equal({"helvetica" => "/Helvetica-Bold", "courier" => "/Courier-Bold"}, named)
   end
 
   def test_fill_in_an_embedded_font_shows_each_option_of_a_list_box_the_font_can_draw
