@@ -15,7 +15,7 @@ class StreamedOutputTest < Minitest::Test
   IMAGE = File.join(Oracle::ROOT, "corpus/cache/prawn/data/images/dice.png")
   FONT = File.join(Oracle::ROOT, "corpus/cache/prawn/data/fonts/DejaVuSans.ttf")
 
-  # An IO that keeps what it is given, piece by piece.
+  # A stream that appends what it is given, as a Rack 3 stream does, and keeps it piece by piece.
   class Recorder
     attr_reader :pieces
 
@@ -26,6 +26,11 @@ class StreamedOutputTest < Minitest::Test
     def write(bytes)
       @pieces << bytes
       bytes.bytesize
+    end
+
+    def <<(bytes)
+      write(bytes)
+      self
     end
 
     def bytes
@@ -385,24 +390,26 @@ class StreamedOutputTest < Minitest::Test
     end
   end
 
-  # A render returning a String that is no PDF, a message in UTF-8, has what it wrote written, as Prawn's render_file.
-  def test_render_file_and_write_take_what_render_writes_when_it_returns_a_message
-    subclass = Class.new(Prawn::Document) do
-      def render(*)
-        super
-        "Rapport généré"
-      end
-    end
-    expected = StringIO.new(+"".b).tap { |buffer| subclass.new { text "Hello" }.render(buffer) }.string
+  # A render wrapping the PDF, a printer's job header before it, has the String it returns written whole, as to_s gives.
+  def test_render_file_and_write_take_the_string_render_wraps
+    subclass = Class.new(Prawn::Document) { def render(*) = "\e%-12345X@PJL ENTER LANGUAGE = PDF\n".b + super }
     Dir.mktmpdir do |directory|
       path = File.join(directory, "hello.pdf")
       subclass.new { text "Hello" }.render_file(path)
       recorder = Recorder.new
       Gamba::Document.new(subclass.new { text "Hello" }).write(recorder)
 
-      assert_equal expected, File.binread(path)
-      assert_equal expected, recorder.bytes
+      assert_equal subclass.new { text "Hello" }.render, File.binread(path)
+      assert_equal subclass.new { text "Hello" }.render, recorder.bytes
     end
+  end
+
+  # An object answering write alone may keep only what it was given last, as a store does: it gets the whole file at once.
+  def test_write_gives_an_object_answering_write_alone_the_whole_file_at_once
+    store = Struct.new(:blob) { def write(bytes) = (self.blob = bytes).bytesize }.new
+    Gamba.document { |document| document.text "Hello" }.write(store)
+
+    assert_equal Gamba.document { |document| document.text "Hello" }.to_s, store.blob
   end
 
   # The output a patched render is given is a StringIO in every way: its position, putc and string are those of the

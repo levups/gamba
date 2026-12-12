@@ -309,9 +309,9 @@ module Gamba
       end
 
       # What render_file and gamba_render_to write: the document finalized (see gamba_render_output), or, when a
-      # subclass, an extension or a plugin has its own render, what that render gives: the PDF it returns, processed or
-      # not, as File.binwrite of render wrote and to_s gives; else what it wrote to its output, as Prawn's render_file
-      # writes; never an empty file. Kernel's method, since a subclass may have one of its own.
+      # subclass, an extension or a plugin has its own render, what that render gives: the String it returns, processed,
+      # wrapped or not, as File.binwrite of render wrote and to_s gives; else what it wrote to its output, as Prawn's
+      # render_file writes; never an empty file. Kernel's method, since a subclass may have one of its own.
       def gamba_file_output
         render_method = Kernel.instance_method(:method).bind_call(self, :render)
         unless render_method.unbind == RENDER
@@ -321,7 +321,7 @@ module Gamba
           ensure
             @gamba_render_output = nil
           end
-          return returned if returned.is_a?(String) && returned.byteslice(0, 5) == "%PDF-"
+          return returned if returned.is_a?(String)
           raise TypeError, "render returned #{returned.class} and wrote nothing: render_file has no PDF to write" if output.size.zero?
 
           return output.string
