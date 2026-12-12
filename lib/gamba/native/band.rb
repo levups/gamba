@@ -61,7 +61,7 @@ module Gamba
       # there too, in the font it began in.
       def paint
         number = @prawn.page_number
-        total = @prawn.streaming? ? @prawn.__send__(:known_page_total) : @prawn.page_count
+        total = @prawn.gamba_streaming? ? @prawn.__send__(:gamba_known_page_total) : @prawn.page_count
         page = total ? Page.new(number:, total:) : WrittenPage.new(number:)
         measured = @prawn.__send__(:save_font) do
           catch(WrittenPage) do
@@ -70,7 +70,7 @@ module Gamba
           end
         end
         # The repeater draws each page from the same graphic state.
-        return @prawn.__send__(:draw_when_total_known, self, @total_state ||= @prawn.graphic_state.dup) { paint } if measured.equal?(WrittenPage)
+        return @prawn.__send__(:gamba_draw_when_total_known, self, @total_state ||= @prawn.graphic_state.dup) { paint } if measured.equal?(WrittenPage)
 
         draw(*measured, number)
       end

@@ -105,7 +105,7 @@ module Gamba
       private
 
       # The font set, nil until one is, and the size: what set_font takes back.
-      def font_settings
+      def gamba_font_settings
         [@font, @font_size]
       end
 

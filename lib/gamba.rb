@@ -157,7 +157,7 @@ module Gamba
     # Leaving the block any way but its end (an error, break, throw, return) leaves no file behind.
     begin
       yield document
-      document.close if document.prawn.__send__(:stream_open?)
+      document.close if document.prawn.__send__(:gamba_stream_open?)
     ensure
       document.abandon
     end

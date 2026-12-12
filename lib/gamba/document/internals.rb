@@ -271,7 +271,7 @@ module Gamba
         # The document finalized, and what writes it: a writer, whose call gives the file's bytes or writes them in
         # pieces to an IO, or for a signed document, the file's bytes, patched once whole.
         def gamba_render_output
-          signature = finalize_document
+          signature = gamba_finalize_document
           writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
             identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
           signature ? sign_written(writer.call) : writer.prepare
@@ -279,7 +279,7 @@ module Gamba
 
         # Each page's graphic states closed, then what only the end of the document knows; returns the signature to
         # write, if signed. A document written as it is built skips the pages it has written.
-        def finalize_document(written_pages = 0)
+        def gamba_finalize_document(written_pages = 0)
           pages.each_with_index do |page, index|
             next if index < written_pages
 

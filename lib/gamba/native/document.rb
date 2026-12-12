@@ -38,7 +38,7 @@ module Gamba
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
       # Last: an option refused leaves no file.
-      @prawn.__send__(:stream_to, destination) if destination
+      @prawn.__send__(:gamba_stream_to, destination) if destination
     end
 
     # The families tried, in order, for each character the text's own font lacks: registered with register_font,
@@ -148,19 +148,19 @@ module Gamba
     # the fonts, the page tree and the outline. A file name gets its file only then.
     def close
       place_kept
-      @prawn.__send__(:close_stream)
+      @prawn.__send__(:gamba_close_stream)
       self
     ensure
-      @prawn.__send__(:abandon_stream)
+      @prawn.__send__(:gamba_abandon_stream)
     end
 
     # Stops writing a document given to: and leaves the rest out: a file name keeps the file it had, or gets none,
     # and an IO keeps the incomplete file written to it so far. Gamba.document(to:) does it when its block raises or
     # is left early; without a block, call it where close will not be reached. Nothing happens once closed.
     def abandon
-      raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless @prawn.streaming?
+      raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless @prawn.gamba_streaming?
 
-      @prawn.__send__(:abandon_stream)
+      @prawn.__send__(:gamba_abandon_stream)
       self
     end
 

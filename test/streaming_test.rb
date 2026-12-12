@@ -346,12 +346,47 @@ class StreamingTest < Minitest::Test
       error = assert_raises(KeyError) do
         Gamba.document(to: path) do |document|
           document.text "Alice"
-          document.prawn.instance_variable_get(:@stream).file.file.define_singleton_method(:close) { raise Errno::ENOSPC }
+          document.prawn.instance_variable_get(:@gamba_stream).file.file.define_singleton_method(:close) { raise Errno::ENOSPC }
           {}.fetch(:total)
         end
       end
       assert_includes error.message, "total"
       assert_empty Dir.children(directory)
+    end
+  end
+
+  # The temporary file is created readable by its owner only, never opened to others for a moment, whatever the umask:
+  # another user could keep it open and read the document as it is written. The file renamed gets the umask's mode.
+  def test_the_temporary_file_is_created_readable_by_its_owner_only
+    created = []
+    open = File.method(:open)
+    File.define_singleton_method(:open) do |name, *arguments, **options, &block|
+      created << arguments[1] if name.to_s.end_with?(".tmp")
+      open.call(name, *arguments, **options, &block)
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      Gamba.document(to: path) { _1.text "Hello" }
+      assert_equal 0o666 & ~File.umask, File.stat(path).mode & 0o777
+    end
+    assert_equal [0o600], created
+  ensure
+    File.singleton_class.remove_method(:open)
+  end
+
+  # A new file's mode is read where it is written: no temporary directory is needed, and none is left behind.
+  def test_a_new_file_needs_no_temporary_directory
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      tmpdir = Dir.method(:tmpdir)
+      Dir.define_singleton_method(:tmpdir) { raise ArgumentError, "could not find a temporary directory" }
+      begin
+        Gamba.document(to: path) { _1.text "Hello" }
+      ensure
+        Dir.define_singleton_method(:tmpdir, tmpdir)
+      end
+      assert_equal ["statement.pdf"], Dir.children(directory)
+      assert_equal 0o666 & ~File.umask, File.stat(path).mode & 0o777
     end
   end
 
@@ -444,6 +479,54 @@ class StreamingTest < Minitest::Test
       [what, Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) }).first]
     end
     assert_empty differences.compact
+  end
+
+  # A repeater drawing in a rotation the page broke in draws in the page's own coordinates, as render draws it, and one
+  # running past the bottom of a page it writes is refused rather than writing the next page early.
+  def test_repeaters_draw_in_the_pages_coordinates_and_stay_on_their_page
+    long = "Alice writes to example.com about Post number one. " * 240
+    build = lambda do |document|
+      prawn = document.prawn
+      prawn.repeat(:all, dynamic: true) { prawn.fill_gradient(from: [0, 0], to: [200, 0], stops: %w[FF0000 0000FF]) and prawn.fill_rectangle([0, 20], 200, 20) }
+      document.text "Before"
+      prawn.rotate(30, origin: [0, 0]) { prawn.text long }
+    end
+    assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) })
+
+    message = refusal do
+      Gamba.document(to: StringIO.new) do |document|
+        document.prawn.repeat(:all, dynamic: true) { document.prawn.move_cursor_to(5) and document.prawn.text "Alice footer\nsecond line" }
+        3.times { |index| document.text "Alice #{index}" and document.page_break }
+      end
+    end
+    assert_includes message, "a repeater runs past the bottom of page 1"
+  end
+
+  # A footer drawn once the total is known is in the font its repeater draws every page in.
+  def test_a_footer_reading_the_total_is_in_one_font_on_every_page
+    pdf = streamed do |document|
+      document.footer { |footer, page| footer.text "Page #{page.number} of #{page.total}" }
+      document.prawn.font("Courier")
+      3.times { |index| document.text "Alice #{index}" and document.page_break }
+    end
+    fonts = Gamba::PdfCheck.text_layout(pdf).map { |page| page.glyphs.find { _1.first == "P" }[1] }
+    assert_equal 1, fonts.uniq.size, fonts.inspect
+  end
+
+  # A subclass keeps its own @stream and font_settings: the names of to: are Gamba's own.
+  def test_a_subclass_keeps_its_own_names
+    subclass = Class.new(Prawn::Document) do
+      def initialize(events)
+        super()
+        @stream = events
+      end
+
+      def font_settings(style) = style
+    end
+    document = subclass.new([:started])
+    document.repeat(:all) { document.text "Alice" }
+    document.text "Bob"
+    assert_equal 1, Gamba.page_count(document.render)
   end
 
   # A repeater drawing on a page written before the last cannot know the page count: it is refused, not wrong.
