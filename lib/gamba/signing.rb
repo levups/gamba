@@ -139,7 +139,7 @@ module Gamba
     # something, in RFC 2253 order, each read as the common name is, never as escaped bytes.
     def self.signer_name(certificate, control: " ")
       common_name(certificate, control:) ||
-        certificate.subject.to_a.reverse.filter_map { |key, value, type| (text = name_text(value, type, control)) && "#{key}=#{text}" }.join(",")
+        certificate.subject.to_a.reverse.filter_map { |key, value, type| (text = name_text(value, type, control)) && "#{key}=#{text}" }.join(",").force_encoding(Encoding::UTF_8)
     end
 
     def self.text(text)

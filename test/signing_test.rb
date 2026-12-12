@@ -123,11 +123,13 @@ class SigningTest < Minitest::Test
 
   def test_a_visible_signature_without_a_common_name_draws_the_subject_as_text
     key = OpenSSL::PKey::RSA.new(2048)
-    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["O", "Société Example", OpenSSL::ASN1::UTF8STRING]]))
-    document = Prawn::Document.new { text "Contract" }
-    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+    {[["O", "Société Example"]] => "Signed by O=Société Example", [["CN", " "], ["O", "Example"], ["C", "FR"]] => "Signed by C=FR,O=Example"}.each do |entries, line|
+      certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries.map { [*_1, OpenSSL::ASN1::UTF8STRING] }))
+      document = Prawn::Document.new { text "Contract" }
+      document.sign(certificate:, key:, appearance: {at: [36, 140]})
 
-    assert_includes pdftotext(document.render, "", page: 1), "Signed by O=Société Example"
+      assert_includes pdftotext(document.render, "", page: 1), line
+    end
   end
 
   def test_a_tagged_document_reads_its_signature_last_in_a_form_element_named_after_the_signer
