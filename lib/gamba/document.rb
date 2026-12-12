@@ -321,8 +321,8 @@ module Gamba
           ensure
             @gamba_render_output = nil
           end
-          return returned if returned.is_a?(String)
-          raise TypeError, "render returned #{returned.class} and wrote nothing: render_file has no PDF to write" if output.size.zero?
+          return returned if returned.is_a?(String) && !returned.empty?
+          raise TypeError, "render returned #{returned.inspect[0, 40]} and wrote nothing: render_file has no PDF to write" if output.size.zero?
 
           return output.string
         end

@@ -149,6 +149,9 @@ module Gamba
           if @encryption_key && encrypted
             bytes = encrypt(bytes, identifier)
             dictionary = encrypted_strings(dictionary, identifier)
+          elsif !compressed
+            # The document's own bytes, a JPEG as it is: a copy goes out, which the destination may keep or clear.
+            bytes = bytes.dup
           end
           dictionary = dictionary.merge(Length: bytes.bytesize)
           dictionary[:Filter] = :FlateDecode if compressed

@@ -293,12 +293,17 @@ class StreamedOutputTest < Minitest::Test
 
   # A path that answers write, which may replace the file each time, is written by its name; a descriptor is no name.
   def test_a_path_answering_write_is_written_by_its_name
-    path_class = Struct.new(:to_path) { define_method(:write) { |bytes| File.binwrite(to_path, bytes) } }
     Dir.mktmpdir do |directory|
       path = File.join(directory, "hello.pdf")
-      Gamba.document { |document| document.text "Hello" }.write(path_class.new(path))
+      Gamba.document { |document| document.text "Hello" }.write(Pathname(path))
 
       assert_equal Gamba.document { |document| document.text "Hello" }.to_s, File.binread(path)
+      # Any other object answering write and to_path gets the whole file through its write, as before: an upload.
+      upload = Struct.new(:to_path, :uploaded) { def write(bytes) = (self.uploaded = bytes).bytesize }.new(File.join(directory, "upload.pdf"))
+      Gamba.document { |document| document.text "Hello" }.write(upload)
+
+      assert_equal Gamba.document { |document| document.text "Hello" }.to_s, upload.uploaded
+      refute_path_exists upload.to_path
     end
     reader, writer = IO.pipe
     assert_raises(TypeError) { Gamba.document { |document| document.text "Hello" }.write(writer.fileno) }
@@ -439,20 +444,35 @@ class StreamedOutputTest < Minitest::Test
 
   # A render that neither returns a PDF nor writes one to its output raises, and leaves the file as it was.
   def test_a_render_giving_no_pdf_raises
-    subclass = Class.new(Prawn::Document) do
-      def render(output = nil)
-        super
-        true
+    returning_true = Class.new(Prawn::Document) { def render(output = nil) = super && true }
+    returning_empty = Class.new(Prawn::Document) { def render = super && +"" }
+    [returning_true, returning_empty].each do |subclass|
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "hello.pdf")
+        File.binwrite(path, "before")
+
+        assert_raises(TypeError) { subclass.new { text "Hello" }.render_file(path) }
+        assert_raises(TypeError) { Gamba::Document.new(subclass.new { text "Hello" }).write(path) }
+        assert_equal "before", File.binread(path)
       end
     end
-    Dir.mktmpdir do |directory|
-      path = File.join(directory, "hello.pdf")
-      File.binwrite(path, "before")
+  end
 
-      assert_raises(TypeError) { subclass.new { text "Hello" }.render_file(path) }
-      assert_raises(TypeError) { Gamba::Document.new(subclass.new { text "Hello" }).write(path) }
-      assert_equal "before", File.binread(path)
+  # The pieces are the writer's own: a stream that clears what it was given, once it has it, leaves a JPEG whole in the
+  # document, which writes the same file again.
+  def test_a_stream_clearing_its_pieces_leaves_the_document_whole
+    clearing = Class.new(Recorder) do
+      def write(bytes)
+        super(bytes.dup)
+        bytes.clear
+        bytes.bytesize
+      end
     end
+    jpeg = File.join(Oracle::ROOT, "corpus/cache/prawn/data/images/fractal.jpg")
+    document = Gamba.document { _1.image jpeg, width: 100 }
+    document.write(clearing.new)
+
+    assert_equal Gamba.document { _1.image jpeg, width: 100 }.to_s, document.to_s
   end
 
   # A subclass's methods of its own do not replace what render_file does: its repeaters are drawn.
