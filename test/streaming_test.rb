@@ -431,6 +431,8 @@ class StreamingTest < Minitest::Test
       assert_empty Dir.children(directory)
       assert_includes refusal { document.close }, "the document was abandoned"
       assert_includes refusal { document.text "Bob" }, "the document was abandoned"
+      Gamba.document(to: path) { |inside| inside.text "Heading", keep_with_next: true and inside.abandon }
+      assert_empty Dir.children(directory)
       closed = Gamba.document(to: StringIO.new) { _1.text "Alice" }
       assert_includes refusal { closed.text "Bob after close" }, "the document is closed already"
       assert_includes refusal { closed.page_break }, "the document is closed already"
@@ -508,6 +510,14 @@ class StreamingTest < Minitest::Test
       end
     end
     assert_includes message, "a repeater runs past the bottom of page 1"
+    message = refusal do
+      Gamba.document(to: StringIO.new) do |document|
+        prawn = document.prawn
+        prawn.repeat(:all, dynamic: true) { prawn.column_box([0, 30], columns: 2, width: 200, height: 20) { prawn.text "Alice " * 60 } }
+        document.text "Alice" and document.page_break and document.text "Bob"
+      end
+    end
+    assert_includes message, "a repeater runs past the bottom of page 1 onto a new page"
   end
 
   # A footer drawn once the total is known is in the font its repeater draws every page in.

@@ -185,6 +185,11 @@ module Gamba
 
     private
 
+    # Whether the document given to: is still being written; read without prawn, which places what is kept first.
+    def gamba_stream_open?
+      @prawn.__send__(:gamba_stream_open?)
+    end
+
     def font_face(face, features)
       return {file: face, features:} unless face.is_a?(Hash)
 
