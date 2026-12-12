@@ -559,6 +559,34 @@ d) Tj"
     assert_nil objects.catalog["/Outlines"]
   end
 
+  # An action left out gives its place to its chain on every branch that leads to it, once for all the links sharing it;
+  # a reset naming its fields as null, as on main, resets them all and stays.
+  def test_an_action_left_out_gives_its_place_once_wherever_it_is_reached
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      start_new_page
+      text_field "bob_field", at: [0, 600], width: 100, height: 20
+      widget = state.page.dictionary.data[:Annots].last
+      go_to_page 1
+      uri = ->(text, **more) { {S: :URI, URI: literal.call("https://example.com/#{text}"), **more} }
+      dropped = ref!(S: :ResetForm, Fields: [widget], Next: uri.call("after-dropped"))
+      link_annotation([0, 0, 50, 50], A: uri.call("root", Next: [ref!(uri.call("left", Next: dropped)), ref!(uri.call("right", Next: dropped))]))
+      shared = ref!(S: :ResetForm, Fields: [widget], Next: uri.call("shared-after"))
+      20.times { link_annotation([50, 0, 100, 50], A: shared) }
+      link_annotation([100, 0, 150, 50], A: {S: :ResetForm, Fields: nil})
+    end.render
+
+    combined = Gamba.combine([{pdf: source, pages: [1]}])
+    written = qpdf(combined, %w[--qdf --object-streams=disable])
+    objects = PdfObjects.new(combined)
+    actions = objects.value(objects.pages.first)["/Annots"].map { objects.value(objects.value(_1)["/A"]) }
+
+    branches = actions.first["/Next"].map { objects.value(_1) }
+    assert_equal ["/URI", "/URI"], branches.map { objects.value(_1["/Next"])&.fetch("/S") }
+    assert_equal 1, written.scan("shared-after").size
+    assert_equal "/ResetForm", actions.last["/S"]
+  end
+
   def test_unknown_options_are_refused
     alice = document("alice")
 

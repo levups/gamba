@@ -627,6 +627,8 @@ module Gamba
     def copy_pages(reader, selected, all_pages, rotate)
       @reader = reader
       @copier = Copier.new(reader, shared: @shared, identifiers: @identifiers) { reference(_1) }
+      @actions_walked = {}.compare_by_identity
+      @actions_left = {}.compare_by_identity
       all_pages.each { |source_reference, _page| @copier.leave_out(source_reference.number) if source_reference.is_a?(PDF::Core::Reader::Ref) }
       leave_out_annotations(selected, all_pages)
       placed = {}
@@ -736,31 +738,44 @@ module Gamba
     # that named only those goes, as a reset or a submission naming no field acts on every field (ISO 32000-1
     # §12.7.5.2, §12.7.5.3): the actions chained after it take its place, nil without any. One that named none already,
     # or acts on every field but those named (the Include/Exclude flag, bit 1), stays.
+    # Each action of the source is answered once, however many annotations, triggers and bookmarks share it, and an
+    # action taking another's place is one object they all share.
     def acting_on_fields_kept(action)
-      first, *rest = actions_kept(action, 0, {}.compare_by_identity)
-      return first if rest.empty?
+      dictionary = value_of(action)
+      return action unless dictionary.is_a?(Hash)
+
+      @actions_left.fetch(dictionary) { @actions_left[dictionary] = action_left(action) }
+    end
+
+    def action_left(action)
+      first, *rest = actions_kept(action, 0)
+      return first if first.nil? || (rest.empty? && (first.equal?(action) || first.is_a?(PDF::Core::Reference)))
 
       # Run depth first (§12.6.2): what followed the first action runs before the actions that came after it.
       dictionary = value_of(first)
-      dictionary.merge(Next: [*chained_actions(dictionary), *rest])
+      reference(rest.empty? ? dictionary : dictionary.merge(Next: [*chained_actions(dictionary), *rest]))
     end
 
     # An action as acting_on_fields_kept leaves it, followed by its chain: the actions that take its place when it goes,
-    # none when nothing of it is left. Each action is walked once, however many actions chain to it.
-    def actions_kept(action, depth, visited)
+    # none when nothing of it is left. Each action of the source is walked once, however many actions chain to it; one
+    # a chain loops back to, while it is walked, stands as it is.
+    def actions_kept(action, depth)
       dictionary = value_of(action)
       return [action] unless dictionary.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
-      return acts_on_fields_kept?(dictionary) ? [action] : [] if visited.key?(dictionary)
 
-      visited[dictionary] = true
+      if @actions_walked.key?(dictionary)
+        return @actions_walked[dictionary] || (acts_on_fields_kept?(dictionary) ? [action] : chained_actions(dictionary))
+      end
+
+      @actions_walked[dictionary] = nil
       following = next_entries(dictionary)
-      kept = chained_actions(dictionary).flat_map { actions_kept(_1, depth + 1, visited) }
+      kept = chained_actions(dictionary).flat_map { actions_kept(_1, depth + 1) }
       if kept.empty? && !following.empty?
         dictionary.delete(:Next)
       elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
         dictionary[:Next] = (kept.size == 1) ? kept.first : kept
       end
-      acts_on_fields_kept?(dictionary) ? [action] : chained_actions(dictionary)
+      @actions_walked[dictionary] = acts_on_fields_kept?(dictionary) ? [action] : chained_actions(dictionary)
     end
 
     # The actions chained after an action: what /Next names that is an action, nothing left out or of another kind.
@@ -781,6 +796,9 @@ module Gamba
       return true unless key && dictionary.key?(key)
 
       targets = dictionary[key]
+      # Fields is an array (§12.7.5.2): null there names none, as the key left out would, and stays.
+      return true if key == :Fields && targets.nil?
+
       targets = targets.data if targets.is_a?(PDF::Core::Reference) && targets.data.is_a?(Array)
       targets = [targets] unless targets.is_a?(Array)
       return true if targets.empty?
