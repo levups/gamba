@@ -5,8 +5,7 @@ module Gamba
     module Core
       # An indirect object: a number, its value and, for a stream, its bytes.
       class Reference
-        attr_reader :identifier
-        attr_accessor :data, :uncompressed
+        attr_accessor :identifier, :data, :uncompressed
         # Written as a stream even without bytes, as image XObjects must be.
         attr_writer :stream, :empty_stream
 
