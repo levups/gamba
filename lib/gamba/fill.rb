@@ -157,22 +157,34 @@ module Gamba
     end
 
     # The source's claims hold in the filled copy unless its structure did not come over whole, it carries files
-    # (Factur-X's invoice), which the copy leaves out, or it claims PDF/A-1, whose file structure, without object
-    # streams, the copy does not write.
+    # (Factur-X's invoice), which the copy leaves out, or its metadata may claim PDF/A-1, whose file structure, without
+    # object streams, the copy does not write.
     def claims_kept?
       catalog = @reader.catalog
       names = @reader.resolve(catalog[:Names])
       return false if @whole_structure == false || catalog.key?(:AF) || (names.is_a?(Hash) && names.key?(:EmbeddedFiles))
 
-      !pdf_a_1?(catalog)
+      no_pdf_a_1_claim?(catalog)
     end
 
-    def pdf_a_1?(catalog)
+    # Metadata read, and claiming no PDF/A part 1, whatever prefix its namespace takes; metadata that cannot be read
+    # (too long, in a filter the reader does not decode, not UTF-8) may claim it.
+    def no_pdf_a_1_claim?(catalog)
       metadata = @reader.resolve(catalog[:Metadata])
+      return true if metadata.nil?
       return false unless metadata.is_a?(PDF::Core::Reader::Stream) && metadata.data.bytesize <= MAX_XMP_BYTES
 
-      xml = @reader.decoded(metadata)
-      xml.bytesize <= MAX_XMP_BYTES && xml.b.match?(/pdfaid:part(?:\s*=\s*["']\s*1\s*["']|\s*>\s*1\s*<)/)
+      xml = @reader.decoded(metadata).b
+      return false if xml.bytesize > MAX_XMP_BYTES || xml.include?("\0")
+      return true unless xml.include?("http://www.aiim.org/pdfa/ns/id/")
+
+      prefixes = xml.scan(%r{xmlns:([\w.-]+)\s*=\s*["']http://www\.aiim\.org/pdfa/ns/id/["']}).map(&:first)
+      parts = prefixes.flat_map { |prefix| xml.scan(/(?<![\w.-])#{Regexp.escape(prefix)}:part(?:\s*=\s*["']\s*(\d+)\s*["']|\s*>\s*(\d+)\s*<)/).map { _1.compact.first } }
+      !parts.empty? && parts.none?("1")
+    rescue PDF::Core::Reader::LimitExceeded
+      raise
+    rescue Prawn::Errors::MalformedPDF
+      false
     end
 
     def identified?
@@ -194,7 +206,8 @@ module Gamba
       root.data.merge!(@kept_catalog) if @kept_catalog
       @page_copies = @kids
       form = value_of(root.data[:AcroForm])
-      fields = form.is_a?(Hash) ? terminal_fields(form[:Fields], "", {}, 0) : {}
+      # A field with no default appearance of its own, or from its parents, takes the form's (ISO 32000-1 §12.7.3.3).
+      fields = form.is_a?(Hash) ? terminal_fields(form[:Fields], "", form.slice(:DA), 0) : {}
       unknown = @values.keys - fields.keys
       raise ArgumentError, "this PDF has no field #{unknown.map(&:inspect).join(", ")}: its fields are #{fields.keys.inspect}" unless unknown.empty?
 

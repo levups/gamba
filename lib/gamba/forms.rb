@@ -36,6 +36,7 @@ module Gamba
     # the appearance's resources and in the form's, where the field's default appearance points to the first.
     class EmbeddedFont
       LINE_BREAKS = "\r\n"
+      CONTROL_SPACES = "\t\v\f"
 
       attr_reader :resources
 
@@ -49,9 +50,11 @@ module Gamba
         "/#{use(0)} #{PDF::Core.real(size)} Tf"
       end
 
-      # The value's text in the font: a character it has no glyph for raises rather than show nothing.
+      # The value's text in the font: a character it has no glyph for raises rather than show nothing. A tab, or
+      # another space that is a control character, is a space, as Helvetica draws it.
       def text(value)
         text = @font.normalize_encoding(value.to_s)
+        text = text.tr(CONTROL_SPACES, " ") if text.match?(/[\t\v\f]/)
         return text if @font.glyphs_present?(text.delete(LINE_BREAKS))
 
         missing = text.each_char.reject { LINE_BREAKS.include?(_1) || @font.glyphs_present?(_1) }.tap(&:uniq!).join

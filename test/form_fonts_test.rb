@@ -43,6 +43,21 @@ class FormFontsTest < Minitest::Test
     assert_match(%r{\A/F20001\.0 }, default_appearances(filled).fetch("name"))
   end
 
+  def test_fill_in_an_embedded_font_keeps_the_forms_own_default_appearance_and_turns_tabs_into_spaces
+    font = dejavu_file
+    form = Prawn::Document.new do
+      text_field("name", at: [0, 700], width: 100, height: 20).data.delete(:DA)
+      text_field "notes", at: [0, 650], width: 100, height: 40, multiline: true
+      send(:acro_form)[:DA] = PDF::Core::LiteralString.new("/Helv 0 Tf 0 0 1 rg")
+    end.render
+    filled = Gamba.fill(form, {"name" => "one\ttwo", "notes" => "three\tfour"}, font:)
+
+    assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, default_appearances(filled).fetch("name"))
+    assert_equal ["one two"], output("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").b.scan(/^\((one.*?)\) Tj$/).flatten
+    drawn = Prawn::Document.new { text_field "notes", at: [0, 700], width: 100, height: 40, value: "one\ttwo", multiline: true, font: }.render
+    assert_includes output("pdftotext", write(drawn), "-"), "one two"
+  end
+
   def test_fill_in_an_embedded_font_keeps_the_size_and_colour_readers_type_in
     font = dejavu_file
     appearances = {"auto" => "/Helv 0 Tf 0 0 1 rg", "sized" => "0.5 g /Helv 12 Tf", "none" => "0 g"}
@@ -154,6 +169,16 @@ class FormFontsTest < Minitest::Test
 
       refute catalog.key?("/Metadata")
       refute catalog.key?("/OutputIntents")
+    end
+
+    part = ->(prefix, number) { %(<rdf:Description rdf:about="" xmlns:#{prefix}="http://www.aiim.org/pdfa/ns/id/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"><#{prefix}:part>#{number}</#{prefix}:part><pdfuaid:part>1</pdfuaid:part></rdf:Description>) }
+    {[part.call("a", 3)] => true, [part.call("a", 1)] => false, ["#{part.call("pdfaid", 1)}#{" " * 70_000}"] => false, [part.call("pdfaid", 3), :ASCIIHexDecode] => false}.each do |(xml, filter), kept|
+      metadata = filter ? "#{xml.unpack1("H*")}>" : xml
+      source = Prawn::Document.new do
+        text_field "name", at: [0, 700], width: 100, height: 20
+        @root.data[:Metadata] = ref!({Type: :Metadata, Subtype: :XML, Filter: filter}.compact, metadata).tap { _1.uncompressed = true }
+      end.render
+      assert_equal kept, PdfObjects.new(Gamba.fill(source, {"name" => "Alice"}, font: dejavu_file)).catalog.key?("/Metadata"), [xml[0, 100], filter].inspect
     end
   end
 
