@@ -135,12 +135,24 @@ module Gamba
     def to_s
       prawn.render
     end
+    # Patched by a subclass or a plugin, to_s is what write writes.
+    TO_S = instance_method(:to_s)
 
+    # Writes the file to an IO (a Tempfile, a delegator answering to_io), anything else that appends, answering write
+    # and << but not to_path (a socket, a Rack 3 stream, a StringIO), or a file name (a String, a Pathname, an upload
+    # answering to_path but not write), in pieces: each stream goes out once compressed, and the file is never held
+    # whole in memory. Any other object answering write, which may keep only what it was last given or upload it, gets
+    # the whole file in one write, as before.
     def write(destination)
-      if destination.respond_to?(:write)
-        destination.write(to_s)
+      # A patched to_s, or a Prawn::View or a delegator, which forward public methods only: the whole file, as before.
+      if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !(Gamba::Prawn::Document === prawn) # rubocop:disable Style/CaseEquality -- a forwarder may answer is_a? for its document
+        destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
+      elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:<<) && !destination.respond_to?(:to_path)))
+        prawn.__send__(:gamba_render_to, destination)
+      elsif !destination.respond_to?(:write) || (defined?(::Pathname) && destination.is_a?(::Pathname))
+        prawn.__send__(:gamba_render_to_file, destination)
       else
-        File.binwrite(destination, to_s)
+        destination.write(to_s)
       end
       self
     end
