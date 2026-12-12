@@ -101,18 +101,27 @@ module Gamba
     WIDE_NAME_ENCODINGS = {OpenSSL::ASN1::BMPSTRING => Encoding::UTF_16BE, OpenSSL::ASN1::UNIVERSALSTRING => Encoding::UTF_32BE}.freeze
     private_constant :WIDE_NAME_ENCODINGS
 
-    # The certificate's common name as composed (NFC) UTF-8 text on one line, nil when it shows nothing, so the subject
-    # stands in. Control characters and spaces at either end go, so a CA's trailing NUL is not spoken; a run of control
-    # characters inside it reads as `control`: a space where text is read, a question mark in the box, where a space
-    # would let a line break in the name wrap into a line of its own. Its invisible formatting characters stay, as
-    # Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
+    # What a name may not start or end with, and the line breaks it may not hold.
+    NAME_ENDS = /\A[\p{Cc}\p{Cf}\p{Z}\s]+|[\p{Cc}\p{Cf}\p{Z}\s]+\z/
+    NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/
+    private_constant :NAME_ENDS, :NAME_BREAKS
+
+    # The certificate's common name as text, nil when it has none to show, so the subject stands in.
     def self.common_name(certificate, control: " ")
       _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
-      return unless value
-
-      name = decode_name(value, type).unicode_normalize(:nfc).gsub(/\A[\p{Cc}\s]+|[\p{Cc}\s]+\z/, "")
-      name.gsub(/\p{Cc}+/, control) if name.gsub(/\p{Cc}/, "").match?(Tagging::VISIBLE)
+      value && name_text(value, type, control)
     end
+
+    # A name entry as composed (NFC) UTF-8 text on one line, nil when it shows nothing. Blanks, control and invisible
+    # characters at either end go, so a CA's trailing NUL or leading BOM is not spoken; a run of control characters or
+    # line separators inside it reads as `control`: a space where text is read, a question mark in the box, where a
+    # space would let a line break in the name wrap into a line of its own. Invisible formatting characters inside it
+    # stay, as Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
+    def self.name_text(value, type, control)
+      name = decode_name(value, type).unicode_normalize(:nfc).gsub(NAME_ENDS, "")
+      name.gsub(NAME_BREAKS, control) unless name.empty?
+    end
+    private_class_method :name_text
 
     # A name's bytes as UTF-8: a BMP or Universal string decoded as such, a byte it cannot spell replaced; any other type
     # read as UTF-8 when its bytes are, else as Windows-1252 (Latin-1 with œ, € and curly quotes), as CAs put either in
@@ -126,10 +135,11 @@ module Gamba
     end
     private_class_method :decode_name
 
-    # The signer as the box draws it and a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253),
-    # never its escaped bytes.
+    # The signer as the box draws it and a reader hears it: the common name, else the subject's entries that show
+    # something, in RFC 2253 order, each read as the common name is, never as escaped bytes.
     def self.signer_name(certificate, control: " ")
-      common_name(certificate, control:) || certificate.subject.to_utf8
+      common_name(certificate, control:) ||
+        certificate.subject.to_a.reverse.filter_map { |key, value, type| (text = name_text(value, type, control)) && "#{key}=#{text}" }.join(",")
     end
 
     def self.text(text)
