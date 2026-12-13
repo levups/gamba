@@ -20,16 +20,18 @@ module Gamba
 
         # unpacked: objects written outside the object stream, such as a signature whose bytes are patched once the file
         # is written.
-        def initialize(objects:, root:, info:, version:, trailer: {}, encryption: nil, identified: false, unpacked: [])
+        # streaming: the document is written while it is built (see #start), its objects not all known yet.
+        def initialize(objects:, root:, info:, version:, trailer: {}, encryption: nil, identified: false, unpacked: [], streaming: false)
           @objects = objects
           @unpacked = unpacked
           @root = root
           @info = info
           @version = [version, MINIMUM_VERSION].max
           @trailer = trailer
+          @digest = Digest::MD5.new if streaming && identified
           # document_digest serializes every object.
           @serialized = encryption || identified
-          return unless @serialized
+          return if streaming || !@serialized
 
           file_identifier = PDF::Core::ByteString.new(document_digest(encryption&.identifier_secret))
           @trailer = trailer.merge(ID: [file_identifier, file_identifier])
@@ -69,6 +71,55 @@ module Gamba
           @location_by_identifier[cross_reference_identifier] = [1, @offset]
           emit_cross_reference_stream(cross_reference_identifier, @location_by_identifier)
           destination ? @offset : @destination.string
+        end
+
+        # A document written while it is built: start writes the header to destination, an IO, write_finished the
+        # objects nothing will change again, as pages end, and finish the rest, then the cross-reference stream. The
+        # file identifier, which a PDF/A or a PDF/UA file has, is then a digest of the bytes written before it; an
+        # encrypted or signed document, which needs the whole file first, is never written this way.
+        def start(destination)
+          @destination = destination
+          @offset = 0
+          @location_by_identifier = {}
+          emit("%PDF-#{version}\n".b << BINARY_MARKER)
+          self
+        end
+
+        # Streams are written one by one and their bytes released; the other objects are packed in the object stream
+        # given, a reference made for it among the document's objects, and released.
+        def write_finished(streams, packed, packed_reference)
+          streams.each do |reference|
+            emit_stream_object(reference)
+            reference.stream = nil
+          end
+          return if packed.empty?
+
+          emit_object_stream(packed_reference.identifier, packed)
+          packed.each { _1.data = nil }
+        end
+
+        # Writes the objects not written yet, then the cross-reference stream, and returns the size written. version,
+        # when given, is the one the document came to need after the header was written, which the catalog then states
+        # (ISO 32000-1 §7.7.2).
+        def finish(version: nil)
+          if version && version > self.version
+            root.data[:Version] = :"#{version}"
+            @version = version
+          end
+          location_by_identifier = @location_by_identifier
+          stream_objects, packed_objects = objects.reject { location_by_identifier.key?(_1.identifier) }.partition(&:stream?)
+          stream_objects.each { emit_stream_object(_1) }
+          object_stream_identifier = objects.size + 1
+          emit_object_stream(object_stream_identifier, packed_objects) unless packed_objects.empty?
+
+          cross_reference_identifier = object_stream_identifier + 1
+          location_by_identifier[cross_reference_identifier] = [1, @offset]
+          if @digest
+            file_identifier = PDF::Core::ByteString.new(@digest.digest)
+            @trailer = trailer.merge(ID: [file_identifier, file_identifier])
+          end
+          emit_cross_reference_stream(cross_reference_identifier, location_by_identifier)
+          @offset
         end
 
         # Serializes every object, the only step that can fail on a document's content, so that call can open its
@@ -138,7 +189,18 @@ module Gamba
         # Every piece binary, so that a Rack body or anything else joining them can: an XMP stream is UTF-8.
         def emit(bytes)
           @offset += bytes.bytesize
+          @digest&.update(bytes)
           @destination.write((bytes.encoding == Encoding::BINARY) ? bytes : bytes.b)
+        end
+
+        def emit_stream_object(reference)
+          @location_by_identifier[reference.identifier] = [1, @offset]
+          emit_indirect_stream(reference.identifier, reference.data, reference.stream, compressed: !reference.uncompressed)
+        end
+
+        def emit_object_stream(identifier, references)
+          @location_by_identifier[identifier] = [1, @offset]
+          emit_indirect_stream(identifier, *object_stream(identifier, references, @location_by_identifier))
         end
 
         # Streams and the strings of their dictionary are encrypted, the stream once compressed; the cross-reference

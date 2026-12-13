@@ -31,6 +31,14 @@
       text: >-
         <code>write</code> renders the document into a path or an IO; <code>to_s</code> returns the bytes of the PDF.
       guide: output
+    - id: close
+      methods: ["Gamba::Document#close", "Gamba::Document#abandon"]
+      text: >-
+        A document given <code>to:</code> writes each page as the next one starts. <code>close</code> writes the rest
+        (the last page, the fonts, the page tree, the outline) and gives a file name its file only then;
+        <code>Gamba.document(to:)</code> calls it after its block. <code>abandon</code> gives up where <code>close</code>
+        will not be reached: a file name keeps the file it had.
+      guide: output
     - id: gamba-block
       methods: ["Prawn::Document#gamba"]
       block: "|document|"

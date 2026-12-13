@@ -15,7 +15,7 @@ module Gamba
     OPTIONS = %i[
       page_size page_layout margin left_margin right_margin top_margin bottom_margin background info print_scaling
       pdf_a pdf lang background_pdf background_pdf_page watermark bleed crop_marks fallback_fonts debug
-      output_intent image_profiles
+      output_intent image_profiles to
     ].freeze
     TEXT_ATTRIBUTES = Layout::Styles::TEXT_ATTRIBUTES
     # No Prawn page to match here, so fonts that have ligatures and GPOS kerning use them.
@@ -29,10 +29,16 @@ module Gamba
       Layout::Styles.check_options(options, OPTIONS)
       fallbacks = options.delete(:fallback_fonts)
       debug = options.delete(:debug)
+      destination = options.delete(:to)
+      raise ArgumentError, "to: is given to Gamba.document, not to a document of Prawn's code" if prawn && destination
+      raise ArgumentError, "debug: true draws over every page at the end, and to: writes each page as the next one starts: give one of them" if debug && destination
+
       @prawn = prawn || Prawn::Document.new(DEFAULT_PRAWN_OPTIONS.merge(options))
       Layout::DebugOverlay.attach(@prawn, debug)
       @styles = Layout::Styles.new(@prawn, DEFAULT_FONT_FEATURES, prawn_code: !prawn.nil?)
       fallback_fonts(*fallbacks) if fallbacks
+      # Last: an option refused leaves no file.
+      @prawn.__send__(:gamba_stream_to, destination) if destination
     end
 
     # The families tried, in order, for each character the text's own font lacks: registered with register_font,
@@ -138,6 +144,26 @@ module Gamba
     # Patched by a subclass or a plugin, to_s is what write writes.
     TO_S = instance_method(:to_s)
 
+    # Writes what is left of a document given to: (Gamba.document(to:) does it after its block): the last page,
+    # the fonts, the page tree and the outline. A file name gets its file only then.
+    def close
+      place_kept
+      @prawn.__send__(:gamba_close_stream)
+      self
+    ensure
+      @prawn.__send__(:gamba_abandon_stream)
+    end
+
+    # Stops writing a document given to: and leaves the rest out: a file name keeps the file it had, or gets none,
+    # and an IO keeps the incomplete file written to it so far. Gamba.document(to:) does it when its block raises or
+    # is left early; without a block, call it where close will not be reached. Nothing happens once closed.
+    def abandon
+      raise ArgumentError, "the document is not being written: Gamba.document(to:) writes it" unless @prawn.gamba_streaming?
+
+      @prawn.__send__(:gamba_abandon_stream)
+      self
+    end
+
     # Writes the file to an IO (a Tempfile, a delegator answering to_io), anything else that appends, answering write
     # and << but not to_path (a socket, a Rack 3 stream, a StringIO), or a file name (a String, a Pathname, an upload
     # answering to_path but not write), in pieces: each stream goes out once compressed, and the file is never held
@@ -147,7 +173,7 @@ module Gamba
       # A patched to_s, or a Prawn::View or a delegator, which forward public methods only: the whole file, as before.
       if Kernel.instance_method(:method).bind_call(self, :to_s).unbind != TO_S || !(Gamba::Prawn::Document === prawn) # rubocop:disable Style/CaseEquality -- a forwarder may answer is_a? for its document
         destination.respond_to?(:write) ? destination.write(to_s) : File.binwrite(destination, to_s)
-      elsif destination.respond_to?(:write) && (destination.is_a?(IO) || destination.respond_to?(:to_io) || (destination.respond_to?(:<<) && !destination.respond_to?(:to_path)))
+      elsif Prawn::Document::Streaming.appends?(destination)
         prawn.__send__(:gamba_render_to, destination)
       elsif !destination.respond_to?(:write) || (defined?(::Pathname) && destination.is_a?(::Pathname))
         prawn.__send__(:gamba_render_to_file, destination)
@@ -158,6 +184,15 @@ module Gamba
     end
 
     private
+
+    # Whether the document given to: is still being written; read without prawn, which places what is kept first.
+    def gamba_stream_open?
+      @prawn.__send__(:gamba_stream_open?)
+    end
+
+    def gamba_stream_failed?
+      @prawn.__send__(:gamba_stream_failed?)
+    end
 
     def font_face(face, features)
       return {file: face, features:} unless face.is_a?(Hash)

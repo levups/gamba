@@ -172,7 +172,7 @@ module Gamba
         end
 
         def move_past_bottom
-          if @document.page_number == @document.page_count
+          if @document.page_number == @document.pages.size
             @document.start_new_page
           else
             @document.__send__(:flow_onto_page, @document.page_number + 1)

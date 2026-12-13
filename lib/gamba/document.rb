@@ -4,6 +4,7 @@ module Gamba
   module Prawn
     class Document
       include Internals
+      include Streaming
       include Graphics
       include Text
       include TransformationStack
@@ -91,6 +92,16 @@ module Gamba
       end
 
       def start_new_page(options = {})
+        gamba_refuse_ended if @gamba_stream && !@gamba_stream.is_a?(Streaming::Stream)
+        if @gamba_stream&.repeating
+          gamba_refuse_streaming("a repeater runs past the bottom of page #{page_number} onto a new page, which it would write before its time")
+        end
+        gamba_open_new_page(options)
+        gamba_write_finished_pages if @gamba_stream.is_a?(Streaming::Stream)
+        nil
+      end
+
+      private def gamba_open_new_page(options)
         @debug_overlay&.leaving_page
         close_marks_on_page
         last_page = page
@@ -133,6 +144,8 @@ module Gamba
       def delete_page(index)
         return false if index.abs > pages.count - 1
 
+        gamba_refuse_written_page((index % pages.count) + 1, "delete_page deletes")
+
         pages.delete_at(index)
         pages_reference.data[:Kids].delete_at(index)
         pages_reference.data[:Count] -= 1
@@ -141,10 +154,13 @@ module Gamba
       end
 
       def page_count
+        gamba_refuse_streaming("a repeater reads page_count while a page is written, before the last page is known; a Gamba header or footer reading page.total is drawn once it is") if @gamba_stream.is_a?(Streaming::Stream) && @gamba_stream.repeating_written
+
         pages.size
       end
 
       def go_to_page(page_number)
+        gamba_refuse_written_page(page_number, "go_to_page goes back to")
         @debug_overlay&.leaving_page
         close_marks_on_page
         @page_number = page_number
@@ -178,6 +194,7 @@ module Gamba
       end
 
       def render(*arguments)
+        gamba_refuse_when_streaming("render")
         output = arguments.first
         gamba_run_repeaters
         pdf = render_document
@@ -207,6 +224,7 @@ module Gamba
       # document is final and every object serialized, so that an object which cannot be written leaves it as it was;
       # an interruption while writing leaves it partial, as in Prawn. Returns the size written.
       def render_file(filename)
+        gamba_refuse_when_streaming("render_file")
         gamba_render_to_file(filename)
       end
 
@@ -313,6 +331,7 @@ module Gamba
       # wrapped or not, as File.binwrite of render wrote and to_s gives; else what it wrote to its output, as Prawn's
       # render_file writes; never an empty file. Kernel's method, since a subclass may have one of its own.
       def gamba_file_output
+        gamba_refuse_when_streaming("write")
         render_method = Kernel.instance_method(:method).bind_call(self, :render)
         unless render_method.unbind == RENDER
           output = @gamba_render_output = StringIO.new(+"".b)

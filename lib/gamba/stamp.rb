@@ -61,7 +61,7 @@ module Gamba
         mask = ref!(Type: :Mask, S: :Luminosity, G: group)
         graphic_state_dictionary = ref!(Type: :ExtGState, SMask: mask, AIS: false, BM: :Normal, OP: false, op: false, OPM: 1, SA: true)
 
-        registry_key = [page.dimensions, group.stream, page_count].hash
+        registry_key = [page.dimensions, group.stream, pages.size].hash
         @soft_mask_registry ||= {}
         unless @soft_mask_registry[registry_key]
           masks = page.resources[:ExtGState] ||= {}

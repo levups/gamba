@@ -36,6 +36,14 @@ module Gamba
         end
 
         def add_content(string)
+          if @gamba_stream
+            gamba_refuse_ended unless @gamba_stream.is_a?(Streaming::Stream)
+            # A written page's content is gone: drawing on it outside a form would be lost. (A page deleted leaves
+            # page_number on the one before, but is not the page written.)
+            if !page.in_stamp_stream? && gamba_written_page?(page_number) && page.equal?(pages[page_number - 1])
+              raise ArgumentError, "page #{page_number} is written already: nothing more can be drawn on it"
+            end
+          end
           check_tagged_content(string) if @tagging
           open_graphics_state if page.stack.empty?
           page.content_stream << string << "\n"
@@ -271,7 +279,18 @@ module Gamba
         # The document finalized, and what writes it: a writer, whose call gives the file's bytes or writes them in
         # pieces to an IO, or for a signed document, the file's bytes, patched once whole.
         def gamba_render_output
+          signature = gamba_finalize_document
+          writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
+            identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
+          signature ? sign_written(writer.call) : writer.prepare
+        end
+
+        # Each page's graphic states closed, then what only the end of the document knows; returns the signature to
+        # write, if signed. A document written as it is built skips the pages it has written.
+        def gamba_finalize_document(written_pages = 0)
           pages.each_with_index do |page, index|
+            next if index < written_pages
+
             go_to_page(index + 1)
             close_graphics_states
             page.finalize
@@ -284,10 +303,7 @@ module Gamba
           finalize_output_intent if @output_intent
           finalize_pdf_a if pdf_a?
           finalize_metadata if pdf_a? || pdf_ua?
-          signature = prepare_signature if @signing && !tagged?
-          writer = PDF::Core::Writer.new(objects: @objects, root: @root, info: @info, version: @version, trailer: @trailer, encryption: @encryption,
-            identified: pdf_a? || pdf_ua?, unpacked: [signature].compact)
-          signature ? sign_written(writer.call) : writer.prepare
+          (@signing && !tagged?) ? prepare_signature : signature
         end
       end
     end

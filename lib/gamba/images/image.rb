@@ -35,6 +35,12 @@ module Gamba
           [w, h]
         end
 
+        # Lets the pixels go once the image's PDF object is written (Gamba.document(to:)): drawn again, it needs only
+        # its size.
+        def release_data
+          %i[@data @compressed_data @img_data @alpha_channel].each { instance_variable_set(_1, nil) if instance_variable_defined?(_1) }
+        end
+
         private
 
         # The ICC profile the image carries, when the document keeps them and the profile is one a PDF reader can

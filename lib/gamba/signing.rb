@@ -27,6 +27,7 @@ module Gamba
     # tooltip: names the field for screen readers; a tagged document reads it last, in a Form element, named
     # "Signature of" the certificate's holder unless told.
     def sign(certificate:, key: nil, signer: nil, chain: [], timestamp: nil, reason: nil, location: nil, contact: nil, signed_at: Time.now, appearance: nil, tooltip: nil)
+      gamba_refuse_when_streaming("sign", "a signature covers the whole file, written before it")
       signing = Signing.options(certificate:, key:, signer:, chain:, timestamp:, reason:, location:, contact:, signed_at:)
       tooltip = Forms.tooltip(tooltip)
       require_tooltip("the signature", tooltip) unless tooltip.nil?
