@@ -190,7 +190,8 @@ module Gamba
       end
 
       def add_text_content(text, x, y, options)
-        chunks = font.encode_text(text, options.merge(word_spacing:, font_size:))
+        # Only an OpenType font reads them, to space its words out.
+        chunks = font.encode_text(text, (word_spacing.zero? && !options.key?(:word_spacing)) ? options : options.merge(word_spacing:, font_size:))
         add_content("\nBT")
         if options[:rotate]
           radians = Float(options[:rotate]) * Math::PI / 180
@@ -200,7 +201,13 @@ module Gamba
         end
         chunks.each do |subset, string|
           font.add_to_current_page(subset)
-          add_content("#{PDF::Core.serialize(font.identifier_for(subset), true)} #{PDF::Core.serialize(font_size, true)} Tf")
+          identifier = font.identifier_for(subset)
+          unless identifier.equal?(@text_font_identifier) && font_size.eql?(@text_font_size)
+            @text_font_identifier = identifier
+            @text_font_size = font_size
+            @text_font_operator = "#{PDF::Core.serialize(identifier, true)} #{PDF::Core.serialize(font_size, true)} Tf".freeze
+          end
+          add_content(@text_font_operator)
           operator = string.is_a?(Array) ? "TJ" : "Tj"
           add_content("#{text_operand(string)} #{operator}")
         end
@@ -212,7 +219,7 @@ module Gamba
       # Encoded text as literal strings, which deflate to about half what hexadecimal does; a kerned run as an array of
       # them and its adjustments.
       def text_operand(string)
-        return PDF::Core.serialize(PDF::Core::LiteralString.new(string.b)) if string.is_a?(String)
+        return PDF::Core.literal_string((string.encoding == ::Encoding::BINARY) ? string : string.b) if string.is_a?(String)
 
         "[#{string.map { _1.is_a?(String) ? text_operand(_1) : PDF::Core.number(_1) }.join(" ")}]"
       end

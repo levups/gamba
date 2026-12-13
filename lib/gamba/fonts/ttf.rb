@@ -75,12 +75,12 @@ module Gamba
           return shaped_width_of(string, options) if @layout
 
           scale = (options[:size] || size) / 1000.0
-          kerning = options[:kerning]
+          kerning_by_glyph_key = @ttf.kerning_by_glyph_key if options[:kerning]
           width = 0
           previous_glyph = nil
           string.each_codepoint do |code|
             glyph = cmap[code]
-            if kerning && previous_glyph && (offset = @ttf.kerning_offset(previous_glyph, glyph))
+            if kerning_by_glyph_key && previous_glyph && (offset = kerning_by_glyph_key[(previous_glyph << 16) | glyph])
               width -= -(offset * scale_factor)
             end
             width += character_width_by_code(code)
@@ -100,7 +100,7 @@ module Gamba
         def encode_text(text, options = {})
           text = text.chomp
           unless @layout
-            return options[:kerning] ? encode_kerned_codepoints(text.codepoints) : @simple_subsets.encode_codepoints(text.codepoints, cmap)
+            return @simple_subsets.encode_codepoints(text.codepoints, cmap, (@ttf.kerning_by_glyph_key if options[:kerning])) { |offset| -(offset * scale_factor) }
           end
 
           encode_shaped(text.codepoints, options[:kerning])
@@ -268,10 +268,6 @@ module Gamba
           runs
         end
 
-        def glyph_string(codes)
-          cluster_string(codes.map { |code| [cmap[code], code] })
-        end
-
         # One character identifier per cluster of characters, in order of first use (0 stays .notdef): characters
         # sharing a glyph keep their own Unicode value for text extraction, a ligature all of its characters.
         def cluster_string(clusters)
@@ -281,19 +277,6 @@ module Gamba
               @glyph_by_cid.size - 1
             end
           end.pack("n*")
-        end
-
-        # PDF word spacing (Tw) only reaches byte 32 of single-byte encodings (ISO 32000-1 §9.3.3): with two-byte
-        # codes, each space gets the same shift as a TJ offset instead.
-        def space_out_words(runs, word_spacing, font_size)
-          space = glyph_string([32])
-          # From the spacing as Tw would write it, rounded to five decimals, so spaces land where Prawn's do.
-          offset = -(Float(PDF::Core.real(word_spacing)) * 1000.0 / font_size)
-          runs.flat_map do |run|
-            next [run] unless run.is_a?(String)
-
-            run.b.scan(/../mn).slice_after(space).flat_map { |codes| (codes.last == space) ? [codes.join, offset] : [codes.join] }
-          end
         end
 
         def shaped_width_of(string, options)
@@ -330,22 +313,6 @@ module Gamba
           return @ttf.kerning_offset(left, right) unless @layout
 
           @layout.kerning(left, right) || (@ttf.kerning_offset(left, right) unless options[:features].include?(:kern))
-        end
-
-        def encode_kerned_codepoints(codepoints)
-          encoded = []
-          run_start = 0
-          previous_glyph = nil
-          codepoints.each_with_index do |code, index|
-            glyph = cmap[code]
-            if previous_glyph && (offset = @ttf.kerning_offset(previous_glyph, glyph))
-              merge_encoded_parts(encoded, @simple_subsets.encode_codepoints(codepoints[run_start...index], cmap))
-              encoded.last[1] = Array(encoded.last[1]) << -(offset * scale_factor)
-              run_start = index
-            end
-            previous_glyph = glyph
-          end
-          merge_encoded_parts(encoded, @simple_subsets.encode_codepoints(codepoints[run_start..], cmap))
         end
 
         # Runs of one subset merge into the previous part when it is of the same subset, as in Prawn's TJ arrays.

@@ -29,11 +29,11 @@ module Gamba
           end
 
           def subscript?
-            styles.include?(:subscript)
+            style?(:subscript)
           end
 
           def superscript?
-            styles.include?(:superscript)
+            style?(:superscript)
           end
 
           def y_offset
@@ -192,19 +192,31 @@ module Gamba
 
           private
 
+          def style?(style)
+            @format_state[:styles]&.include?(style) || false
+          end
+
+          # Never the original text itself: callbacks get the text, and must not change the original through it.
           def process_text(text)
-            string = (text.encoding == ::Encoding::UTF_8) ? text.gsub(ZWSP, "") : text
+            string = (text.encoding == ::Encoding::UTF_8 && text.include?(ZWSP)) ? text.gsub(ZWSP, "") : text
             if @format_state[:exclude_trailing_white_space]
               string = string.rstrip
               string = process_soft_hyphens(string[0..-2]) + string[-1..] if soft_hyphens_need_processing?(string)
             elsif soft_hyphens_need_processing?(string)
               string = process_soft_hyphens(string)
             end
-            (direction == :rtl) ? string.reverse : string
+            if direction == :rtl
+              string.reverse
+            else
+              string.equal?(text) ? text.dup : string
+            end
           end
 
+          # Text in another encoding than the soft hyphen's is still processed: process_soft_hyphens reads it in the
+          # soft hyphen's encoding.
           def soft_hyphens_need_processing?(string)
-            !string.empty? && @format_state[:normalized_soft_hyphen]
+            soft_hyphen = @format_state[:normalized_soft_hyphen]
+            !string.empty? && soft_hyphen && (string.encoding != soft_hyphen.encoding || string.include?(soft_hyphen))
           end
 
           def process_soft_hyphens(string)

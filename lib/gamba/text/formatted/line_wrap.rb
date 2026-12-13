@@ -60,6 +60,7 @@ module Gamba
             fragment.scan(BREAKS_BY_ENCODING[fragment.encoding].scan_pattern)
           end
 
+          # The line's text, which Wrap never reads: it passes line_text: false to skip joining it.
           def wrap_line(options)
             initialize_line(options)
             while (fragment = @arranger.next_string)
@@ -75,7 +76,7 @@ module Gamba
             @wrapped_width = @accumulated_width
             @accumulated_width = @arranger.line_width
             @space_count = @arranger.space_count
-            @arranger.line
+            @arranger.line unless options[:line_text] == false
           end
 
           private
@@ -122,7 +123,7 @@ module Gamba
             without_zero_width_spaces = zero_width_space && !character_spacing.zero?
             if @hyphenated
               @word_start_width = @accumulated_width
-              @word_prefix = +""
+              @word_prefix = ""
             end
             # Words are read one at a time: a line stops long before the end of its paragraph.
             scanner = StringScanner.new(fragment)
@@ -165,7 +166,7 @@ module Gamba
           # its word before it, and with its hyphen for the line to end there. Measured alone, they let lines overflow.
           def syllable_fits?(segment, breaks, character_spacing, without_zero_width_spaces)
             zero_width_space = breaks.zero_width_space
-            word = @word_prefix + segment
+            word = @word_prefix.empty? ? segment : @word_prefix + segment
             measured = (without_zero_width_spaces && word.include?(zero_width_space)) ? word.delete(zero_width_space) : word
             return @accumulated_width <= @fit_width if segment == zero_width_space || measured.empty?
 
@@ -179,7 +180,7 @@ module Gamba
             else
               @accumulated_width = @word_start_width + word_width
               @word_start_width = @accumulated_width + character_spacing
-              @word_prefix = +""
+              @word_prefix = ""
             end
             @spacing_after_line = character_spacing
             true
@@ -228,18 +229,17 @@ module Gamba
 
           def pull_preceding_fragment_to_join_this_one?(current_fragment)
             return unless @fragment_output.empty? && !current_fragment.empty? && @line_contains_more_than_one_word
-            return if @previous_fragment_ended_with_breakable || fragment_begins_with_breakable?(current_fragment)
 
-            @fragment_output = @previous_fragment_output_without_last_word
+            breaks = BREAKS_BY_ENCODING[@previous_fragment.encoding]
+            return if @previous_fragment.match?(breaks.ends_with_break_pattern) || fragment_begins_with_breakable?(current_fragment)
+
+            last_word = @previous_fragment.slice(breaks.last_word_pattern)
+            @fragment_output = @previous_fragment.slice(0, @previous_fragment.length - (last_word&.length || 0))
             update_output_based_on_last_fragment(@previous_fragment)
           end
 
           def remember_this_fragment_for_backward_looking_ops
             @previous_fragment = @fragment_output.dup
-            breaks = BREAKS_BY_ENCODING[@previous_fragment.encoding]
-            @previous_fragment_ended_with_breakable = @previous_fragment.match?(breaks.ends_with_break_pattern)
-            last_word = @previous_fragment.slice(breaks.last_word_pattern)
-            @previous_fragment_output_without_last_word = @previous_fragment.slice(0, @previous_fragment.length - (last_word&.length || 0))
           end
 
           def fragment_begins_with_breakable?(fragment)

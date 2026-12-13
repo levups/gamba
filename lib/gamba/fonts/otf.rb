@@ -32,6 +32,40 @@ module Gamba
 
         private
 
+        def glyph_string(codes)
+          codes.map do |code|
+            glyph = cmap[code]
+            @code_by_glyph[glyph] ||= code
+            glyph
+          end.pack("n*")
+        end
+
+        # PDF word spacing (Tw) only reaches byte 32 of single-byte encodings (ISO 32000-1 §9.3.3): with two-byte
+        # codes, each space gets the same shift as a TJ offset instead.
+        def space_out_words(runs, word_spacing, font_size)
+          space = glyph_string([32])
+          # From the spacing as Tw would write it, rounded to five decimals, so spaces land where Prawn's do.
+          offset = -(Float(PDF::Core.real(word_spacing)) * 1000.0 / font_size)
+          runs.flat_map do |run|
+            next [run] unless run.is_a?(String)
+
+            pieces = []
+            start = 0
+            position = 0
+            while (found = run.byteindex(space, position))
+              # A match across two codes, the second byte of one and the first of the next, is no space.
+              if found.odd?
+                position = found + 1
+                next
+              end
+              pieces << run.byteslice(start, found + 2 - start) << offset
+              start = position = found + 2
+            end
+            pieces << run.byteslice(start..) if start < run.bytesize
+            pieces
+          end
+        end
+
         def cluster_string(clusters)
           clusters.map do |glyph, codes|
             @code_by_glyph[glyph] ||= codes
