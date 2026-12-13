@@ -103,21 +103,26 @@ module Gamba
 
       def column_widths
         @column_widths ||= begin
-          if width - cells.min_width < -FLOAT_PRECISION
-            raise Errors::CannotFit, "Table's width was set too small to contain its contents (min width #{cells.min_width}, requested #{width})"
+          # The width before the minimum, as in Prawn: measuring cells loads fonts, and raises, in that order.
+          table_width = width
+          min_width = cells.min_width
+          if table_width - min_width < -FLOAT_PRECISION
+            raise Errors::CannotFit, "Table's width was set too small to contain its contents (min width #{min_width}, requested #{table_width})"
           end
-          if width - cells.max_width > FLOAT_PRECISION
-            raise Errors::CannotFit, "Table's width was set larger than its contents' maximum width (max width #{cells.max_width}, requested #{width})"
+          max_width = cells.max_width
+          if table_width - max_width > FLOAT_PRECISION
+            raise Errors::CannotFit, "Table's width was set larger than its contents' maximum width (max width #{max_width}, requested #{table_width})"
           end
 
-          if width - natural_width < -FLOAT_PRECISION
-            ratio = (width - cells.min_width).to_f / (natural_width - cells.min_width)
+          if table_width - natural_width < -FLOAT_PRECISION
+            ratio = (table_width - min_width).to_f / (natural_width - min_width)
             (0...column_length).map do |index|
               minimum = column(index).min_width
               (ratio * (natural_column_widths[index] - minimum)) + minimum
             end
-          elsif width - natural_width > FLOAT_PRECISION
-            ratio = (width - cells.width).to_f / (cells.max_width - cells.width)
+          elsif table_width - natural_width > FLOAT_PRECISION
+            cells_width = cells.width
+            ratio = (table_width - cells_width).to_f / (max_width - cells_width)
             (0...column_length).map do |index|
               natural = natural_column_widths[index]
               (ratio * (column(index).max_width - natural)) + natural

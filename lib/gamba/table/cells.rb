@@ -166,7 +166,7 @@ module Gamba
             if cell.colspan == 1
               @widths_by_column[cell.column] = [@widths_by_column[cell.column], cell.width.to_f].max
             else
-              current_width_of_spanned_cells = @widths_by_column.to_a[cell.column..(cell.column + cell.colspan - 1)].sum(&:last)
+              current_width_of_spanned_cells = @widths_by_column.values[cell.column..(cell.column + cell.colspan - 1)].sum
               if (cell.width.to_f - current_width_of_spanned_cells) > FLOAT_PRECISION
                 cell.colspan.times { |offset| @widths_by_column[cell.column + offset] = cell.width.to_f / cell.colspan }
               end
@@ -185,7 +185,7 @@ module Gamba
             next unless cell.colspan == 1 && cell.class != Cell::SpanDummy
 
             index = cell.send(row_or_column)
-            values[index] = [values[index], cell.send(method)].compact.send(aggregate)
+            values[index] = aggregated(values[index], cell.send(method), aggregate)
           end
 
           spanned_width_needs_fixing = true
@@ -197,15 +197,25 @@ module Gamba
               new_sum = cell.send(method) * cell.colspan
               spanned_width_needs_fixing = (new_sum - old_sum) > FLOAT_PRECISION
               if spanned_width_needs_fixing
-                values[index] = [values[index], cell.send(method)].compact.send(aggregate)
+                values[index] = aggregated(values[index], cell.send(method), aggregate)
                 entries_exist = cell.colspan.times.none? { |offset| values[index + offset].nil? }
                 cell.colspan.times { |offset| values[index + offset] = cell.send(method) if entries_exist }
               end
             elsif spanned_width_needs_fixing && cell.instance_of?(Cell::SpanDummy)
-              values[index] = [values[index], cell.send(method)].compact.send(aggregate)
+              values[index] = aggregated(values[index], cell.send(method), aggregate)
             end
           end
           values
+        end
+
+        private
+
+        # A literal [a, b].max allocates no array, public_send does: every caller asks :max.
+        def aggregated(current, value, aggregate)
+          return value if current.nil?
+          return current if value.nil?
+
+          (aggregate == :max) ? [current, value].max : [current, value].public_send(aggregate)
         end
       end
     end
