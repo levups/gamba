@@ -10,6 +10,7 @@ module Gamba
     include PageBoxes
 
     BOXES = %i[MediaBox CropBox BleedBox TrimBox ArtBox].freeze
+    NOTHING_LISTED = [].freeze
     SOURCE_KEYS = %i[pdf pages rotate outline].freeze
     # What a structure element says of all its content (ISO 32000-1 table 323): title, alternate description,
     # replacement text, expansion of an abbreviation.
@@ -815,7 +816,9 @@ module Gamba
     # What an array of the source lists, or the one entry given without an array.
     def listed(value)
       entries = @reader.resolve(value)
-      entries.is_a?(Array) ? entries : [value].compact
+      return entries if entries.is_a?(Array)
+
+      value.nil? ? NOTHING_LISTED : [value]
     end
 
     # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays, nil for

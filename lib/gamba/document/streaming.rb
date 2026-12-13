@@ -280,8 +280,8 @@ module Gamba
         # each page and of its form are kept for it, and the form is made at the end. The page dictionary waits too,
         # small, for the links the block makes.
         def gamba_draw_when_total_known(drawer, state, &block)
-          name = "Total#{(@gamba_stream.until_total.keys.index(drawer) || @gamba_stream.until_total.size) + 1}"
-          pages_and_forms = (@gamba_stream.until_total[drawer] ||= [state, block, gamba_font_settings, []]).last
+          until_total = @gamba_stream.until_total
+          _state, _block, _font_settings, pages_and_forms, name = (until_total[drawer] ||= [state, block, gamba_font_settings, [], -"Total#{until_total.size + 1}"])
           form = ref!(nil)
           page.xobjects[name] = form
           add_content("/#{name} Do")

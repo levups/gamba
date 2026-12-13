@@ -132,24 +132,37 @@ module Gamba
       @content_identifiers[number] = key && (@identifiers[key] ||= @identifiers.size)
     end
 
-    def describe(value, description = +"")
+    def describe(value, description = +"".b)
       case value
       when PDF::Core::Reader::Ref
         identifier = content_identifier(value.number)
-        identifier && description << "R" << identifier.to_s << " "
+        identifier && describe_unsigned(identifier, description << "R")
       when Hash
         description << "<<"
-        value.each { |key, entry| describe(entry, description << PDF::Core.escape_name(key.name) << " ") || (return nil) }
+        value.each { |key, entry| describe(entry, description << PDF::Core::NAME_BY_SYMBOL[key] << " ") || (return nil) }
         description << ">>"
       when Array
         description << "["
         value.each { describe(_1, description) || (return nil) }
         description << "]"
+      when Integer
+        value.negative? ? description << value.inspect << " " : describe_unsigned(value, description << "i")
       when PDF::Core::ByteString then description << "(" << value.bytesize.to_s << ":" << value << ")"
       when PDF::Core::Name then description << PDF::Core.escape_name(value.value) << " "
       when PDF::Core::Real then description << value.source << " "
       else description << value.inspect << " "
       end
+    end
+
+    # In BER, whose last byte is the only one below 128, after a tag no other value starts with; byte by byte, as
+    # Array#pack would allocate.
+    def describe_unsigned(integer, description)
+      shift = ((integer.bit_length - 1) / 7) * 7
+      while shift.positive?
+        description << (((integer >> shift) & 0x7F) | 0x80)
+        shift -= 7
+      end
+      description << (integer & 0x7F)
     end
   end
 end
