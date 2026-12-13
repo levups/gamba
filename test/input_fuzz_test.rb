@@ -16,8 +16,9 @@ class InputFuzzTest < Minitest::Test
   CASES = Integer(ENV.fetch("INPUT_FUZZ_CASES", "200"))
   SECONDS_PER_CASE = 10
   # CannotFit: a corrupted advance width can make a glyph wider than the page, as Prawn reports it.
+  # Prawn::Fonts::TTF::Error: a corrupted cmap can leave a font with no Unicode table, which Prawn refuses so.
   EXPECTED_ERRORS = [
-    Prawn::Errors::UnsupportedImageType, Prawn::Images::JPG::FormatError, Gamba::TrueType::Error,
+    Prawn::Errors::UnsupportedImageType, Prawn::Images::JPG::FormatError, Gamba::TrueType::Error, Prawn::Fonts::TTF::Error,
     Prawn::Errors::IncompatibleStringEncoding, Prawn::Errors::CannotFit, Prawn::Errors::MalformedPDF, Prawn::Errors::EncryptedPDF
   ].freeze
   DATA_DIRECTORY = File.join(Oracle::ROOT, "corpus/cache/prawn/data")
