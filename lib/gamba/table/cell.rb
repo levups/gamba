@@ -34,6 +34,8 @@ module Gamba
         attr_reader :padding, :colspan, :rowspan, :dummy_cells, :border_widths, :border_colors, :border_lines
         attr_writer :height
         attr_accessor :borders, :content, :background_color
+        # Where a table placed the cell: nil for a cell drawn outside a table.
+        attr_accessor :row, :column
         # In a tagged document, :header for a cell of the table header, :repeated for its copy atop a later page,
         # :row_header for a cell of a column that heads its rows.
         attr_writer :tag_role
@@ -101,7 +103,7 @@ module Gamba
         # a table has no row, and no table cell element.
         def tag_content(&)
           return @pdf.tag_artifact(&) if @tag_role == :repeated
-          return yield unless respond_to?(:row)
+          return yield if row.nil?
 
           @pdf.tag_table_cell(row, scope: HEADER_SCOPES[@tag_role], colspan:, rowspan:, &)
         end
@@ -364,6 +366,7 @@ module Gamba
           end
         end
 
+        # prawn-table's public name for these accessors, which every cell has.
         module InTable
           attr_accessor :row, :column
         end
