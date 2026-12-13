@@ -286,6 +286,22 @@ class StreamingTest < Minitest::Test
     end
   end
 
+  # Two masks of the same bytes, each nesting another mask, drawn on one page before and after another page is added,
+  # each keep their own ExtGState: those bytes name the nested masks by names of each one's own resources.
+  def test_masks_of_the_same_bytes_drawn_on_a_page_again_keep_their_own_nested_masks
+    nested = lambda do |width|
+      %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><mask id="inner"><rect width="#{width}" height="10" fill="white"/></mask><mask id="outer"><rect width="10" height="10" fill="white" mask="url(#inner)"/></mask></defs><rect width="10" height="10" fill="red" mask="url(#outer)"/></svg>)
+    end
+    pdf = Gamba.document do |document|
+      document.prawn.svg nested.call(2), at: [0, 700], width: 50
+      document.prawn.start_new_page
+      document.prawn.go_to_page(1)
+      document.prawn.svg nested.call(8), at: [0, 700], width: 50
+    end.to_s
+
+    assert_equal [{"/GS1" => true, "/GS2" => true}, {}], ext_gstates_set(pdf)
+  end
+
   # A trailing page deleted inside a block, or before a setting changes, is no written page: the block ends as built.
   def test_a_page_deleted_after_a_written_one_takes_what_closes_a_block
     {
