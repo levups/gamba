@@ -437,7 +437,13 @@ if ENV["ORACLE_KERNED_WRAP_BY_CHAR"]
     def append_char(char)
       fit_width = @fit_width || @width
       if @kerning && @kerned_run_start + @document.width_of(@fragment_output[@kerned_run_offset..] + char, kerning: true) > fit_width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
-        PrawnSwitch.taken << "ORACLE_KERNED_WRAP_BY_CHAR" if @accumulated_width + @document.width_of(char) + (@spacing_after_line || 0) <= fit_width
+        character_width = @document.width_of(char)
+        if @accumulated_width + character_width + (@spacing_after_line || 0) <= fit_width
+          PrawnSwitch.taken << "ORACLE_KERNED_WRAP_BY_CHAR"
+        elsif @unspaced_width && @unspaced_width + character_width <= @width
+          # Refused here before ORACLE_CHARACTER_SPACING_BETWEEN_WORDS could tell it changed the line too.
+          PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"
+        end
         return false
       end
 
