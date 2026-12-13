@@ -17,21 +17,34 @@ module Gamba
 
       private
 
+      # Every element in document order, each with the indexes of its parent and of its element siblings on either
+      # side: nil for the root, the only element child of the REXML::Document.
       def index_elements
         @elements = []
+        @parent_indexes = []
+        @previous_sibling_indexes = []
+        @next_sibling_indexes = []
         @style_elements = []
-        @siblings_by_element = {root => [root]}.compare_by_identity
-        @position_by_element = {root => 0}.compare_by_identity
+        last_child_indexes = []
         stack = [root]
+        parent_index_stack = [nil]
         while (element = stack.pop)
+          parent_index = parent_index_stack.pop
+          index = @elements.size
+          previous_index = parent_index && last_child_indexes[parent_index]
           @elements << element
+          @parent_indexes << parent_index
+          @previous_sibling_indexes << previous_index
+          @next_sibling_indexes << nil
+          @next_sibling_indexes[previous_index] = index if previous_index
+          last_child_indexes[parent_index] = index if parent_index
           @style_elements << element if element.name == "style" && default_namespace?(element)
-          children = element.children.grep(REXML::Element)
-          children.each_with_index do |child, position|
-            @siblings_by_element[child] = children
-            @position_by_element[child] = position
+          element.children.reverse_each do |child|
+            next unless child.is_a?(REXML::Element)
+
+            stack << child
+            parent_index_stack << index
           end
-          children.reverse_each { |child| stack << child }
         end
       end
 
@@ -86,107 +99,59 @@ module Gamba
       POSITIONAL_PSEUDO_CLASSES = %w[first-child last-child].freeze
 
       # Gamba: the selectors matched without XPath, to the same elements, quirks included: test/css_fuzz_test.rb
-      # compares both. The others (lang(), :link, nth-child, pseudo classes that never match, prefixed names, "~"
-      # with a position) keep XPath.
+      # compares both. The others (lang(), :link, nth-child, pseudo classes that never match, attribute names XPath
+      # cannot read, "~" with a position) keep XPath.
       def native?(selector)
         selector.all? do |compound|
           pseudo_classes = compound[:pseudo_class] || []
           pseudo_classes.all? { POSITIONAL_PSEUDO_CLASSES.include?(_1) } &&
             (pseudo_classes.empty? || compound[:combinator] != :siblings) &&
-            !compound[:name]&.include?(":") &&
-            (compound[:attribute] || []).all? { |key, _operator, _value| key.match?(XML_NAME) && !key.include?(":") }
+            (compound[:attribute] || []).all? { |key, _operator, _value| key.match?(XML_NAME) }
         end
       end
 
+      # One compound after the other over every element, so that a selector of any length needs no recursion.
       def native_matching_elements(selector)
-        @selector = selector
-        @matched_by_element = []
-        @nested_by_element = []
-        @preceded_by_element = []
-        last = selector.size - 1
-        @elements.select { |element| matches?(element, last) }
-      end
+        matches = Array.new(@elements.size) { |index| compound_matches?(index, selector.first) }
+        selector.drop(1).each do |compound|
+          return [] unless matches.include?(true)
 
-      def matches?(element, index)
-        compound = @selector[index]
-        return false unless compound_matches?(element, compound)
-        return true if index.zero?
-
-        case compound[:combinator]
-        when :child
-          !element.equal?(root) && matched?(element.parent, index - 1)
-        when :adjacent
-          position = @position_by_element[element]
-          position.positive? && matched?(@siblings_by_element[element][position - 1], index - 1)
-        when :siblings
-          preceded?(element, index - 1)
-        else
-          nested?(element, index - 1)
+          matches = related_matches(matches, compound)
         end
+        @elements.select.with_index { |_element, index| matches[index] }
       end
 
-      def matched?(element, index)
-        matched_by_element = (@matched_by_element[index] ||= {}.compare_by_identity)
-        matched_by_element.fetch(element) { matched_by_element[element] = matches?(element, index) }
-      end
-
-      def nested?(element, index)
-        nested_by_element = (@nested_by_element[index] ||= {}.compare_by_identity)
-        chain = []
-        found = false
-        until element.equal?(root)
-          known = nested_by_element[element]
-          unless known.nil?
-            found = known
-            break
+      def related_matches(previous_matches, compound)
+        reached = []
+        Array.new(@elements.size) do |index|
+          related = case compound[:combinator]
+          when :child
+            (parent_index = @parent_indexes[index]) && previous_matches[parent_index]
+          when :adjacent
+            (previous_index = @previous_sibling_indexes[index]) && previous_matches[previous_index]
+          when :siblings
+            reached[index] = (previous_index = @previous_sibling_indexes[index]) &&
+              (previous_matches[previous_index] || reached[previous_index])
+          else
+            reached[index] = (parent_index = @parent_indexes[index]) &&
+              (previous_matches[parent_index] || reached[parent_index])
           end
-          chain << element
-          element = element.parent
-          if matched?(element, index)
-            found = true
-            break
-          end
+          related && compound_matches?(index, compound)
         end
-        chain.each { |link| nested_by_element[link] = found }
-        found
-      end
-
-      def preceded?(element, index)
-        preceded_by_element = (@preceded_by_element[index] ||= {}.compare_by_identity)
-        siblings = @siblings_by_element[element]
-        position = @position_by_element[element]
-        chain = []
-        found = false
-        while position.positive?
-          known = preceded_by_element[siblings[position]]
-          unless known.nil?
-            found = known
-            break
-          end
-          chain << siblings[position]
-          position -= 1
-          if matched?(siblings[position], index)
-            found = true
-            break
-          end
-        end
-        chain.each { |link| preceded_by_element[link] = found }
-        found
       end
 
       # Gamba: as the XPath matched. A position, or "+", tested the name with name()=, against the prefixed name, which
       # "*" never equals; "+" took the next element. Otherwise the name had to be in the default namespace. Classes
       # are separated by spaces only, and a missing attribute reads as "".
-      def compound_matches?(element, compound)
+      def compound_matches?(index, compound)
+        element = @elements[index]
         name = compound[:name]
         pseudo_classes = compound[:pseudo_class]
         adjacent = compound[:combinator] == :adjacent
         if adjacent || pseudo_classes&.any?
           return false if name && element.expanded_name != name
-
-          siblings = @siblings_by_element[element]
-          return false if !adjacent && pseudo_classes.include?("first-child") && !siblings.first.equal?(element)
-          return false if pseudo_classes&.include?("last-child") && !siblings.last.equal?(element)
+          return false if !adjacent && pseudo_classes.include?("first-child") && @previous_sibling_indexes[index]
+          return false if pseudo_classes&.include?("last-child") && @next_sibling_indexes[index]
         elsif name && name != "*"
           return false unless element.name == name && default_namespace?(element)
         end
