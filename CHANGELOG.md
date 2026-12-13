@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [4.6.0] — 2026-12-13
+
+Documents write page by page as they are laid out, form fields draw in an embedded font fit for PDF/A and PDF/UA, and combine, split and fill leave nothing behind of the pages and fields they drop.
+
+**Breaking**
+- `Gamba.fill(pdf, font: ...)` takes `font:` as the font fields draw in, no longer as the value of a field named `font`.
+
+**New**
+- `Gamba.document(to:)` writes each page as soon as the next one starts, with its header, footer and repeaters, and releases it; headers and footers reading `page.total` still work. A 10,000-page statement peaks at 106 MB instead of about 340 MB, in the same time. What needs a page already written (`go_to_page` back to it, `number_pages`, signing, encryption, tagged PDF) raises `Prawn::Errors::PageWritten` or says why. A file name gets its file at close, written beside it until then, and an error or `document.abandon` leaves the previous file untouched.
+- Text and choice fields, and `Gamba.fill(..., font:)`, draw their values in an embedded font, so PDF/A and PDF/UA forms carry values that pass veraPDF.
+
+**Faster**
+- `write` and `render_file` send the PDF to the file or IO as each object is ready instead of building one string first, with the same bytes: the file's size no longer sits in memory twice.
+
+**Fixed**
+- `Gamba.combine` with `pages:`, `Gamba.split` and flattened `Gamba.fill` no longer write anything of the pages left out or the fields flattened (Alt text, a table's `/Summary`, link targets, field values), and form actions left naming no field are dropped instead of resetting or submitting every field.
+- `Gamba.combine` keeps each source's form field fonts, renamed where two sources use the same name.
+- Signing with a certificate whose common name is a BMP, Universal, T61 or Latin-1 string no longer raises or writes NUL bytes, and the signer's name reads right in `/Name`, the tooltip and the visible box, where a line break in it no longer draws a line of its own.
+
 ## [4.5.0] — 2026-12-12
 
 Form fields join the native layout and PDF/UA, PDF/UA documents combine into one, variable fonts draw at any weight, and fonts built to exhaust memory no longer do.
@@ -362,7 +381,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/levups/gamba/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/levups/gamba/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/levups/gamba/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/levups/gamba/compare/v4.2.0...v4.3.0
