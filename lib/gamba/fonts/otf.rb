@@ -8,8 +8,12 @@ module Gamba
       class OTF < TTF
         # A form field's default appearance names the composite font itself, its first subset: there is no simple
         # TrueType copy of CFF outlines.
-        def typing_font
-          [identifier_for(0), reference_for(0)]
+        def typing_font_name
+          identifier_for(0)
+        end
+
+        def typing_font_reference
+          reference_for(0)
         end
 
         def encode_text(text, options = {})

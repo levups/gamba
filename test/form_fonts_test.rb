@@ -121,6 +121,8 @@ class FormFontsTest < Minitest::Test
 
     assert_match(/\Athe field's font \(DejaVuSans\) has no glyph for ".+", in ".+"\z/, raised.message)
     assert_equal %i[Helv ZaDb], document.send(:acro_form)[:DR][:Font].keys
+    assert_raises(ArgumentError) { document.text_field "", at: [0, 600], width: 100, height: 20, font: dejavu_file }
+    refute_includes document.render, "/FontFile2", "nor a font to type in"
   end
 
   def test_pdf_a_and_pdf_ua_refuse_a_text_field_left_in_helvetica_even_empty
@@ -172,6 +174,39 @@ class FormFontsTest < Minitest::Test
     filled = Gamba.fill(form, {"name" => "Alice"}, font: dejavu_file)
 
     assert_includes output("pdftotext", write(typed(filled, "name", TYPED, was: "Alice")), "-"), TYPED
+  end
+
+  def test_a_form_filled_again_keeps_one_font_to_type_in
+    font = dejavu_file
+    form = Prawn::Document.new { text_field "name", at: [0, 700], width: 200, height: 20 }.render
+    twice = Gamba.fill(Gamba.fill(form, {"name" => "Alice"}, font:), {"name" => "Bob"}, font:)
+
+    assert_equal 1, typing_fonts(twice).size
+    assert_includes output("pdftotext", write(typed(twice, "name", TYPED, was: "Bob")), "-"), TYPED
+  end
+
+  def test_a_document_rendered_twice_writes_its_font_to_type_in_once
+    document = Prawn::Document.new
+    document.text_field "name", at: [0, 700], width: 200, height: 20, font: dejavu_file
+    document.render
+
+    assert_equal 1, typing_fonts(document.render).size
+  end
+
+  # A glyph whose outline does not read is left out of the font readers type in, rather than fail the form.
+  def test_a_malformed_glyph_is_left_out_of_the_font_to_type_in
+    bytes = File.binread(dejavu_file)
+    dejavu = Gamba::TrueType::File.new(bytes)
+    outline = dejavu.glyph_data(dejavu.glyph_by_code["þ".ord])
+    at = bytes.index(outline)
+    bytes[at, 2] = [0x7FFF].pack("n")
+    path = File.join(Dir.mktmpdir, "Broken.ttf")
+    File.binwrite(path, bytes)
+    pdf = Prawn::Document.new { text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice", font: path }.render
+    widths = PdfObjects.new(pdf).value(typing_fonts(pdf).first["/Widths"])
+
+    assert_equal 0, widths[0xFE - 32], "no þ"
+    assert widths[0xFC - 32].positive?, "ü"
   end
 
   # One font per document, whatever the number of fields: WinAnsiEncoding's characters, each with its glyph and its
@@ -401,6 +436,11 @@ class FormFontsTest < Minitest::Test
   end
 
   TYPED = "Zürich Œuvre ½ €"
+
+  # Every font of the file readers type in: TrueType in WinAnsiEncoding.
+  def typing_fonts(pdf)
+    PdfObjects.new(pdf).of_type("/Font").select { _1["/Subtype"] == "/TrueType" && _1["/Encoding"] == "/WinAnsiEncoding" }
+  end
 
   # The file once a reader has typed text into the field, its value was (or none), and a viewer has drawn it: qpdf,
   # asked to draw appearances anew, draws the value in the font the field's default appearance names.

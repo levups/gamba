@@ -211,14 +211,17 @@ module Gamba
           count
         end
 
-        # The name and font object of the font a form field's default appearance names, which viewers draw what
-        # readers type in: a simple font in WinAnsiEncoding holding the glyph of each of its characters, so typed
-        # Latin text keeps the field's font whatever the values drawn, at a fraction of the whole font's size.
-        def typing_font
-          @typing_font ||= begin
-            reference = @document.ref!(Type: :Font, BaseFont: basename.delete("\0").to_sym)
+        # The name of the font a form field's default appearance names, which viewers draw what readers type in: a
+        # simple font in WinAnsiEncoding holding the glyph of each of its characters, so typed Latin text keeps the
+        # field's font whatever the values drawn, at a fraction of the whole font's size.
+        def typing_font_name
+          :"#{@identifier}.WinAnsi"
+        end
+
+        # Its font object, written once the field is: a field that raises leaves none.
+        def typing_font_reference
+          @typing_font_reference ||= @document.ref!(Type: :Font, BaseFont: basename.delete("\0").to_sym).tap do |reference|
             @document.before_render { embed_typing_font(reference) }
-            [:"#{@identifier}.WinAnsi", reference]
           end
         end
 
@@ -391,7 +394,7 @@ module Gamba
           glyph_by_code = subset.glyph_by_code.transform_values { program.glyph_for(_1) }
           mac_roman_cmap = [0, 1, 1, 0, 12, 0, 262, 0].pack("n4 N n3") + Array.new(256) { |code| glyph_by_code[code] || 0 }.pack("C*")
           font_name = subset_font_name(program.original_glyphs)
-          descriptor = font_descriptor(program, mac_roman_cmap, font_name, pdf_flags)
+          descriptor = font_descriptor(program, program.bytes("cmap" => mac_roman_cmap), font_name, pdf_flags)
           first_code, last_code = subset.glyph_by_code.keys.minmax
           widths = (first_code..last_code).map do |code|
             glyph = subset.glyph_by_code[code]
@@ -402,8 +405,8 @@ module Gamba
             Widths: @document.ref!(widths), ToUnicode: @document.ref!({}, to_unicode_cmap(codes_by_code, code_bytes: 1)))
         end
 
-        def font_descriptor(program, cmap, font_name, flags)
-          font_bytes = program.bytes("cmap" => cmap)
+        # program's extremes are those of font_bytes, the program it built.
+        def font_descriptor(program, font_bytes, font_name, flags)
           font_file = @document.ref!({Length1: font_bytes.bytesize}, font_bytes)
           # An instance's glyphs move past the default's extremes, which head keeps: its box is that of those embedded.
           font_bbox = @ttf.variation_coordinates ? program.extremes.map { _1 * scale_factor }.then { |x_min, y_min, x_max, y_max| [x_min.floor, y_min.floor, x_max.ceil, y_max.ceil] } : bbox
@@ -415,20 +418,41 @@ module Gamba
 
         # A non-symbolic TrueType font in WinAnsiEncoding: a font program whose Microsoft Unicode cmap maps each
         # character of the encoding to its glyph, and the widths of codes 32 to 255.
+        # Embedded once, however many times the document renders.
         def embed_typing_font(reference)
+          return if reference.data.key?(:Subtype)
+
           glyph_by_character = WIN_ANSI_CHARACTERS.values.to_h { [_1, @ttf.glyph_by_code[_1]] }.select { |_character, glyph| glyph.positive? }
-          program = Gamba::TrueType::Subset.new(@ttf)
-          glyph_by_character.sort.each { |_character, glyph| program.glyph_for(glyph) }
-          program.add_components(glyph_by_character.values.uniq.sort!)
-          cmap = Gamba::TrueType::Subset.unicode_cmap(glyph_by_character.transform_values { program.glyph_for(_1) })
-          font_name = subset_font_name(program.original_glyphs)
-          descriptor = font_descriptor(program, cmap, font_name, (pdf_flags & ~SYMBOLIC_FLAG) | NONSYMBOLIC_FLAG)
+          program, font_bytes, font_name = begin
+            typing_font_program(glyph_by_character)
+          rescue Gamba::TrueType::Error
+            # A glyph whose outline does not read is left out, rather than fail every form drawn in the font.
+            glyph_by_character.select! { |character, glyph| typing_glyph_reads?(character, glyph) }
+            typing_font_program(glyph_by_character)
+          end
+          descriptor = font_descriptor(program, font_bytes, font_name, (pdf_flags & ~SYMBOLIC_FLAG) | NONSYMBOLIC_FLAG)
           widths = (32..255).map do |code|
             glyph = glyph_by_character[WIN_ANSI_CHARACTERS[code]]
             glyph ? Integer(@ttf.advance_widths[glyph] * scale_factor) : 0
           end
           reference.data.update(Subtype: :TrueType, BaseFont: font_name, FontDescriptor: descriptor, FirstChar: 32, LastChar: 255,
             Widths: @document.ref!(widths), Encoding: :WinAnsiEncoding)
+        end
+
+        # The program, its bytes and its name, glyphs numbered by character, with a Unicode cmap.
+        def typing_font_program(glyph_by_character)
+          program = Gamba::TrueType::Subset.new(@ttf)
+          glyph_by_character.sort.each { |_character, glyph| program.glyph_for(glyph) }
+          program.add_components(glyph_by_character.values.uniq.sort!)
+          font_name = subset_font_name(program.original_glyphs)
+          [program, program.bytes("cmap" => Gamba::TrueType::Subset.unicode_cmap(glyph_by_character.transform_values { program.glyph_for(_1) })), font_name]
+        end
+
+        def typing_glyph_reads?(character, glyph)
+          typing_font_program({character => glyph})
+          true
+        rescue Gamba::TrueType::Error
+          false
         end
 
         def subset_font_name(glyphs)
