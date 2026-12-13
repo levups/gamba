@@ -11,6 +11,11 @@ module Gamba
 
     BOXES = %i[MediaBox CropBox BleedBox TrimBox ArtBox].freeze
     SOURCE_KEYS = %i[pdf pages rotate outline].freeze
+    # What a structure element says of all its content (ISO 32000-1 table 323): title, alternate description,
+    # replacement text, expansion of an abbreviation.
+    REPLACEMENT_TEXT_KEYS = %i[T Alt ActualText E].freeze
+    # The entry of each form action listing the fields it acts on (ISO 32000-1 tables 237, 238, 239).
+    FIELD_ACTION_TARGETS = {"Hide" => :T, "SubmitForm" => :Fields, "ResetForm" => :Fields}.freeze
     # Outline items and name tree nodes followed, at most: real files hold far fewer, crafted ones loop.
     MAX_OUTLINE_ITEMS = 100_000
     MAX_NAME_TREE_DEPTH = 64
@@ -71,7 +76,7 @@ module Gamba
       finish_pdf_ua(root, info) if @pdf_ua_title
       finish_catalog(root)
       finish_info(info)
-      PDF::Core::Writer.call(objects: @objects, root:, info:, version:, identified: identified?)
+      PDF::Core::Writer.call(objects: reachable_objects(root, info), root:, info:, version:, identified: identified?)
     ensure
       @io_uses = @bytes_by_io = nil
     end
@@ -89,6 +94,23 @@ module Gamba
     # Whether the file gets an /ID in its trailer, which PDF/A asks for: one a subclass keeps PDF/A writes it.
     def identified?
       false
+    end
+
+    # The objects the catalog and the information dictionary lead to, numbered anew. What was copied for pages left
+    # out (structure elements, annotations, fields and their values) or replaced since is not written: it would stay
+    # readable in the file.
+    def reachable_objects(*roots)
+      reached = Set.new.compare_by_identity
+      values = roots
+      until values.empty?
+        case (value = values.pop)
+        when PDF::Core::Reference then values << value.data if reached.add?(value)
+        when Hash then value.each_value { values << _1 }
+        when Array then value.each { values << _1 }
+        when PDF::Core::Serializable then values << value.to_hash
+        end
+      end
+      @objects.select { reached.include?(_1) }.each.with_index(1) { |reference, identifier| reference.identifier = identifier }
     end
 
     def page_size_in_points(page_size)
@@ -166,11 +188,12 @@ module Gamba
       tree = reader.resolve(tree_reference)
       return unless tree.is_a?(Hash)
 
-      @structure ||= {root: reference({}), kids: [], nums: [], role_map: {}, lang: reader.resolve(reader.catalog[:Lang])}
+      @structure ||= {root: reference({}), kids: [], nums: [], owners: {}, role_map: {}, lang: reader.resolve(reader.catalog[:Lang])}
       @copier.place(tree_reference.number, @structure[:root]) if tree_reference.is_a?(PDF::Core::Reader::Ref)
       parents = number_tree(reader.resolve(tree[:ParentTree]), {}, 0)
       # An annotation listed on several pages, or copied once for a page taken twice, is renumbered once.
       renumbered = Set.new.compare_by_identity
+      first_entry = @structure[:nums].size
       used = copies.flat_map do |page|
         annotations = Array(value_of(page.data[:Annots])).map { value_of(_1) }.grep(Hash).select { renumbered.add?(_1) }
         [renumber_parent(page.data, :StructParents, parents), *annotations.map { renumber_parent(_1, :StructParent, parents) }]
@@ -184,13 +207,45 @@ module Gamba
       @copier.finish
       renames = merge_role_map(role_map)
       @pruned = false
-      kept = kids.select { prune_structure(_1, 0) }
+      kept = kids.select { prune_structure(_1, 0).first }
       kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
+      elements = structure_elements(kept, {}.compare_by_identity, 0)
+      forget_pruned_parents(first_entry, elements)
       types = {}
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
-        !tree.key?(:ClassMap) && structure_elements(kept, {}.compare_by_identity, 0).each_key.none? { _1.key?(:ID) || standard_type(_1[:S], types) == :H }
+        !tree.key?(:ClassMap) && elements.each_key.none? { _1.key?(:ID) || standard_type(_1[:S], types) == :H }
+    end
+
+    # A parent tree entry of the source naming an element pruned names nothing instead, so that the element is not
+    # written: an annotation's goes, with the annotation's key, and an MCID keeps its place in its page's array, direct
+    # or indirect.
+    def forget_pruned_parents(first_entry, elements)
+      nums = @structure[:nums]
+      (first_entry + 1).step(nums.size - 1, 2) do |index|
+        parent = nums[index]
+        entries = value_of(parent)
+        if !entries.is_a?(Array)
+          forget_parent(index) unless elements.key?(entries)
+        elsif parent.is_a?(PDF::Core::Reference)
+          parent.data = entries.map { _1 if elements.key?(value_of(_1)) }
+        else
+          nums[index] = entries.map { _1 if elements.key?(value_of(_1)) }
+        end
+      end
+    end
+
+    # The parent tree's keys and values, but for the keys whose entry went.
+    def parent_tree_numbers
+      @structure[:nums].each_slice(2).flat_map { |key, parent| parent.nil? ? [] : [key, parent] }
+    end
+
+    # The parent tree entry at an index of the numbers goes, and the key of the annotation it was for: its key is not
+    # given to another, so that the next key stays past every key written.
+    def forget_parent(index)
+      @structure[:nums][index] = nil
+      @structure[:owners][@structure[:nums][index - 1]]&.delete(:StructParent)
     end
 
     # The source's role map joins the document's. A custom type an earlier source maps to another role is renamed
@@ -243,31 +298,60 @@ module Gamba
 
       new = @structure[:nums].size / 2
       dictionary[key] = new
+      @structure[:owners][new] = dictionary
       @structure[:nums] << new << (parents.key?(old) ? @copier.copy(parents[old]) : [])
       old
     end
 
     # Whether an element keeps content on the pages copied: its marked content and objects on pages left out go, then
-    # the elements left empty.
-    def prune_structure(element, depth)
+    # the elements left empty. An element on a page left out, its own or else its parent's, keeps what it holds on pages
+    # kept; one that loses content loses the text standing for all of it too. A page the source names as null is its
+    # parent's.
+    # Returns whether it keeps anything, and whether it lost content of a page left out, beneath it too.
+    def prune_structure(element, depth, parent_left_out = false)
       data = value_of(element)
-      return false unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
-      return false if data.key?(:Pg) && data[:Pg].nil?
+      return [false, false] unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
 
+      left_out = data[:Pg].nil? ? parent_left_out || @copier.led_nowhere?(data, :Pg) : false
       # An array of kids, inline or indirect, or a single kid.
       kids = value_of(data[:K])
       kids = [data[:K]] unless kids.is_a?(Array)
+      lost = false
       kept = kids.select do |kid|
-        case value_of(kid)
-        when Integer then true
-        when Hash then content_reference?(value_of(kid)) ? !(value_of(kid).key?(:Pg) && value_of(kid)[:Pg].nil?) : prune_structure(kid, depth + 1)
-        else false
-        end
+        keep, lost_beneath = prune_kid(kid, depth, left_out)
+        lost ||= lost_beneath
+        keep
       end
       # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
       @pruned ||= kept.size < kids.size
+      REPLACEMENT_TEXT_KEYS.each { data.delete(_1) } if lost
+      data.delete(:Pg) if data[:Pg].nil?
       data[:K] = kept
-      !kept.empty?
+      [!kept.empty?, lost]
+    end
+
+    # An element's kid as prune_structure answers for an element: whether it stays, and whether content of a page left
+    # out went with it.
+    def prune_kid(kid, depth, left_out)
+      case (content = value_of(kid))
+      when Integer then [!left_out, left_out]
+      when Hash
+        return prune_structure(kid, depth + 1, left_out) unless content_reference?(content)
+
+        keep = kept_content?(content, left_out)
+        [keep, !keep]
+      else [false, false]
+      end
+    end
+
+    # Whether a marked-content or object reference sits on a page kept, its own or else its element's; one to an
+    # annotation left out leads nowhere. A null the source wrote is no link to anything left out: it stands as the key
+    # left out would.
+    def kept_content?(reference, element_left_out)
+      return false if @copier.led_nowhere?(reference, :Obj)
+      return !element_left_out if reference[:Pg].nil? && !@copier.led_nowhere?(reference, :Pg)
+
+      !reference[:Pg].nil?
     end
 
     # A marked-content or object reference, as opposed to an element.
@@ -279,7 +363,8 @@ module Gamba
     def finish_structure(root)
       structure = @structure
       tree = structure[:root]
-      tree.data = {Type: :StructTreeRoot, K: structure[:kids], ParentTree: reference({Nums: structure[:nums]}), ParentTreeNextKey: structure[:nums].size / 2}
+      structure[:parent_tree] = reference({Nums: parent_tree_numbers})
+      tree.data = {Type: :StructTreeRoot, K: structure[:kids], ParentTree: structure[:parent_tree], ParentTreeNextKey: structure[:nums].size / 2}
       tree.data[:RoleMap] = structure[:role_map] unless structure[:role_map].empty?
       root.data[:StructTreeRoot] = tree
       root.data[:MarkInfo] = {Marked: true}
@@ -545,7 +630,8 @@ module Gamba
       renamed.key?(name) ? PDF::Core.escape_name(renamed[name]) : operand
     end
 
-    # A field stays if one of its widgets does, its other kids going.
+    # A field stays if one of its widgets does, its other kids going, and its triggers' actions as
+    # acting_on_fields_kept leaves them.
     def keep_field?(field, kept, depth)
       data = value_of(field)
       return false unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
@@ -554,7 +640,10 @@ module Gamba
       return kept.key?(field) if kids.empty?
 
       data[:Kids] = kids.select { keep_field?(_1, kept, depth + 1) }
-      !data[:Kids].empty?
+      return false if data[:Kids].empty?
+
+      keep_trigger_actions(data)
+      true
     end
 
     # Names compare as they read, whatever their encoding; a new one is written in PDFDocEncoding when it reads back
@@ -613,7 +702,13 @@ module Gamba
     def copy_pages(reader, selected, all_pages, rotate)
       @reader = reader
       @copier = Copier.new(reader, shared: @shared, identifiers: @identifiers) { reference(_1) }
+      @actions_walked = {}.compare_by_identity
+      @actions_left = {}.compare_by_identity
+      @actions_shared = {}.compare_by_identity
+      @actions_answered = {}.compare_by_identity
+      @triggers_kept = {}.compare_by_identity
       all_pages.each { |source_reference, _page| @copier.leave_out(source_reference.number) if source_reference.is_a?(PDF::Core::Reader::Ref) }
+      leave_out_annotations(selected, all_pages)
       placed = {}
       pages = selected.map do |source_reference, page|
         copy = reference(nil)
@@ -647,6 +742,84 @@ module Gamba
       pages.map(&:first)
     end
 
+    # The annotations of pages left out, and the fields whose widgets all sit on pages left out, are left out too: an
+    # action, a structure element or a popup of what is kept that names one leads nowhere, instead of writing it. A
+    # field with no widget on any page sits on none left out, and one a widget kept names as its parent, or its
+    # parent's, stays. What a page lists among its annotations that is none, without a rectangle, is not left out. A
+    # source leaving no annotation out leaves its actions as they are.
+    def leave_out_annotations(selected, all_pages)
+      kept = annotation_numbers(selected)
+      left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) || !annotation?(@reader.object(number)) }
+      @leaving_out = !left.empty?
+      return unless @leaving_out
+
+      left.each_key { @copier.leave_out(_1) }
+      keep_widgets_parents(kept)
+      form = @reader.resolve(@reader.catalog[:AcroForm])
+      visited = {}
+      listed(form[:Fields]).each { leave_out_unless_kept(_1, kept, left, 0, visited) } if form.is_a?(Hash)
+    end
+
+    def annotation?(object)
+      object.is_a?(Hash) && object.key?(:Rect)
+    end
+
+    # The fields above the widgets kept, added to them: a field stays when one of its widgets does, whether or not
+    # its kids list it.
+    def keep_widgets_parents(kept)
+      kept.keys.each do |number|
+        object = @reader.object(number)
+        subtype = object.is_a?(Hash) && object[:Subtype]
+        next unless (subtype.respond_to?(:value) ? subtype.value : subtype.to_s) == "Widget"
+
+        MAX_NAME_TREE_DEPTH.times do
+          parent = object[:Parent]
+          break unless parent.is_a?(PDF::Core::Reader::Ref) && !kept.key?(parent.number)
+
+          kept[parent.number] = true
+          object = @reader.resolve(parent)
+          break unless object.is_a?(Hash)
+        end
+      end
+    end
+
+    # An /Annots array the pages share is walked once.
+    def annotation_numbers(pages)
+      walked = {}
+      pages.each_with_object({}) do |(_reference, page), numbers|
+        annotations = page[:Annots]
+        next if annotations.is_a?(PDF::Core::Reader::Ref) && walked.key?(annotations.number)
+
+        walked[annotations.number] = true if annotations.is_a?(PDF::Core::Reader::Ref)
+        listed(annotations).each { numbers[_1.number] = true if _1.is_a?(PDF::Core::Reader::Ref) }
+      end
+    end
+
+    # What an array of the source lists, or the one entry given without an array.
+    def listed(value)
+      entries = @reader.resolve(value)
+      entries.is_a?(Array) ? entries : [value].compact
+    end
+
+    # Leaves out a field whose widgets, itself or among its kids, all sit on pages left out: whether it stays, nil for
+    # a kid that is no field (null, or of another kind), which has no say. A field out of reach, inline or too deep,
+    # stays. Each field is walked once, however many parents list it.
+    def leave_out_unless_kept(reference, kept, left, depth, visited)
+      return true if depth >= MAX_NAME_TREE_DEPTH
+      return reference.is_a?(Hash) || nil unless reference.is_a?(PDF::Core::Reader::Ref)
+      return visited[reference.number] if visited.key?(reference.number)
+
+      visited[reference.number] = false
+      field = @reader.resolve(reference)
+      return visited[reference.number] = nil unless field.is_a?(Hash)
+
+      answers = listed(field[:Kids]).map { leave_out_unless_kept(_1, kept, left, depth + 1, visited) }
+      answers.compact!
+      found = answers.any? || kept.key?(reference.number) || (answers.empty? && !left.key?(reference.number))
+      @copier.leave_out(reference.number) unless found
+      visited[reference.number] = found
+    end
+
     # Links naming a destination of their file point to it explicitly: names would clash between files.
     def resolve_named_link_destinations(copies)
       copies.each do |copy|
@@ -661,8 +834,163 @@ module Gamba
           elsif (action = dictionary[:A]).is_a?(Hash) && action[:S] == GO_TO && named?(action[:D])
             dictionary[:A] = action.merge(D: copied_destination(action[:D]))
           end
+          if dictionary.key?(:A)
+            action = acting_on_fields_kept(dictionary[:A])
+            action ? dictionary[:A] = action : dictionary.delete(:A)
+          end
+          keep_trigger_actions(dictionary)
+          keep_parents_trigger_actions(dictionary)
+        end
+        keep_trigger_actions(copy.data)
+      end
+    end
+
+    # The triggers of a widget's fields, up its parents: a field reached only from its widget is not in the form's
+    # tree. A parent answered already has had its own parents answered too.
+    def keep_parents_trigger_actions(dictionary)
+      MAX_NAME_TREE_DEPTH.times do
+        dictionary = value_of(dictionary[:Parent])
+        break unless dictionary.is_a?(Hash) && keep_trigger_actions(dictionary)
+      end
+    end
+
+    # The actions of an annotation's, a page's or a field's triggers as acting_on_fields_kept leaves them, each
+    # dictionary once; triggers left with no action go. Whether it was answered only now.
+    def keep_trigger_actions(dictionary)
+      return false if @triggers_kept.key?(dictionary)
+
+      @triggers_kept[dictionary] = true
+      triggers = value_of(dictionary[:AA])
+      return true unless triggers.is_a?(Hash) && !triggers.empty?
+
+      triggers.transform_values! { acting_on_fields_kept(_1) }.compact!
+      dictionary.delete(:AA) if triggers.empty?
+      true
+    end
+
+    # A form action without the fields of pages left out, its targets, and the actions chained after it likewise. One
+    # that named only those goes, as a reset or a submission naming no field acts on every field (ISO 32000-1
+    # §12.7.5.2, §12.7.5.3): the actions chained after it take its place, nil without any. One that named none already,
+    # or acts on every field but those named (the Include/Exclude flag, bit 1), stays.
+    # Each action of the source is answered once, however many annotations, triggers and bookmarks share it, and an
+    # action taking another's place is one object they all share.
+    def acting_on_fields_kept(action)
+      dictionary = value_of(action)
+      return action unless @leaving_out && dictionary.is_a?(Hash)
+
+      @actions_left.fetch(dictionary) { @actions_left[dictionary] = action_left(action) }
+    end
+
+    def action_left(action)
+      first, *rest = actions_kept(action)
+      return first if first.nil? || (rest.empty? && (first.equal?(action) || first.is_a?(PDF::Core::Reference)))
+
+      # Run depth first (§12.6.2): what followed the first action runs before the actions that came after it.
+      dictionary = value_of(first)
+      reference(rest.empty? ? dictionary : dictionary.merge(Next: [*chained_actions(dictionary), *rest]))
+    end
+
+    # An action as acting_on_fields_kept leaves it, followed by its chain: the actions that take its place when it goes,
+    # none when nothing of it is left. Each action of the source is answered and walked once, however many actions
+    # chain to it. A chain looping back to an action while it is walked is cut there, so that what takes the place of
+    # one that goes is never copied from a chain not walked yet. The walk keeps its own stack, so that a chain of any
+    # length is walked whole. Only a source leaving annotations out walks them.
+    def actions_kept(action)
+      dictionary = value_of(action)
+      return [action] unless dictionary.is_a?(Hash)
+      return @actions_walked[dictionary] || [] if @actions_walked.key?(dictionary)
+
+      @actions_walked[dictionary] = nil
+      # Each frame: the action, its dictionary, its chain, how far the chain is walked, what of it is kept.
+      stack = [[action, dictionary, chained_actions(dictionary), 0, []]]
+      until stack.empty?
+        frame = stack.last
+        chain = frame[2]
+        if frame[3] < chain.size
+          following = chain[frame[3]]
+          frame[3] += 1
+          walked = value_of(following)
+          if @actions_walked.key?(walked)
+            frame[4].concat(@actions_walked[walked] || [])
+          else
+            @actions_walked[walked] = nil
+            stack << [following, walked, chained_actions(walked), 0, []]
+          end
+        else
+          stack.pop
+          answer = action_answered(frame[0], frame[1], frame[4])
+          stack.last[4].concat(answer) unless stack.empty?
         end
       end
+      @actions_walked[dictionary]
+    end
+
+    # An action once its chain is walked, its /Next left with what of it is kept: itself, or what takes its place.
+    def action_answered(action, dictionary, kept)
+      following = next_entries(dictionary)
+      if kept.empty? && !following.empty?
+        dictionary.delete(:Next)
+      elsif kept.size != following.size || kept.zip(following).any? { !_1.equal?(_2) }
+        dictionary[:Next] = (kept.size == 1) ? kept.first : kept
+      end
+      @actions_walked[dictionary] = action_kept?(dictionary) ? [action] : replacing_actions(dictionary)
+    end
+
+    # Whether an action still acts on fields, answered once: the answer drops the targets left out.
+    def action_kept?(dictionary)
+      @actions_answered.fetch(dictionary) { @actions_answered[dictionary] = acts_on_fields_kept?(dictionary) }
+    end
+
+    # The actions chained after one that goes, once its chain is walked, as one object however many chains it takes the
+    # place in: written inline, or as a list, actions chaining twice over to each other would double the file, or the
+    # lists, at each level. Two actions or more take its place as the first followed by the others.
+    def replacing_actions(dictionary)
+      first, *rest = chained_actions(dictionary)
+      return [] unless first
+      return [shared_action(first)] if rest.empty?
+
+      [reference(value_of(first).merge(Next: [*chained_actions(value_of(first)), *rest]))]
+    end
+
+    def shared_action(action)
+      return action if action.is_a?(PDF::Core::Reference)
+
+      @actions_shared.fetch(action) { @actions_shared[action] = reference(action) }
+    end
+
+    # The actions chained after an action: what /Next names that is an action, nothing left out or of another kind.
+    def chained_actions(dictionary)
+      next_entries(dictionary).select { value_of(_1).is_a?(Hash) }
+    end
+
+    # What /Next names: one entry, or an array of them.
+    def next_entries(dictionary)
+      following = value_of(dictionary[:Next])
+      following.is_a?(Array) ? following : [dictionary[:Next]].compact
+    end
+
+    # Whether a form action still acts on fields once those of pages left out go from its targets.
+    def acts_on_fields_kept?(dictionary)
+      type = dictionary[:S]
+      key = FIELD_ACTION_TARGETS[type.respond_to?(:value) ? type.value : type.to_s]
+      return true unless key && dictionary.key?(key)
+
+      # Only targets linking to a field left out go: a null the source wrote names none, as the key left out would.
+      targets = dictionary[key]
+      targets = targets.data if targets.is_a?(PDF::Core::Reference) && targets.data.is_a?(Array)
+      if targets.is_a?(Array)
+        kept = targets.reject.with_index { |_, index| @copier.led_nowhere?(targets, index) }
+        return true if kept.size == targets.size
+      else
+        return true unless @copier.led_nowhere?(dictionary, key)
+
+        kept = []
+      end
+      flags = value_of(dictionary[:Flags])
+      return false if kept.compact.empty? && !(key == :Fields && flags.is_a?(Integer) && flags.odd?)
+
+      dictionary[key] = kept
+      true
     end
 
     def named?(destination)
@@ -718,12 +1046,23 @@ module Gamba
       @outline_visited = {}
       items = outlines.is_a?(Hash) ? outline_items(outlines[:First], 0) : []
       @copier.finish
+      keep_field_actions(items)
       if title
         @outline_items << {Title: PDF::Core::ByteString.new(title.encode(Encoding::UTF_16BE).prepend("\uFEFF".encode(Encoding::UTF_16BE)).b), Dest: first_page && [first_page, :Fit], children: items}
       else
         @outline_items.concat(items)
       end
       !items.empty?
+    end
+
+    # Bookmarks' actions, once copied, as acting_on_fields_kept leaves them; a bookmark left leading nowhere goes,
+    # unless it still holds others. One that never led anywhere, a title alone, stays.
+    def keep_field_actions(items)
+      items.each do |item|
+        keep_field_actions(item[:children])
+        item[:A] = acting_on_fields_kept(item[:A]) if item.key?(:A)
+      end
+      items.reject! { |item| (item.key?(:A) || item.key?(:Dest)) && !item[:A] && !item[:Dest] && item[:children].empty? }
     end
 
     # Each item of a level, siblings through Next, children through First, as {Title:, Dest: or A:, children:}.

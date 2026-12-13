@@ -60,7 +60,8 @@ module Gamba
     def self.dictionary(signing)
       value = {Type: :Sig, Filter: :"Adobe.PPKLite", SubFilter: :"ETSI.CAdES.detached", ByteRange: BYTE_RANGE_PLACEHOLDER.dup,
                Contents: PDF::Core::ByteString.new("\0".b * SIGNATURE_BYTES), M: signing[:signed_at]}
-      value[:Name] = text(common_name(signing[:certificate])) if common_name(signing[:certificate])
+      name = common_name(signing[:certificate])
+      value[:Name] = text(name) if name
       value[:Reason] = text(signing[:reason]) if signing[:reason]
       value[:Location] = text(signing[:location]) if signing[:location]
       value[:ContactInfo] = text(signing[:contact]) if signing[:contact]
@@ -85,28 +86,61 @@ module Gamba
       {page:, rect: [x, y - height, x + width, y], width:, height:, size: appearance.fetch(:size, 8)}
     end
 
-    # The signer, the time and what viewers show of the signature, one per line in the box.
+    # The signer, the time and what viewers show of the signature, one per line in the box. The box draws in Helvetica:
+    # the signer's name loses its invisible formatting characters, so none splits a letter from its accent, and a letter
+    # of it Helvetica cannot spell shows as a question mark, as the name is no text the caller chose.
     def self.appearance_text(signing)
-      lines = ["Signed by #{signer_name(signing[:certificate])}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      name = signer_name(signing[:certificate], control: "?").gsub(/\p{Cf}/, "").unicode_normalize(:nfc)
+      signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
+      lines = ["Signed by #{signer}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
     end
 
-    # The certificate's common name as text: OpenSSL gives a UTF8String's bytes as binary.
-    def self.common_name(certificate)
-      Tagging.text(certificate.subject.to_a.find { _1.first == "CN" }&.at(1))
+    # The ASN.1 string types a name spells in more than a byte per letter, and how; OpenSSL gives their bytes as binary.
+    WIDE_NAME_ENCODINGS = {OpenSSL::ASN1::BMPSTRING => Encoding::UTF_16BE, OpenSSL::ASN1::UNIVERSALSTRING => Encoding::UTF_32BE}.freeze
+    private_constant :WIDE_NAME_ENCODINGS
+
+    # What a name may not start or end with, and the line breaks it may not hold.
+    NAME_ENDS = /\A[\p{Cc}\p{Cf}\p{Z}\s]+|[\p{Cc}\p{Cf}\p{Z}\s]+\z/
+    NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/
+    private_constant :NAME_ENDS, :NAME_BREAKS
+
+    # The certificate's common name as text, nil when it has none to show, so the subject stands in.
+    def self.common_name(certificate, control: " ")
+      _, value, type = certificate.subject.to_a.find { _1.first == "CN" }
+      value && name_text(value, type, control)
     end
 
-    def self.signer_name(certificate)
-      common_name(certificate) || certificate.subject
+    # A name entry as composed (NFC) UTF-8 text on one line, nil when it shows nothing. Blanks, control and invisible
+    # characters at either end go, so a CA's trailing NUL or leading BOM is not spoken; a run of control characters or
+    # line separators inside it reads as `control`: a space where text is read, a question mark in the box, where a
+    # space would let a line break in the name wrap into a line of its own. Invisible formatting characters inside it
+    # stay, as Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
+    def self.name_text(value, type, control)
+      name = decode_name(value, type).unicode_normalize(:nfc).gsub(NAME_ENDS, "")
+      name.gsub(NAME_BREAKS, control) unless name.empty?
     end
+    private_class_method :name_text
 
-    # The signer as a reader hears it: the common name, else the whole subject in UTF-8 (RFC 2253), never its escaped
-    # bytes.
-    def self.spoken_signer_name(certificate)
-      name = common_name(certificate)
-      (name && (name.encoding != Encoding::BINARY || name.ascii_only?)) ? name : certificate.subject.to_utf8
+    # A name's bytes as UTF-8: a BMP or Universal string decoded as such, a byte it cannot spell replaced; any other type
+    # read as UTF-8 when its bytes are, else as Windows-1252 (Latin-1 with œ, € and curly quotes), as CAs put either in
+    # T61 and Printable strings.
+    def self.decode_name(value, type)
+      wide = WIDE_NAME_ENCODINGS[type]
+      return value.force_encoding(wide).encode(Encoding::UTF_8, invalid: :replace, undef: :replace) if wide
+
+      utf8 = value.force_encoding(Encoding::UTF_8)
+      utf8.valid_encoding? ? utf8 : utf8.force_encoding(Encoding::Windows_1252).encode(Encoding::UTF_8, undef: :replace)
+    end
+    private_class_method :decode_name
+
+    # The signer as the box draws it and a reader hears it: the common name, else the subject's entries that show
+    # something, in RFC 2253 order, each read as the common name is, never as escaped bytes.
+    def self.signer_name(certificate, control: " ")
+      common_name(certificate, control:) ||
+        certificate.subject.to_a.reverse.filter_map { |key, value, type| (text = name_text(value, type, control)) && "#{key}=#{text}" }.join(",").force_encoding(Encoding::UTF_8)
     end
 
     def self.text(text)
@@ -172,7 +206,7 @@ module Gamba
         widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(signature_field_name), V: signature,
           Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: signed_page.dictionary)
         widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
-        tooltip = signing[:tooltip] || ("Signature of #{Signing.spoken_signer_name(signing[:certificate])}" if tagged?)
+        tooltip = signing[:tooltip] || ("Signature of #{Signing.signer_name(signing[:certificate])}" if tagged?)
         widget.data[:TU] = field_text(tooltip) if tooltip
         structure_annotation(@signature_form = Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?
         (signed_page.dictionary.data[:Annots] ||= []) << widget
