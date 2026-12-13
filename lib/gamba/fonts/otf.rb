@@ -6,10 +6,10 @@ module Gamba
       # An OpenType font with CFF outlines, embedded as a Type0 font over a CIDFontType0: its character identifiers
       # are glyph indices, as a CFF program that is not CID-keyed requires (ISO 32000-1 §9.7.4.2).
       class OTF < TTF
-        # A form field's default appearance names the composite font itself: there is no simple TrueType copy of
-        # CFF outlines.
+        # A form field's default appearance names the composite font itself, its first subset: there is no simple
+        # TrueType copy of CFF outlines.
         def typing_font
-          nil
+          [identifier_for(0), reference_for(0)]
         end
 
         def encode_text(text, options = {})
@@ -38,7 +38,7 @@ module Gamba
         def embed(reference, _subset)
           @code_by_glyph ||= {}
           glyphs = [0, *@code_by_glyph.keys].uniq
-          font_name = :"#{subset_tag_for(glyphs)}+#{basename.delete("\0")[0, 33]}"
+          font_name = subset_font_name(glyphs)
           font_file = @document.ref!({Subtype: :CIDFontType0C}, Gamba::TrueType::CffSubset.new(@ttf.table("CFF ")).bytes(glyphs))
           descriptor = @document.ref!(
             Type: :FontDescriptor, FontName: font_name, FontBBox: bbox, Flags: pdf_flags, StemV: stem_v, ItalicAngle: italic_angle,

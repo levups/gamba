@@ -50,12 +50,9 @@ module Gamba
         "/#{use(0)} #{PDF::Core.real(size)} Tf"
       end
 
-      # The default appearance's font, which viewers draw what readers type in: the font's typing font, a TrueType
-      # font's WinAnsiEncoding copy, or else its first subset.
+      # The default appearance's font, which viewers draw what readers type in.
       def default_setting(size)
         name, reference = @font.typing_font
-        return setting(size) unless name
-
         @resources[name] ||= reference
         "/#{name} #{PDF::Core.real(size)} Tf"
       end

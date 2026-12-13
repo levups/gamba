@@ -197,7 +197,7 @@ class FormFontsTest < Minitest::Test
     assert_equal 0, objects.value(typing["/FontDescriptor"])["/Flags"] & 4, "not symbolic"
     (32..255).each do |code|
       character = code.chr(Encoding::Windows_1252).encode(Encoding::UTF_8).ord
-      next if code == 127 || {0xA0 => 0x20, 0xAD => 0x2D}.key?(character)
+      next if [127, 160, 173].include?(code)
 
       assert program.glyph_by_code[character].positive?, "a glyph for #{character.chr(Encoding::UTF_8)}"
       assert_equal Integer(dejavu.advance_widths[dejavu.glyph_by_code[character]] * 1000.0 / dejavu.header.units_per_em), widths[code - 32]
