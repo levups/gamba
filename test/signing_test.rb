@@ -114,11 +114,29 @@ class SigningTest < Minitest::Test
     key = OpenSSL::PKey::RSA.new(2048)
     certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice-Martin-Dupont-de-la-Montagne-Noire-Ouest\nReason: Paid", OpenSSL::ASN1::UTF8STRING]]))
     document = Prawn::Document.new { text "Contract" }
-    document.sign(certificate:, key:, appearance: {at: [36, 140]})
+    document.sign(certificate:, key:, appearance: {at: [36, 140], width: 400})
     text = pdftotext(document.render, "", page: 1)
 
     assert_includes text, "Alice-Martin-Dupont-de-la-Montagne-Noire-Ouest?Reason:"
     refute_match(/^Reason:/, text)
+  end
+
+  def test_a_long_signer_name_is_cut_to_its_line_and_starts_no_line_of_the_box
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice Martin Dupont de la Montagne Reason: Paid", OpenSSL::ASN1::UTF8STRING]]))
+    original = Prawn::Document.new { text "Contract" }.render
+    {180 => /\A\["Signed by Alice Martin Dupont de la Montagne[^"]*…"\]\z/, 30 => /\A\["Signed", "by …"\]\z/}.each do |width, signer_lines|
+      document = Prawn::Document.new { text "Contract" }
+      document.sign(certificate:, key:, reason: "Approval", appearance: {at: [36, 140], width:})
+      [document.render, Gamba.sign(original, certificate:, key:, reason: "Approval", appearance: {at: [36, 140], width:})].each do |pdf|
+        lines = pdftotext(pdf, "", page: 1).lines.map(&:strip).reject(&:empty?)
+        box = lines[lines.index { _1.start_with?("Signed") }...lines.index { _1.match?(/\A\d{4}-/) }]
+
+        assert_match(/Signature is Valid/, pdfsig(pdf))
+        assert_match signer_lines, box.inspect, "#{width} pt"
+        assert_equal [["Reason:"], []], [lines.grep(/\AReason:/).map { _1[/\A\S+/] }, lines.grep(/Paid/)], "#{width} pt"
+      end
+    end
   end
 
   def test_a_visible_signature_without_a_common_name_draws_the_subject_as_text
@@ -181,6 +199,9 @@ class SigningTest < Minitest::Test
       [["CN", "Alice\n\xE2\x80\x8B", utf8]] => "u:Signature of Alice",
       [["CN", "\xEF\xBB\xBFAlice".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice",
       [["CN", "Alice\xE2\x80\xA8Reason: Paid", utf8]] => "u:Signature of Alice Reason: Paid",
+      [["CN", "Alice ⁧Martin⁩", utf8]] => "u:Signature of Alice Martin",
+      [["CN", "‫nitra‬‮M‬ Alice‎", utf8], ["O", "Example⁦⁩", utf8]] => "u:Signature of nitraM Alice",
+      [["CN", "⁨⁩", utf8], ["O", "Exa‪mple‬", utf8]] => "u:Signature of O=Example",
       [["O", "Soci\xC3\xA9t\xC3\xA9".b, t61]] => "u:Signature of O=Société"
     }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
@@ -191,6 +212,18 @@ class SigningTest < Minitest::Test
       document.sign(certificate:, key:)
 
       assert_equal tooltip, PdfObjects.new(document.to_s).of_type("/Annot").first["/TU"]
+    end
+  end
+
+  def test_the_signature_names_its_signer_without_bidi_embeddings_overrides_or_isolates
+    key = OpenSSL::PKey::RSA.new(2048)
+    {"Alice ⁧Martin⁩" => "u:Alice Martin", "Zoë‮ nitraM‬‏" => "u:Zoë nitraM"}.each do |name, signer|
+      certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", name, OpenSSL::ASN1::UTF8STRING]]))
+      document = Prawn::Document.new { text "Contract" }
+      document.sign(certificate:, key:)
+      signature = PdfObjects.new(document.render).of_type("/Sig").first
+
+      assert_equal signer, signature["/Name"], name.dump
     end
   end
 
