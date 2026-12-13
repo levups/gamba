@@ -423,9 +423,9 @@ module Gamba
     end
 
     # A visible signature's box (see Signing.box) in Helvetica, its lines wrapped as a multiline field's, the signer's
-    # line cut to fit as form_lines measures it.
+    # line cut to fit as form_lines measures it: as form_text gives it to the font.
     def signature_appearance(signing, box)
-      text = Signing.appearance_text(signing, box[:width] - (2 * PADDING)) { form_width_of(_1, box[:size], nil) }
+      text = Signing.appearance_text(signing, box[:width] - (2 * PADDING)) { form_width_of(form_text(_1), box[:size], nil) }
       text_field_appearance(text, box[:width], box[:height], box[:size], multiline: true)
     end
 

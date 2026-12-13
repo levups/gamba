@@ -90,30 +90,25 @@ module Gamba
     # the signer's name loses its invisible formatting characters, so none splits a letter from its accent, and a letter
     # of it Helvetica cannot spell shows as a question mark, as the name is no text the caller chose. A run of spaces of
     # any width in it draws as one space, as the box draws it, so no-break spaces cannot set a fake field apart. The
-    # signer's line holds within width as the block measures Windows-1252 text: see signer_line.
+    # signer's line holds within width as the block measures text: see signer_line.
     def self.appearance_text(signing, width, &)
       name = signer_name(signing[:certificate], control: "?").gsub(/\p{Cf}/, "").gsub(/\p{Zs}+/, " ").unicode_normalize(:nfc)
-      signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?")
-      lines = [signer_line(signer, width, &).encode(Encoding::UTF_8), signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
+      lines = [signer_line(signer, width, &), signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
     end
 
-    SIGNED_BY = "Signed by ".encode(Encoding::Windows_1252).freeze
-    # Three dots rather than U+2026, which a document drawing "Helvetica" from a font family of its own would garble.
-    ELLIPSIS = "...".encode(Encoding::Windows_1252).freeze
-    private_constant :SIGNED_BY, :ELLIPSIS
-
-    # "Signed by" and as much of the signer (Windows-1252) as fits within width, cut with an ellipsis, down to the
-    # ellipsis alone: the name never wraps, so no word of a crafted name starts a line of its own, such as a fake
-    # "Reason:", nor pushes the time, reason and location out of the box. A box too narrow for "Signed by ..." wraps
-    # only those words.
+    # "Signed by" and as much of the signer as fits within width, cut with an ellipsis, down to the ellipsis alone:
+    # the name never wraps, so no word of a crafted name starts a line of its own, such as a fake "Reason:", nor pushes
+    # the time, reason and location out of the box. A box too narrow for "Signed by ..." wraps only those words. The
+    # ellipsis is three dots rather than U+2026, which a document drawing "Helvetica" from a font of its own garbles.
     def self.signer_line(signer, width)
-      line = SIGNED_BY + signer
+      line = "Signed by #{signer}"
       return line if yield(line) <= width
 
-      cut = ->(length) { SIGNED_BY + signer[0, length].rstrip + ELLIPSIS }
+      cut = ->(length) { "Signed by #{signer[0, length].rstrip}..." }
       cut.call((0...signer.length).bsearch { |length| yield(cut.call(length + 1)) > width } || signer.length)
     end
     private_class_method :signer_line

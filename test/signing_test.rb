@@ -150,6 +150,18 @@ class SigningTest < Minitest::Test
     end
   end
 
+  def test_a_signer_name_is_cut_as_measured_in_the_font_a_document_draws_helvetica_from
+    skip CORPUS_MISSING_MESSAGE unless File.directory?(NativeBench::DATA_DIRECTORY)
+    key = OpenSSL::PKey::RSA.new(2048)
+    certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", "Alice #{"—" * 12} Reason: Paid", OpenSSL::ASN1::UTF8STRING]]))
+    document = Prawn::Document.new { text "Contract" }
+    document.font_families.update("Helvetica" => {normal: File.join(NativeBench::DATA_DIRECTORY, "fonts", "DejaVuSans.ttf")})
+    document.sign(certificate:, key:, reason: "Approval", appearance: {at: [36, 140]})
+    lines = pdftotext(document.render, "", page: 1).lines.map(&:strip)
+
+    assert_equal ["Reason: Approval"], lines.grep(/Reason/)
+  end
+
   def test_a_visible_signature_without_a_common_name_draws_the_subject_as_text
     key = OpenSSL::PKey::RSA.new(2048)
     {[["O", "Société Example"]] => "Signed by O=Société Example", [["CN", " "], ["O", "Example"], ["C", "FR"]] => "Signed by C=FR,O=Example"}.each do |entries, line|
