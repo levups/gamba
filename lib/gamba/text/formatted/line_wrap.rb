@@ -265,14 +265,17 @@ module Gamba
             character_spacing = counted_character_spacing
             run_start = @accumulated_width + @spacing_after_line
             run_offset = @fragment_output.length
+            added_widths = []
             segment.each_char do |character|
               character_width = @document.width_of(character) + @spacing_after_line
-              break unless @accumulated_width + character_width <= @fit_width && kerned_run_fits?(run_start, run_offset, character)
+              break unless @accumulated_width + character_width <= @fit_width
 
               @accumulated_width += character_width
               @fragment_output << character
               @spacing_after_line = character_spacing
+              added_widths << [1, character_width]
             end
+            drop_letters_kerned_past_line(run_start, run_offset, added_widths)
           end
 
           # A syllable too wide for its line is broken between letters, whole graphemes at a time. One that fits
@@ -287,13 +290,14 @@ module Gamba
             run_offset = @fragment_output.length
             letters.each_grapheme_cluster do |grapheme|
               grapheme_width = grapheme.each_char.sum { @document.width_of(_1) + character_spacing } - character_spacing + @spacing_after_line
-              break unless @accumulated_width + grapheme_width <= @fit_width && kerned_run_fits?(run_start, run_offset, grapheme)
+              break unless @accumulated_width + grapheme_width <= @fit_width
 
               @accumulated_width += grapheme_width
               @spacing_after_line = character_spacing
               @fragment_output << grapheme
               added_widths << [grapheme.length, grapheme_width]
             end
+            drop_letters_kerned_past_line(run_start, run_offset, added_widths)
             return unless letters.length < segment.length && added_widths.sum(&:first) == letters.length && added_widths.size > 1
 
             length, width = added_widths.last
@@ -302,12 +306,17 @@ module Gamba
           end
 
           # A word broken between letters is measured one letter at a time, unkerned, but drawn kerned: a pair kerned
-          # apart, such as "ry" in Helvetica, would run the letters past the line. The letters taken so far from
-          # run_offset, with the next one, must fit kerned as well; a pair kerned closer changes nothing.
-          def kerned_run_fits?(run_start, run_offset, letters)
-            return true unless @width_options[:kerning]
+          # apart, such as "ry" in Helvetica, would run the letters past the line. The letters taken from run_offset,
+          # each [length, width] in added_widths, are given back from the last one until they fit kerned too; a pair
+          # kerned closer gives back none. Measured once per line, not once per letter.
+          def drop_letters_kerned_past_line(run_start, run_offset, added_widths)
+            return unless @width_options[:kerning]
 
-            run_start + @document.width_of(@fragment_output[run_offset..] + letters, @width_options) <= @fit_width + SPACED_WIDTH_TOLERANCE_POINTS
+            while !added_widths.empty? && run_start + @document.width_of(@fragment_output[run_offset..], @width_options) > @fit_width + SPACED_WIDTH_TOLERANCE_POINTS
+              length, width = added_widths.pop
+              @fragment_output.slice!(-length..)
+              @accumulated_width -= width
+            end
           end
 
           # The rest of a syllable broken at a column narrower than one letter and a hyphen starts with that hyphen.
