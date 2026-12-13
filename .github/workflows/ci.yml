@@ -172,6 +172,8 @@ jobs:
         run: INPUT_FUZZ_SEED=$GITHUB_RUN_ID INPUT_FUZZ_CASES=400 bundle exec ruby -Itest test/input_fuzz_test.rb
       - name: Fuzz 1000 trees of boxes
         run: LAYOUT_FUZZ_SEED=$GITHUB_RUN_ID LAYOUT_FUZZ_CASES=1000 bundle exec ruby -Itest test/layout_fuzz_test.rb
+      - name: Fuzz 2000 trees of CSS selectors
+        run: CSS_FUZZ_SEED=$GITHUB_RUN_ID CSS_FUZZ_CASES=2000 bundle exec ruby -Itest test/css_fuzz_test.rb
 
   docs:
     name: Docs

@@ -10,14 +10,46 @@ module Gamba
       end
 
       def load
-        REXML::XPath.match(root, "//style").each { |source| @parser.add_block!(source.texts.map(&:value).join) }
-        associate_xpath_styles_with_elements(gather_xpath_styles)
+        index_elements
+        @style_elements.each { |source| @parser.add_block!(source.texts.map(&:value).join) }
+        associate_styles_with_elements(gather_styles)
       end
 
       private
 
-      def gather_xpath_styles
-        xpath_styles = []
+      # Every element in document order, each with the indexes of its parent and of its element siblings on either
+      # side: nil for the root, the only element child of the REXML::Document.
+      def index_elements
+        @elements = []
+        @parent_indexes = []
+        @previous_sibling_indexes = []
+        @next_sibling_indexes = []
+        @style_elements = []
+        last_child_indexes = []
+        stack = [root]
+        parent_index_stack = [nil]
+        while (element = stack.pop)
+          parent_index = parent_index_stack.pop
+          index = @elements.size
+          previous_index = parent_index && last_child_indexes[parent_index]
+          @elements << element
+          @parent_indexes << parent_index
+          @previous_sibling_indexes << previous_index
+          @next_sibling_indexes << nil
+          @next_sibling_indexes[previous_index] = index if previous_index
+          last_child_indexes[parent_index] = index if parent_index
+          @style_elements << element if element.name == "style" && default_namespace?(element)
+          element.children.reverse_each do |child|
+            next unless child.is_a?(REXML::Element)
+
+            stack << child
+            parent_index_stack << index
+          end
+        end
+      end
+
+      def gather_styles
+        styles = []
         order = 0
 
         @parser.rule_sets.each do |rule_set|
@@ -31,23 +63,22 @@ module Gamba
 
             next unless (selector = Prawn::SVG::CSS::SelectorParser.parse(selector_text))
 
-            xpath = css_selector_to_xpath(selector)
             specificity = calculate_specificity(selector)
             specificity << order
             order += 1
 
-            xpath_styles << [xpath, declarations, specificity]
+            styles << [selector, declarations, specificity]
           end
         end
 
-        xpath_styles.sort_by(&:last)
+        styles.sort_by(&:last)
       end
 
-      def associate_xpath_styles_with_elements(xpath_styles)
+      def associate_styles_with_elements(styles)
         element_styles = {}
 
-        xpath_styles.each do |steps, declarations, _|
-          matching_elements(steps).each do |element|
+        styles.each do |selector, declarations, _|
+          matching_elements(selector).each do |element|
             (element_styles[element] ||= []).concat declarations
           end
         end
@@ -55,11 +86,111 @@ module Gamba
         element_styles
       end
 
+      def matching_elements(selector)
+        if selector.any? { |compound| bracketed_value?(compound) || foreign_name?(compound) }
+          []
+        elsif native?(selector)
+          native_matching_elements(selector)
+        else
+          xpath_matching_elements(css_selector_to_xpath(selector))
+        end
+      end
+
+      POSITIONAL_PSEUDO_CLASSES = %w[first-child last-child].freeze
+
+      # Gamba: the selectors matched without XPath, to the same elements, quirks included: test/css_fuzz_test.rb
+      # compares both. The others (lang(), :link, nth-child, pseudo classes that never match, attribute names XPath
+      # cannot read, "~" with a position) keep XPath.
+      def native?(selector)
+        selector.all? do |compound|
+          pseudo_classes = compound[:pseudo_class] || []
+          pseudo_classes.all? { POSITIONAL_PSEUDO_CLASSES.include?(_1) } &&
+            (pseudo_classes.empty? || compound[:combinator] != :siblings) &&
+            (compound[:attribute] || []).all? { |key, _operator, _value| key.match?(XML_NAME) }
+        end
+      end
+
+      # One compound after the other over every element, so that a selector of any length needs no recursion.
+      def native_matching_elements(selector)
+        matches = Array.new(@elements.size) { |index| compound_matches?(index, selector.first) }
+        selector.drop(1).each do |compound|
+          return [] unless matches.include?(true)
+
+          matches = related_matches(matches, compound)
+        end
+        @elements.select.with_index { |_element, index| matches[index] }
+      end
+
+      def related_matches(previous_matches, compound)
+        reached = []
+        Array.new(@elements.size) do |index|
+          related = case compound[:combinator]
+          when :child
+            (parent_index = @parent_indexes[index]) && previous_matches[parent_index]
+          when :adjacent
+            (previous_index = @previous_sibling_indexes[index]) && previous_matches[previous_index]
+          when :siblings
+            reached[index] = (previous_index = @previous_sibling_indexes[index]) &&
+              (previous_matches[previous_index] || reached[previous_index])
+          else
+            reached[index] = (parent_index = @parent_indexes[index]) &&
+              (previous_matches[parent_index] || reached[parent_index])
+          end
+          related && compound_matches?(index, compound)
+        end
+      end
+
+      # Gamba: as the XPath matched. A position, or "+", tested the name with name()=, against the prefixed name, which
+      # "*" never equals; "+" took the next element. Otherwise the name had to be in the default namespace. Classes
+      # are separated by spaces only, and a missing attribute reads as "".
+      def compound_matches?(index, compound)
+        element = @elements[index]
+        name = compound[:name]
+        pseudo_classes = compound[:pseudo_class]
+        adjacent = compound[:combinator] == :adjacent
+        if adjacent || pseudo_classes&.any?
+          return false if name && element.expanded_name != name
+          return false if !adjacent && pseudo_classes.include?("first-child") && @previous_sibling_indexes[index]
+          return false if pseudo_classes&.include?("last-child") && @next_sibling_indexes[index]
+        elsif name && name != "*"
+          return false unless element.name == name && default_namespace?(element)
+        end
+
+        compound[:class]&.each do |class_name|
+          classes = attribute_value(element, "class")
+          return false unless classes&.include?(class_name) && " #{classes} ".include?(" #{class_name} ")
+        end
+        compound[:id]&.each { |id| return false unless attribute_value(element, "id") == id }
+        compound[:attribute]&.each do |key, operator, value|
+          actual = attribute_value(element, key)
+          matching = case operator
+          when nil then !actual.nil?
+          when "=" then actual == value
+          when "^=" then actual.to_s.start_with?(value)
+          when "$=" then actual.to_s.end_with?(value)
+          when "*=" then actual.to_s.include?(value)
+          when "~=" then " #{actual} ".include?(" #{value} ")
+          when "|=" then "-#{actual}-".include?("-#{value}-")
+          end
+          return false unless matching
+        end
+        true
+      end
+
+      def default_namespace?(element)
+        element.prefix.empty? || element.namespace == element.namespace("")
+      end
+
+      # Gamba: the attribute as XPath's @key reads it, without the defaults a DTD declares.
+      def attribute_value(element, key)
+        element.attributes.fetch(key, nil)&.value
+      end
+
       # Gamba: one compound selector at a time, each matched once from every element the steps before it found.
       # Joined into one XPath, "g g g" became //g//g//g, which REXML evaluates without merging the paths that reach
       # the same element: on nested elements, exponential. A step that evaluates to a number or a boolean matches no
       # element.
-      def matching_elements(steps)
+      def xpath_matching_elements(steps)
         elements = REXML::XPath.match(root, steps.first).grep(REXML::Element).uniq
         steps.drop(1).each do |step|
           found = {}.compare_by_identity
@@ -93,8 +224,6 @@ module Gamba
       XML_NAME = /\A#{REXML::XMLTokens::NAME}\z/
 
       def css_selector_to_xpath(selector)
-        return ["//*[false()]"] if selector.any? { |element| bracketed_value?(element) || foreign_name?(element) }
-
         selector.map do |element|
           pseudo_classes = Set.new(element[:pseudo_class])
           require_function_name = false
