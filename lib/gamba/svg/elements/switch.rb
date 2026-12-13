@@ -1,6 +1,8 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Switch < Prawn::SVG::Elements::Base
-    FEATURE_PREFIX = "http://www.w3.org/TR/SVG11/feature#".freeze
+    FEATURE_PREFIX = "http://www.w3.org/TR/SVG11/feature#"
 
     SUPPORTED_FEATURES = Set.new(
       %w[

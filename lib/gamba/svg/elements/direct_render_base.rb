@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 #
 # This element base class is used for elements that render directly to the Prawn canvas.
 #

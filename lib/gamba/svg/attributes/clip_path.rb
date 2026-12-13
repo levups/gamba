@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Attributes::ClipPath
     def parse_clip_path_attribute_and_call

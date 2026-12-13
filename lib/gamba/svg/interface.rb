@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 #
 # Prawn::SVG::Interface makes a Prawn::SVG::Document instance, uses that object to parse the supplied
 # SVG into Prawn-compatible method calls, and then calls the Prawn methods.

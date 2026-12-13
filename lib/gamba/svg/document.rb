@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require "tempfile"
 
 module Gamba
@@ -5,7 +7,7 @@ module Gamba
     Error = Class.new(StandardError)
     InvalidSVGData = Class.new(Error)
 
-    DEFAULT_FALLBACK_FONT_NAME = "Times-Roman".freeze
+    DEFAULT_FALLBACK_FONT_NAME = "Times-Roman"
     # Gamba: limits a crafted SVG would otherwise exceed to hang the process. Elements drawn again through <use>,
     # counted over the whole document: two <use> of the level below, sixteen levels deep, draw 65,536 copies.
     MAXIMUM_ELEMENTS_THROUGH_USE = 20_000
@@ -143,7 +145,7 @@ module Gamba
           element.texts.each(&:value)
           element.attributes.each_attribute(&:value)
         end
-        level = level.flat_map { _1.elements.to_a }
+        level = level.flat_map { _1.children.grep(REXML::Element) }
         return if level.empty?
       end
       raise InvalidSVGData, "The SVG document nests elements deeper than #{MAXIMUM_DEPTH} levels"

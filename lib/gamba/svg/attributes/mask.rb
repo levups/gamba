@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Attributes::Mask
     def parse_mask_attribute_and_call

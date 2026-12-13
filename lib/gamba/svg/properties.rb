@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG
     class Properties
@@ -94,7 +96,8 @@ module Gamba
       end
 
       def set(name, value, important: false)
-        name = name.to_s.downcase
+        name = name.to_s
+        name = name.downcase unless name.match?(/\A[-a-z]*\z/)
         if (config = PROPERTIES[name])
           if (value = parse_value(config, value.strip)) && (important || !@important_ids.include?(config.id))
             @important_ids << config.id if important
@@ -144,7 +147,7 @@ module Gamba
 
         @font_stretch = resolve_font_stretch(parent_font_stretch)
         @font_weight = resolve_font_weight(parent_font_weight)
-        @important_ids += other.important_ids
+        @important_ids += other.important_ids unless other.important_ids.empty?
         @numeric_font_size = calculate_numeric_font_size
         nil
       end

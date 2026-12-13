@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Path < Prawn::SVG::Elements::Base
     include Prawn::SVG::Calculators::ArcToBezierCurve
@@ -46,12 +48,13 @@ module Gamba
       raise SkipElementError, "Invalid/unsupported syntax for SVG path data" if matched_commands.nil?
 
       matched_commands.each do |(command, parameters)|
-        regexp = COMMAND_MATCH_MAP[command.upcase] or break
+        upcase_command = command.upcase
+        regexp = COMMAND_MATCH_MAP[upcase_command] or break
         matched_values = match_all(parameters, regexp) or break
         values = matched_values.map { |value| value.map(&:to_f) }
-        break if values.empty? && !PARAMETERLESS_COMMANDS.include?(command.upcase)
+        break if values.empty? && !PARAMETERLESS_COMMANDS.include?(upcase_command)
 
-        parse_path_command(command, values)
+        parse_path_command(command, upcase_command, values)
       end
     end
 
@@ -62,8 +65,7 @@ module Gamba
 
     protected
 
-    def parse_path_command(command, values)
-      upcase_command = command.upcase
+    def parse_path_command(command, upcase_command, values)
       relative = command != upcase_command
 
       case upcase_command
@@ -78,7 +80,7 @@ module Gamba
         @subpath_initial_point = [x, y]
         push_command Prawn::SVG::Pathable::Move.new(@subpath_initial_point)
 
-        return parse_path_command(relative ? "l" : "L", values) if values.any?
+        return parse_path_command(relative ? "l" : "L", "L", values) if values.any?
 
       when "Z" # closepath
         push_command Prawn::SVG::Pathable::Close.new(@subpath_initial_point) if @subpath_initial_point

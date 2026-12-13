@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Ellipse < Prawn::SVG::Elements::Base
     def parse

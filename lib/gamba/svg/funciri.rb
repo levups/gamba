@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   Prawn::SVG::FuncIRI = Struct.new(:url) do
     def self.parse(value)

@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Gradient < Prawn::SVG::Elements::Base
     attr_reader :parent_gradient

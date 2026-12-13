@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Attributes::Opacity
     def parse_opacity_attributes_and_call

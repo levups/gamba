@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Polyline < Prawn::SVG::Elements::Base
     include Prawn::SVG::Pathable

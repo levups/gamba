@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::TTF
     SFNT_VERSION_STRINGS = ["\x00\x01\x00\x00", "true", "typ1"].freeze

@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn
     module SVG
@@ -130,7 +132,7 @@ module Gamba
           case value
           when Float then !value.finite?
           when Array then value.any? { non_finite?(_1) }
-          when Hash then value.each_value.any? { non_finite?(_1) }
+          when Hash then value.any? { |_key, item| non_finite?(item) }
           else false
           end
         end
@@ -165,7 +167,7 @@ module Gamba
             # Prawn appends the destination to bounds, mutating bounds.
             # Preserve it for path replay by passing a .dup instead.
             # See: https://github.com/prawnpdf/prawn/issues/1401
-            prawn.curve_to(arguments.first, **kwarguments.merge(bounds: kwarguments[:bounds].dup))
+            prawn.curve_to(arguments.first, bounds: kwarguments[:bounds].dup)
             yield
 
           when "miter_limit"

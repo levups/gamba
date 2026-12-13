@@ -1,6 +1,8 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::TTC
-    TTC_TAG = "ttcf".freeze
+    TTC_TAG = "ttcf"
 
     attr_reader :fonts
 

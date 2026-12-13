@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Attributes::Transform
     def parse_transform_attribute_and_call
