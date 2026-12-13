@@ -44,8 +44,8 @@ module Gamba
         # write, in a directory that takes a new file: a new file next to it, unreadable to others, renamed over it
         # once complete, so that an error while writing, which may last as long as building the document does,
         # leaves path as it was; the file then keeps an existing file's permissions, and a new one gets the umask's.
-        # Anything else (a FIFO, a device, a file with other names, a symbolic link to no file) is written in place,
-        # as Gamba::Document#write writes it, and keeps what was written when the document stops.
+        # Anything else (a FIFO, a device, a file with other names, a symbolic link to no file) is written in place, as
+        # Gamba::Document#write writes it, and keeps what was written when the document stops.
         class ReplacingFile
           attr_reader :file
 
@@ -68,33 +68,75 @@ module Gamba
             @temporary = Dir::Tmpname.create([".gamba.", ".tmp"], directory) do |name|
               @file = File.open(name, File::WRONLY | File::CREAT | File::EXCL | File::BINARY, 0o600)
             end
+            @stat = stat
+            keep_group(stat) if stat
+          end
+
+          # The file replaced keeps its group, which decides who reads it; a group this process or the file system cannot
+          # give the new file gets it copied in place at close, as a mount point does.
+          private def keep_group(stat)
+            return if @file.stat.gid == stat.gid
+
+            @file.chown(nil, stat.gid)
+          rescue SystemCallError
+            @copy_in_place = true
           end
 
           # The mode a new file in directory gets, from the umask and the directory's default permissions: read from
           # an empty file the system creates there, rather than from File.umask, which sets the process's umask to 0
           # for a moment, a moment in which another thread's new file is open to everyone.
           def self.new_file_mode(directory)
+            mode = nil
             probe = Dir::Tmpname.create([".gamba.", ".mode"], directory) do |name|
-              File.open(name, File::WRONLY | File::CREAT | File::EXCL, 0o666).close
+              File.open(name, File::WRONLY | File::CREAT | File::EXCL, 0o666) { mode = _1.stat.mode & 0o777 }
             end
-            File.stat(probe).mode & 0o777
+            mode
           ensure
             File.delete(probe) if probe
           end
 
           # Closes the file, and renames it over path when it was written next to it. A path rename cannot replace,
-          # a mount point, gets the file copied in place.
+          # a mount point, or whose group the new file could not get, gets the file copied in place, keeping its own
+          # permissions and group.
           def commit
+            # Through the descriptor, once its last bytes are out (a write clears the setuid and setgid bits): a path
+            # could have been swapped for a link to another file.
+            file.flush
+            file.chmod(@mode) if @temporary && !@copy_in_place
             file.close
             return unless @temporary
 
-            File.chmod(@mode, @temporary)
+            return copy_in_place if @copy_in_place
+
             begin
               File.rename(@temporary, @path)
             rescue Errno::EXDEV, Errno::EBUSY
-              File.open(@path, "wb") { IO.copy_stream(@temporary, _1) }
-              File.delete(@temporary)
+              copy_in_place
             end
+          end
+
+          # Into the file the document began with, never a link or another file put at path since; a file gone since
+          # is replaced, as a new one. The document is opened before the target is truncated, so losing it never
+          # empties the target.
+          private def copy_in_place
+            File.open(@temporary, File::RDONLY | File::BINARY) do |source|
+              begin
+                target = File.open(@path, File::WRONLY | File::NOFOLLOW | File::BINARY)
+              rescue Errno::ENOENT
+                source.close
+                File.chmod(@mode, @temporary)
+                return File.rename(@temporary, @path)
+              end
+              begin
+                raise IOError, "#{@path} is no longer the file the document began with: it is left as it is" unless @stat && target.stat.dev == @stat.dev && target.stat.ino == @stat.ino
+
+                target.truncate(0)
+                IO.copy_stream(source, target)
+              ensure
+                target.close
+              end
+            end
+            File.delete(@temporary)
           end
 
           # Removes the file unless committed; the error that stopped the document stands, not one closing raises.
@@ -112,7 +154,7 @@ module Gamba
 
         private
 
-        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known, :repeating_written, :held, :new_images)
+        Stream = Struct.new(:writer, :io, :file, :written_pages, :written_objects, :packed, :until_total, :total_known, :repeating, :repeating_written, :held, :new_images)
 
         # Opens destination, a file name or an IO, told apart as Gamba::Document#write tells them (see
         # Streaming.file_name), and writes the header. A file name gets its file as ReplacingFile writes it.
@@ -135,7 +177,7 @@ module Gamba
             file&.discard
             raise
           end
-          @gamba_stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false, repeating_written: false, held: {}, new_images: [])
+          @gamba_stream = Stream.new(writer:, io:, file:, written_pages: 0, written_objects: 0, packed: [], until_total: {}, total_known: false, repeating: false, repeating_written: false, held: {}, new_images: [])
         end
 
         # Every page but the current one is final: each is finished as render finishes it, written, and released. An
@@ -151,7 +193,7 @@ module Gamba
             ((@gamba_stream.written_pages + 1)...current).each { gamba_write_page(_1) }
             written = true
           ensure
-            gamba_abandon_stream unless written
+            gamba_abandon_stream(:failed) unless written
           end
           go_to_page(current)
           self.y = y_on_current
@@ -193,7 +235,9 @@ module Gamba
           @transformation_stack = [TransformationStack::IDENTITY.dup]
           @saved_transformation_stack_lengths = []
           @y = @margin_box.absolute_top
-          @gamba_stream.repeating_written = written
+          stream = @gamba_stream
+          stream.repeating = true
+          stream.repeating_written = written
           repeaters.each do |repeater|
             save_font do
               set_font(*repeater.font_settings)
@@ -201,7 +245,10 @@ module Gamba
             end
           end
         ensure
-          @gamba_stream.repeating_written = false
+          if stream
+            stream.repeating = false
+            stream.repeating_written = false
+          end
           @bounding_box = bounds
           @margin_box = margin_box
           @transformation_stack, @saved_transformation_stack_lengths = transformations if transformations
@@ -322,20 +369,32 @@ module Gamba
         end
 
         # A document that raised while being built: its temporary file goes, the file it was to replace stays.
-        def gamba_abandon_stream
+        # state is :failed when writing a page failed, which Gamba.document then raises about at the end of its block,
+        # even a block that rescued the error; abandon, called after, says the caller gives up.
+        def gamba_abandon_stream(state = :abandoned)
+          @gamba_stream = :abandoned if @gamba_stream == :failed && state == :abandoned
           return unless @gamba_stream.is_a?(Stream)
 
           stream = @gamba_stream
-          @gamba_stream = :abandoned
+          @gamba_stream = state
           stream.file&.discard
+        end
+
+        def gamba_stream_failed?
+          @gamba_stream == :failed
         end
 
         # Drawing on, or closing, a document written as it is built once it is closed or abandoned: nothing more is
         # written, so nothing more is taken.
         def gamba_refuse_ended
           raise ArgumentError, "the document was abandoned: nothing more is written" if @gamba_stream == :abandoned
+          raise ArgumentError, "the document was abandoned when writing a page failed: nothing more is written" if @gamba_stream == :failed
 
           raise ArgumentError, "the document is closed already: it is written, and takes nothing more"
+        end
+
+        def gamba_stream_ended?
+          !@gamba_stream.nil? && !@gamba_stream.is_a?(Stream)
         end
 
         def gamba_stream_open?

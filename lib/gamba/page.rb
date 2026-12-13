@@ -52,7 +52,10 @@ module Gamba
 
       # Writes what the block draws into a form XObject instead of the page, starting from a copy of the current
       # graphic settings; frozen: false writes none, for a block that states the ones the form inherits.
+      # A form drawn inside another (a mask in a band) gives the outer one back when it ends.
       def stamp_stream(reference, frozen: true)
+        outer_dictionary = @stamp_dictionary
+        outer_stream = @stamp_stream
         @stamp_dictionary = reference
         @stamp_stream = reference.stream
         depth = stack.size
@@ -62,8 +65,8 @@ module Gamba
         end
         yield if block_given?
         document.restore_graphics_state until stack.size == depth
-        @stamp_stream = nil
-        @stamp_dictionary = nil
+        @stamp_stream = outer_stream
+        @stamp_dictionary = outer_dictionary
       end
 
       def in_stamp_stream?

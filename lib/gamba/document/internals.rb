@@ -36,7 +36,14 @@ module Gamba
         end
 
         def add_content(string)
-          gamba_refuse_ended if @gamba_stream && !@gamba_stream.is_a?(Streaming::Stream)
+          if @gamba_stream
+            gamba_refuse_ended unless @gamba_stream.is_a?(Streaming::Stream)
+            # A written page's content is gone: drawing on it outside a form would be lost. (A page deleted leaves
+            # page_number on the one before, but is not the page written.)
+            if !page.in_stamp_stream? && gamba_written_page?(page_number) && page.equal?(pages[page_number - 1])
+              raise ArgumentError, "page #{page_number} is written already: nothing more can be drawn on it"
+            end
+          end
           check_tagged_content(string) if @tagging
           open_graphics_state if page.stack.empty?
           page.content_stream << string << "\n"

@@ -157,7 +157,8 @@ module Gamba
     # Leaving the block any way but its end (an error, break, throw, return) leaves no file behind.
     begin
       yield document
-      document.close if document.__send__(:gamba_stream_open?)
+      # A page that failed to be written, its error rescued in the block, still leaves no PDF: close says so.
+      document.close if document.__send__(:gamba_stream_open?) || document.__send__(:gamba_stream_failed?)
     ensure
       document.abandon
     end

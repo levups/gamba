@@ -277,7 +277,9 @@ module Gamba
           yield
         ensure
           instance_variable_set(variable, original_value)
-          write_text_state(setting, public_send(setting))
+          # A document abandoned while the block ran (Gamba.document(to:)) takes nothing more: the error that
+          # abandoned it stands.
+          write_text_state(setting, public_send(setting)) unless gamba_stream_ended?
         end
       end
 

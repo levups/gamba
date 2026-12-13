@@ -93,11 +93,12 @@ module Gamba
 
       def start_new_page(options = {})
         gamba_refuse_ended if @gamba_stream && !@gamba_stream.is_a?(Streaming::Stream)
-        if @gamba_stream&.repeating_written
+        if @gamba_stream&.repeating
           gamba_refuse_streaming("a repeater runs past the bottom of page #{page_number} onto a new page, which it would write before its time")
         end
         gamba_open_new_page(options)
         gamba_write_finished_pages if @gamba_stream.is_a?(Streaming::Stream)
+        nil
       end
 
       private def gamba_open_new_page(options)

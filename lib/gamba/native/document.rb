@@ -190,6 +190,10 @@ module Gamba
       @prawn.__send__(:gamba_stream_open?)
     end
 
+    def gamba_stream_failed?
+      @prawn.__send__(:gamba_stream_failed?)
+    end
+
     def font_face(face, features)
       return {file: face, features:} unless face.is_a?(Hash)
 

@@ -234,6 +234,61 @@ class StreamingTest < Minitest::Test
     end
   end
 
+  # A mask is a form of its own inside the band's: what the band draws after it stays in the band's form. (Each page
+  # gets its own mask: one mask on every page is named on the first page only, built or streamed.)
+  def test_a_band_reading_the_total_keeps_what_it_draws_after_a_mask
+    build = lambda do |document|
+      document.footer do |footer, page|
+        footer.svg %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><mask id="m"><rect width="#{page.number}" height="10" fill="white"/></mask></defs><rect width="10" height="10" fill="red" mask="url(#m)"/></svg>), width: 10
+        footer.text "Page #{page.number} of #{page.total}"
+      end
+      3.times { |index| document.text "Alice #{index}" and document.page_break }
+      document.prawn.delete_page(-1)
+    end
+    built = Gamba.document { build.call(_1) }.to_s
+
+    assert_equal 3, Gamba::PdfCheck.text_layout(built).size
+    assert_empty Gamba::PdfCheck.page_differences(built, streamed { build.call(_1) })
+  end
+
+  # A trailing page deleted inside a block, or before a setting changes, is no written page: the block ends as built.
+  def test_a_page_deleted_after_a_written_one_takes_what_closes_a_block
+    {
+      "transparent" => lambda do |prawn|
+        prawn.transparent(0.5) do
+          prawn.start_new_page
+          prawn.delete_page(-1)
+        end
+      end,
+      "character_spacing" => lambda do |prawn|
+        prawn.character_spacing(1) do
+          prawn.start_new_page
+          prawn.delete_page(-1)
+          prawn.start_new_page
+          prawn.text "Bob"
+        end
+      end,
+      "rotate" => lambda do |prawn|
+        prawn.rotate(10) do
+          prawn.start_new_page
+          prawn.delete_page(-1)
+        end
+      end,
+      "fill_color" => lambda do |prawn|
+        prawn.start_new_page
+        prawn.delete_page(-1)
+        prawn.fill_color "ff0000"
+      end
+    }.each do |how, step|
+      build = lambda do |document|
+        document.text "Alice"
+        step.call(document.prawn)
+      end
+
+      assert_empty Gamba::PdfCheck.page_differences(Gamba.document { build.call(_1) }.to_s, streamed { build.call(_1) }), how
+    end
+  end
+
   # Every IO answers to_path from Ruby 3.2, and a Tempfile does too: each is written to, never taken for a file name.
   def test_an_io_is_written_to_whatever_its_path
     expected = streamed { _1.text "Hello" }
@@ -325,6 +380,70 @@ class StreamingTest < Minitest::Test
       end
       assert_equal [0o600], modes
       assert_equal 0o600, File.stat(secret).mode & 0o777
+      setuid = File.join(directory, "setuid.pdf")
+      File.write(setuid, "old")
+      File.chmod(0o4755, setuid)
+      Gamba.document(to: setuid) { _1.text "Hello" }
+      assert_equal 0o4755, File.stat(setuid).mode & 0o7777
+      File.delete(setuid)
+      other_group = Process.groups.find { _1 != File.stat(secret).gid }
+      if other_group
+        File.chown(nil, other_group, secret)
+        Gamba.document(to: secret) { _1.text "Hello" }
+        assert_equal other_group, File.stat(secret).gid
+        assert_equal hello, File.binread(secret)
+        # A file system that takes no group change gets the file copied in place at close, keeping its own mode, and
+        # leaves no temporary file; into the file the document began with only, never a link put in its place since.
+        File.chmod(0o640, secret)
+        before = Dir.children(directory).sort
+        victim = File.join(directory, "victim.txt")
+        begin
+          File.alias_method(:gamba_chown, :chown)
+          File.define_method(:chown) { |*| raise Errno::ENOTSUP }
+          assert_raises(KeyError) { Gamba.document(to: secret) { |document| document.text "Alice" and {}.fetch(:total) } }
+          assert_equal hello, File.binread(secret)
+          File.write(secret, "old")
+          Gamba.document(to: secret) { _1.text "Hello" }
+          assert_equal 0o640, File.stat(secret).mode & 0o777
+          assert_equal other_group, File.stat(secret).gid
+          assert_equal hello, File.binread(secret)
+          assert_equal before, Dir.children(directory).sort
+
+          File.write(victim, "victim")
+          assert_raises(Errno::ELOOP, IOError) do
+            Gamba.document(to: secret) do |document|
+              document.text "Hello"
+              File.rename(secret, "#{secret}.moved")
+              File.symlink(victim, secret)
+            end
+          end
+          assert_equal "victim", File.read(victim)
+          File.delete(secret)
+          File.rename("#{secret}.moved", secret)
+
+          # A file deleted meanwhile is made anew, with the mode it had.
+          Gamba.document(to: secret) { |document| document.text "Hello" and File.delete(secret) }
+          assert_equal 0o640, File.stat(secret).mode & 0o777
+          assert_equal hello, File.binread(secret)
+
+          # A document whose temporary file is removed meanwhile leaves the file as it was.
+          File.write(secret, "old")
+          File.chown(nil, other_group, secret)
+          assert_raises(Errno::ENOENT) do
+            Gamba.document(to: secret) do |document|
+              document.text "Hello"
+              Dir.glob(File.join(directory, ".gamba.*.tmp")).each { File.delete(_1) }
+            end
+          end
+          assert_equal "old", File.read(secret)
+          File.write(secret, hello)
+          File.delete(victim)
+          assert_equal before, Dir.children(directory).sort
+        ensure
+          File.alias_method(:chown, :gamba_chown)
+          File.remove_method(:gamba_chown)
+        end
+      end
 
       read_only = File.join(directory, "read-only.pdf")
       File.write(read_only, "old")
@@ -436,6 +555,12 @@ class StreamingTest < Minitest::Test
       closed = Gamba.document(to: StringIO.new) { _1.text "Alice" }
       assert_includes refusal { closed.text "Bob after close" }, "the document is closed already"
       assert_includes refusal { closed.page_break }, "the document is closed already"
+      error = begin
+        raise KeyError, "unrelated"
+      rescue KeyError
+        assert_raises(ArgumentError) { closed.prawn.draw_text "note", at: [0, 0] }
+      end
+      assert_includes error.message, "the document is closed already"
 
       # A file name is taken as write takes it: ~ is no home directory.
       Dir.chdir(directory) { Gamba.document(to: "~draft.pdf") { _1.text "Hello" } }
@@ -518,6 +643,51 @@ class StreamingTest < Minitest::Test
       end
     end
     assert_includes message, "a repeater runs past the bottom of page 1 onto a new page"
+    message = refusal do
+      Gamba.document(to: StringIO.new) do |document|
+        prawn = document.prawn
+        prawn.repeat(->(number) { number == 2 }, dynamic: true) { prawn.move_cursor_to(5) and prawn.text "Footer\nsecond\nthird" }
+        document.text "Alice" and document.page_break and document.text "Bob"
+      end
+    end
+    assert_includes message, "a repeater runs past the bottom of page 2 onto a new page"
+
+    # A page that fails to be written, its error rescued in the block, still leaves no PDF: Gamba.document says so,
+    # unless the block gives up itself.
+    rescuing = lambda do |document|
+      document.prawn.repeat(:all, dynamic: true) { raise KeyError, "total" if document.prawn.page_number == 1 }
+      document.text "Alice"
+      begin
+        document.page_break
+      rescue KeyError
+        nil
+      end
+    end
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "statement.pdf")
+      File.write(path, "old")
+      assert_includes refusal { Gamba.document(to: path, &rescuing) }, "the document was abandoned when writing a page failed"
+      Gamba.document(to: path) do |document|
+        rescuing.call(document)
+        document.abandon
+      end
+      assert_equal "old", File.read(path)
+      assert_equal ["statement.pdf"], Dir.children(directory)
+    end
+
+    # An IO failing while a page is written inside a text setting block: its error stands.
+    failing = Recorder.new
+    failing.define_singleton_method(:write) { |bytes| ((@writes = (@writes || 0) + 1) > 4) ? raise(Errno::EPIPE) : bytes.bytesize }
+    assert_raises(Errno::EPIPE) do
+      Gamba.document(to: failing) do |document|
+        document.prawn.character_spacing(1) do
+          10.times do
+            document.prawn.text "Alice"
+            document.prawn.start_new_page
+          end
+        end
+      end
+    end
   end
 
   # A footer drawn once the total is known is in the font its repeater draws every page in.
@@ -569,6 +739,10 @@ class StreamingTest < Minitest::Test
     document.text "Alice"
     assert_includes refusal { document.page_break }, "a repeater reads page_count"
     assert_includes refusal { document.text "Bob" }, "the document was abandoned"
+    # Through a block restoring a setting as the page break unwinds, the refusal stands.
+    document = Gamba.document(to: StringIO.new)
+    document.prawn.repeat(:all, dynamic: true) { document.prawn.draw_text "of #{document.prawn.page_count}", at: [0, 0] }
+    assert_includes refusal { document.prawn.character_spacing(1) { document.prawn.text "Alice\n" * 200 } }, "a repeater reads page_count"
     last_page = streamed do |document|
       document.prawn.repeat(:all, dynamic: true) { document.prawn.draw_text "of #{document.prawn.page_count}", at: [0, 0] }
       document.text "Alice"
