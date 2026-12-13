@@ -17,9 +17,11 @@ module Gamba
     # A node of the structure tree: a standard structure type (P, H1, Table…), its attributes (Alt, Lang, A), and
     # its kids, other elements or the marked-content sequences that hold its content, as [page, MCID].
     class Element
+      NO_ATTRIBUTES = {}.freeze
+
       attr_reader :type, :attributes, :kids
 
-      def initialize(type, parent, attributes = {})
+      def initialize(type, parent, attributes = NO_ATTRIBUTES)
         @type = type
         @attributes = attributes
         @kids = []
@@ -123,11 +125,15 @@ module Gamba
       return tag_content(&) if @tagging.last.whole?
       return yield unless (table = @tagging.last).type == :Table
 
-      attributes = {}
-      attributes[:Scope] = scope if scope
-      attributes[:ColSpan] = colspan if colspan > 1
-      attributes[:RowSpan] = rowspan if rowspan > 1
-      cell = Tagging::Element.new(scope ? :TH : :TD, table.row(row), attributes.empty? ? {} : {A: {O: :Table, **attributes}})
+      attributes = Tagging::Element::NO_ATTRIBUTES
+      if scope || colspan > 1 || rowspan > 1
+        table_attributes = {O: :Table}
+        table_attributes[:Scope] = scope if scope
+        table_attributes[:ColSpan] = colspan if colspan > 1
+        table_attributes[:RowSpan] = rowspan if rowspan > 1
+        attributes = {A: table_attributes}
+      end
+      cell = Tagging::Element.new(scope ? :TH : :TD, table.row(row), attributes)
       within_element(cell) { within_mark(Tagging::Mark.new(cell), &) }
     end
 

@@ -58,7 +58,7 @@ module Gamba
       # Generator polynomials by degree, each computed when first used: two threads computing one write the same.
       DIVISORS = {} # rubocop:disable Style/MutableConstant -- a cache
       LONG_RUN = /0{5,}|1{5,}/
-      FINDER_LIKE = /(?=10111010000|00001011101)/
+      FINDER_LIKE = %w[10111010000 00001011101].freeze
 
       attr_reader :version, :level, :mask, :size
 
@@ -322,7 +322,7 @@ module Gamba
         rows = @modules.map { |row| row.map { _1 ? "1" : "0" }.join }
         columns = @modules.transpose.map! { |column| column.map { _1 ? "1" : "0" }.join }
         score = (rows + columns).sum do |line|
-          line.scan(LONG_RUN).sum { PENALTY_RUN + _1.size - 5 } + (line.scan(FINDER_LIKE).size * PENALTY_FINDER_LIKE)
+          line.scan(LONG_RUN).sum { PENALTY_RUN + _1.size - 5 } + (FINDER_LIKE.sum { occurrences(line, _1) } * PENALTY_FINDER_LIKE)
         end
         # 2x2 blocks of one colour: bits equal to their right neighbour in both rows, and between the rows.
         within = (1 << (@size - 1)) - 1
@@ -333,6 +333,17 @@ module Gamba
         dark = rows.sum { _1.count("1") }
         total = @size * @size
         score + (((((dark * 20) - (total * 10)).abs + total - 1) / total) - 1) * PENALTY_BALANCE
+      end
+
+      # Overlapping ones counted too.
+      def occurrences(line, pattern)
+        count = 0
+        position = line.index(pattern)
+        while position
+          count += 1
+          position = line.index(pattern, position + 1)
+        end
+        count
       end
     end
   end

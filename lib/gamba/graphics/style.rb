@@ -23,7 +23,7 @@ module Gamba
         end
 
         def dashed?
-          current_dash_state != PDF::Core::GraphicState::UNDASHED
+          !current_dash_state[:dash].nil?
         end
 
         private

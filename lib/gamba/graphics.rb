@@ -16,13 +16,11 @@ module Gamba
       KAPPA = 4.0 * ((Math.sqrt(2) - 1.0) / 3.0)
 
       def move_to(*point)
-        x, y = map_to_absolute(point)
-        add_content("#{PDF::Core.real(x)} #{PDF::Core.real(y)} m")
+        write_point(point, "m")
       end
 
       def line_to(*point)
-        x, y = map_to_absolute(point)
-        add_content("#{PDF::Core.real(x)} #{PDF::Core.real(y)} l")
+        write_point(point, "l")
       end
 
       def curve_to(destination, options = {})
@@ -53,9 +51,15 @@ module Gamba
       end
 
       def line(*points)
-        x0, y0, x1, y1 = points.flatten
-        move_to(x0, y0)
-        line_to(x1, y1)
+        from, to = points
+        if points.size == 2 && numeric_pair?(from) && numeric_pair?(to)
+          move_to(from)
+          line_to(to)
+        else
+          x0, y0, x1, y1 = points.flatten
+          move_to(x0, y0)
+          line_to(x1, y1)
+        end
       end
 
       def horizontal_line(x1, x2, options = {})
@@ -188,11 +192,24 @@ module Gamba
         add_content("#{graphic_state.line_width} w")
       end
 
-      # Called with x, y or [x, y] for every point drawn: those two shapes skip the copy flatten makes.
       def map_to_absolute(*point)
-        point = point[0] if point.size == 1 && point[0].is_a?(Array)
-        x, y = (point.size == 2 && point[0].is_a?(Numeric) && point[1].is_a?(Numeric)) ? point : point.flatten
+        x, y = point_coordinates(point)
         [@bounding_box.absolute_left + x, @bounding_box.absolute_bottom + y]
+      end
+
+      def write_point(point, operator)
+        x, y = point_coordinates(point)
+        add_content("#{PDF::Core.real(@bounding_box.absolute_left + x)} #{PDF::Core.real(@bounding_box.absolute_bottom + y)} #{operator}")
+      end
+
+      # Called with x, y or [x, y] for every point drawn: those two shapes skip the copy flatten makes.
+      def point_coordinates(point)
+        point = point[0] if point.size == 1 && point[0].is_a?(Array)
+        numeric_pair?(point) ? point : point.flatten
+      end
+
+      def numeric_pair?(point)
+        point.is_a?(Array) && point.size == 2 && point[0].is_a?(Numeric) && point[1].is_a?(Numeric)
       end
 
       def map_to_absolute!(point)

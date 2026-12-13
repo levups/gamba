@@ -343,6 +343,8 @@ module Gamba
         def split_palette_transparency
           rows = PngDecoder.unfilter(img_data, ((width * bits) + 7) / 8, 1)
           alpha_by_index = Array.new(256) { |index| transparency[:palette][index] || 0xFF }
+          return [rows.join, rows.map { |row| row.unpack("C*").map! { alpha_by_index[_1] }.pack("C*") }.join] if bits == 8
+
           pixels_per_byte = 8 / bits
           mask = (1 << bits) - 1
           alpha_by_byte = Array.new(256) do |byte|

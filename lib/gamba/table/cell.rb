@@ -30,6 +30,9 @@ module Gamba
         SIDE_INDEX = {top: 0, right: 1, bottom: 2, left: 3}.freeze
         # What the header cell of each tag role heads, as a TH element's Scope says it (ISO 32000-1 §14.8.5.7).
         HEADER_SCOPES = {header: :Column, row_header: :Row}.freeze
+        # Cells take a handful of options; keys made up on the fly must not grow it forever.
+        SETTERS_CACHED = 64
+        SETTER_BY_OPTION = {}
 
         attr_reader :padding, :colspan, :rowspan, :dummy_cells, :border_widths, :border_colors, :border_lines
         attr_writer :height
@@ -111,13 +114,13 @@ module Gamba
           @point = point
           @padding = [5, 5, 5, 5]
           @borders = %i[top bottom left right]
-          @border_widths = [1] * 4
-          @border_colors = ["000000"] * 4
-          @border_lines = [:solid] * 4
+          @border_widths = Array.new(4, 1)
+          @border_colors = Array.new(4, "000000")
+          @border_lines = Array.new(4, :solid)
           @colspan = 1
           @rowspan = 1
           @dummy_cells = []
-          options.each { |key, value| send(:"#{key}=", value) }
+          options.each { |key, value| send(setter_for(key), value) }
           @initializer_run = true
         end
 
@@ -154,7 +157,10 @@ module Gamba
         end
 
         def style(options = {}, &block)
-          options.each { |key, value| send(:"#{key}=", value) if respond_to?(:"#{key}=") }
+          options.each do |key, value|
+            setter = setter_for(key)
+            send(setter, value) if respond_to?(setter)
+          end
           block&.call(self)
         end
 
@@ -264,9 +270,12 @@ module Gamba
         end
 
         def padding=(padding)
-          @padding = four_sides(padding, nil => [0, 0, 0, 0], Numeric => [padding] * 4) do
-            raise ArgumentError, ":padding must be a number or an array [v,h] or [t,r,b,l]"
-          end
+          @padding =
+            case padding
+            when nil then [0, 0, 0, 0]
+            when Numeric then Array.new(4, padding)
+            else four_sides(padding) { raise ArgumentError, ":padding must be a number or an array [v,h] or [t,r,b,l]" }
+            end
         end
 
         %i[top right bottom left].each_with_index do |side, index|
@@ -312,39 +321,41 @@ module Gamba
         def draw_background(point)
           return unless background_color
 
-          @pdf.mask(:fill_color) do
-            @pdf.fill_color background_color
-            @pdf.fill_rectangle point, width, height
-          end
+          fill_color = @pdf.fill_color
+          @pdf.fill_color background_color
+          @pdf.fill_rectangle point, width, height
+          @pdf.fill_color = fill_color
         end
 
         def draw_borders(point)
           x, y = point
-          @pdf.mask(:line_width, :stroke_color) do
-            @borders.each do |border|
-              index = SIDE_INDEX[border]
-              border_width = @border_widths[index]
-              next if border_width <= 0
+          line_width = @pdf.line_width
+          stroke_color = @pdf.stroke_color
+          @borders.each do |border|
+            index = SIDE_INDEX[border]
+            border_width = @border_widths[index]
+            next if border_width <= 0
 
-              from, to =
-                case border
-                when :top then [[x, y], [x + width, y]]
-                when :bottom then [[x, y - height], [x + width, y - height]]
-                when :left then [[x, y + (border_top_width / 2.0)], [x, y - height - (border_bottom_width / 2.0)]]
-                when :right then [[x + width, y + (border_top_width / 2.0)], [x + width, y - height - (border_bottom_width / 2.0)]]
-                end
-              case @border_lines[index]
-              when :dashed then @pdf.dash border_width * 4
-              when :dotted then @pdf.dash border_width, space: border_width * 2
-              when :solid then nil
-              else raise ArgumentError, "border_line must be :solid, :dotted or :dashed"
+            from, to =
+              case border
+              when :top then [[x, y], [x + width, y]]
+              when :bottom then [[x, y - height], [x + width, y - height]]
+              when :left then [[x, y + (border_top_width / 2.0)], [x, y - height - (border_bottom_width / 2.0)]]
+              when :right then [[x + width, y + (border_top_width / 2.0)], [x + width, y - height - (border_bottom_width / 2.0)]]
               end
-              @pdf.line_width = border_width
-              @pdf.stroke_color = @border_colors[index]
-              @pdf.stroke_line(from, to)
-              @pdf.undash if @pdf.dashed?
+            case @border_lines[index]
+            when :dashed then @pdf.dash border_width * 4
+            when :dotted then @pdf.dash border_width, space: border_width * 2
+            when :solid then nil
+            else raise ArgumentError, "border_line must be :solid, :dotted or :dashed"
             end
+            @pdf.line_width = border_width
+            @pdf.stroke_color = @border_colors[index]
+            @pdf.stroke_line(from, to)
+            @pdf.undash if @pdf.dashed?
           end
+          @pdf.line_width = line_width
+          @pdf.stroke_color = stroke_color
         end
 
         def draw_content
@@ -352,6 +363,14 @@ module Gamba
         end
 
         private
+
+        def setter_for(option)
+          SETTER_BY_OPTION.fetch(option) do
+            setter = :"#{option}="
+            SETTER_BY_OPTION[option] = setter if SETTER_BY_OPTION.size < SETTERS_CACHED
+            setter
+          end
+        end
 
         # A value for each side, CSS style: one for all, [vertical, horizontal], [top, horizontal, bottom] or four.
         def four_sides(value, special_cases = {})

@@ -98,10 +98,9 @@ module Gamba
 
           def with_font
             @pdf.save_font do
-              options = {}
-              options[:style] = drawn_style if drawn_style
-              options[:style] ||= @pdf.font.options[:style] if @pdf.font.options[:style] && !in_its_regular?
-              @pdf.font(@font || @pdf.font.family, options)
+              document_style = @pdf.font.options[:style]
+              style = drawn_style || (document_style if document_style && !in_its_regular?)
+              @pdf.font(@font || @pdf.font.family, style ? {style:} : Document::DEFAULT_FONT_OPTIONS)
               yield
             end
           end
@@ -178,12 +177,19 @@ module Gamba
           # before_rendering_page, the document or a truncating height changed what the cell would wrap.
           def laid_out_box_reusable?
             @laid_out_box&.layout_reusable? && @laid_out_box.height <= spanned_content_height + FPTolerance &&
-              @layout_inputs == layout_inputs
+              same_layout_inputs?
           end
 
           def layout_inputs
             [@content.dup, spanned_content_width, @text_options.dup, @pdf.font, @pdf.font_size, @pdf.default_leading,
               @pdf.character_spacing, @pdf.text_direction, @pdf.fallback_fonts, @pdf.default_kerning?]
+          end
+
+          def same_layout_inputs?
+            content, width, text_options, font, font_size, leading, character_spacing, direction, fallback_fonts, kerning = @layout_inputs
+            content == @content && width == spanned_content_width && text_options == @text_options && font == @pdf.font &&
+              font_size == @pdf.font_size && leading == @pdf.default_leading && character_spacing == @pdf.character_spacing &&
+              direction == @pdf.text_direction && fallback_fonts == @pdf.fallback_fonts && kerning == @pdf.default_kerning?
           end
         end
 

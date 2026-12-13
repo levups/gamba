@@ -16,6 +16,7 @@ module Gamba
         # A document uses a handful of colours; computed ones (gradients drawn by hand) must not grow it forever.
         HEX_COLORS_CACHED = 256
         PDF_OPERANDS_BY_HEX_COLOR = {}
+        NO_OPTIONS = {}.freeze
 
         # A spot colour, printed with an ink of its own, at a tint from 0 to 1: give it to fill_color or stroke_color.
         # alternate is the CMYK (or, with rgb:, the RGB hex) that screens and proofs show for the full ink.
@@ -128,12 +129,12 @@ module Gamba
         end
 
         # DeviceCMYK needs a CMYK output intent, and Gamba's PDF/A writes an sRGB one (ISO 19005-3 §6.2.4.3).
-        def refuse_cmyk_under_pdf_a(color, description = "the color #{color.inspect}")
+        def refuse_cmyk_under_pdf_a(color, description = nil)
           return unless pdf_a?
           return refuse_cmyk_under_pdf_a(color.alternate, "the spot colour #{color.name.inspect}") if color.is_a?(Gamba::SpotColor)
           return unless color_type(color) == :CMYK
 
-          raise Errors::PdfAViolation, "#{description} is CMYK, and PDF/A paints in the sRGB of its output intent: give it as RGB"
+          raise Errors::PdfAViolation, "#{description || "the color #{color.inspect}"} is CMYK, and PDF/A paints in the sRGB of its output intent: give it as RGB"
         end
 
         def set_color_space(type, color_space)
@@ -148,7 +149,7 @@ module Gamba
 
         # A pattern paints until a colour of the same type replaces it. One the page's resources hold is recorded, to
         # paint with on the next page.
-        def set_color(type, color, options = {})
+        def set_color(type, color, options = NO_OPTIONS)
           operator = OPERATOR_BY_TYPE.fetch(type) { raise ArgumentError, "unknown type '#{type}'" }
           if options[:pattern]
             reference = page.dictionary.data[:Resources]&.dig(:Pattern, color)
