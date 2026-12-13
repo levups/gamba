@@ -229,7 +229,9 @@ module Gamba
           key_bytes = key.bytes
           256.times do |i|
             j = (j + @state[i] + key_bytes[i % key_bytes.size]) & 0xFF
-            @state[i], @state[j] = @state[j], @state[i]
+            swapped = @state[i]
+            @state[i] = @state[j]
+            @state[j] = swapped
           end
         end
 
