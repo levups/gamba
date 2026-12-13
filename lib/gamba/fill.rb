@@ -30,6 +30,8 @@ module Gamba
     MAX_FONT_SIZE_POINTS = 1000
     # The name Gamba gives the font readers type a field's text in (Prawn::Fonts::TTF#typing_font_name).
     TYPING_FONT_NAME = /\AF\d+\.WinAnsi\z/
+    # That name in a default appearance, ended by white space or a delimiter.
+    TYPING_FONT_TOKEN = %r{/(F\d+\.WinAnsi)(?=[\0\t\n\f\r ()<>\[\]{}/%]|\z)}n
 
     # A document lending a font file its loading and subsetting: the objects the font embeds are written by the
     # block, into the filled PDF, once every value is drawn. taken: font names the form uses already, which the
@@ -414,25 +416,25 @@ module Gamba
       fonts = form_font_dictionary(form)
       return unless fonts
 
-      named = default_appearances(form)
-      fonts.delete_if { |name, _font| name.to_s.match?(TYPING_FONT_NAME) && !named.include?("/#{name} ") }
+      named = typing_fonts_named(form)
+      fonts.delete_if { |name, _font| name.to_s.match?(TYPING_FONT_NAME) && !named.include?(name.to_s) }
     end
 
-    # The default appearances of the form and of every field and widget under it, one per line, each dictionary
-    # read once however a crafted file links them.
-    def default_appearances(form)
+    # The typing fonts the default appearances of the form, and of every field and widget under it, name: each
+    # dictionary read once however a crafted file links them, each appearance scanned once.
+    def typing_fonts_named(form)
       seen = {}.compare_by_identity
-      appearances = +value_of(form[:DA]).to_s.b
-      queue = [*value_of(form[:Fields])]
+      named = Set.new
+      queue = [form, *value_of(form[:Fields])]
       while (node = queue.shift)
         node = value_of(node)
         next unless node.is_a?(Hash) && !seen.key?(node)
 
         seen[node] = true
-        appearances << "\n" << value_of(node[:DA]).to_s.b
-        queue.concat(Array(value_of(node[:Kids])))
+        value_of(node[:DA]).to_s.b.scan(TYPING_FONT_TOKEN) { named << Regexp.last_match(1) }
+        queue.concat(Array(value_of(node[:Kids]))) unless node.equal?(form)
       end
-      appearances
+      named
     end
 
     # The form's resources name the fonts the filled fields' default appearances point to.

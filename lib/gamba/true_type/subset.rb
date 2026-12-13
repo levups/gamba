@@ -46,7 +46,8 @@ module Gamba
         end
       end
 
-      def bytes(extra_tables = {})
+      # copied: the tables of the font copied whole, none for a program only built to check its glyphs read.
+      def bytes(extra_tables = {}, copied = COPIED_TABLES)
         glyphs = glyph_data_including_components
         offsets = [0]
         glyf = glyphs.each_with_object(+"".b) do |data, table|
@@ -71,7 +72,7 @@ module Gamba
           "glyf" => glyf,
           "post" => post_table
         }
-        COPIED_TABLES.each { |tag| tables[tag] = @file.table(tag) if @file.table?(tag) }
+        copied.each { |tag| tables[tag] = @file.table(tag) if @file.table?(tag) }
         Subset.assemble(tables.merge(extra_tables))
       end
 

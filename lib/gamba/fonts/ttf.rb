@@ -425,9 +425,9 @@ module Gamba
           glyph_by_character = WIN_ANSI_CHARACTERS.values.to_h { [_1, @ttf.glyph_by_code[_1]] }.select { |_character, glyph| glyph.positive? }
           program, font_bytes, font_name = begin
             typing_font_program(glyph_by_character)
-          rescue Gamba::TrueType::Error
-            # A glyph whose outline does not read is left out, rather than fail every form drawn in the font.
-            glyph_by_character.select! { |character, glyph| typing_glyph_reads?(character, glyph) }
+          rescue Gamba::TrueType::Error, *Gamba::TrueType::File::MALFORMED_FONT_ERRORS
+            # A glyph whose outline or metrics do not read is left out, rather than fail every form drawn in the font.
+            glyph_by_character.select! { |_character, glyph| typing_glyph_reads?(glyph) }
             typing_font_program(glyph_by_character)
           end
           descriptor = font_descriptor(program, font_bytes, font_name, (pdf_flags & ~SYMBOLIC_FLAG) | NONSYMBOLIC_FLAG)
@@ -448,10 +448,12 @@ module Gamba
           [program, program.bytes("cmap" => Gamba::TrueType::Subset.unicode_cmap(glyph_by_character.transform_values { program.glyph_for(_1) })), font_name]
         end
 
-        def typing_glyph_reads?(character, glyph)
-          typing_font_program({character => glyph})
+        # Whether a program of the glyph alone builds: without the tables copied whole, whose size would multiply by
+        # the glyphs checked.
+        def typing_glyph_reads?(glyph)
+          Gamba::TrueType::Subset.new(@ttf).tap { _1.glyph_for(glyph) }.tap { _1.add_components([glyph]) }.bytes({}, [])
           true
-        rescue Gamba::TrueType::Error
+        rescue Gamba::TrueType::Error, *Gamba::TrueType::File::MALFORMED_FONT_ERRORS
           false
         end
 

@@ -183,6 +183,12 @@ class FormFontsTest < Minitest::Test
 
     assert_equal 1, typing_fonts(twice).size
     assert_includes output("pdftotext", write(typed(twice, "name", TYPED, was: "Bob")), "-"), TYPED
+
+    tabbed = Prawn::Document.new { text_field("name", at: [0, 700], width: 200, height: 20).data[:DA] = PDF::Core::LiteralString.new("/Helv\t0 Tf 0 g") }.render
+    filled = Gamba.fill(tabbed, {"name" => "Alice"}, font:)
+    named = default_appearances(filled).fetch("name")[%r{\A/(\S+)\t}, 1]
+    objects = PdfObjects.new(filled)
+    assert_includes objects.value(objects.value(objects.catalog["/AcroForm"])["/DR"])["/Font"].keys, "/#{named}"
   end
 
   def test_a_document_rendered_twice_writes_its_font_to_type_in_once
@@ -207,6 +213,20 @@ class FormFontsTest < Minitest::Test
 
     assert_equal 0, widths[0xFE - 32], "no þ"
     assert widths[0xFC - 32].positive?, "ü"
+  end
+
+  # Horizontal metrics cut short: the glyphs past them have no side bearing to read.
+  def test_glyphs_past_short_horizontal_metrics_are_left_out_of_the_font_to_type_in
+    bytes = File.binread(dejavu_file)
+    entries = Array.new(bytes.unpack1("@4 n")) { |index| bytes.unpack("@#{12 + (16 * index)} a4 N3") }
+    hhea = entries.find { _1[0] == "hhea" }[2]
+    hmtx_index = entries.index { _1[0] == "hmtx" }
+    bytes[hhea + 34, 2] = [3].pack("n")
+    bytes[12 + (16 * hmtx_index) + 12, 4] = [12].pack("N")
+    path = File.join(Dir.mktmpdir, "Short.ttf")
+    File.binwrite(path, bytes)
+
+    assert_equal 1, typing_fonts(Prawn::Document.new { text_field "name", at: [0, 700], width: 200, height: 20, font: path }.render).size
   end
 
   # One font per document, whatever the number of fields: WinAnsiEncoding's characters, each with its glyph and its
