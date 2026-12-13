@@ -28,6 +28,10 @@ module Gamba
     # A default appearance names a font, a size and a colour: a few dozen bytes. Past these, its size is the default.
     MAX_DEFAULT_APPEARANCE_BYTES = 4096
     MAX_FONT_SIZE_POINTS = 1000
+    # The name Gamba gives the font readers type a field's text in (Prawn::Fonts::TTF#typing_font_name).
+    TYPING_FONT_NAME = /\AF\d+\.WinAnsi\z/
+    # That name in a default appearance, ended by white space or a delimiter.
+    TYPING_FONT_TOKEN = %r{/(F\d+\.WinAnsi)(?=[\0\t\n\f\r ()<>\[\]{}/%]|\z)}n
 
     # A document lending a font file its loading and subsetting: the objects the font embeds are written by the
     # block, into the filled PDF, once every value is drawn. taken: font names the form uses already, which the
@@ -272,7 +276,10 @@ module Gamba
       @appearances = Appearances.new(font: @font, taken:) { |data, stream| reference(data).tap { _1.stream = stream if stream } }
       @values.each { |name, value| fill(fields.fetch(name), value) }
       @appearances.finish
-      merge_form_fonts(form) unless @flatten
+      unless @flatten
+        merge_form_fonts(form)
+        drop_unnamed_typing_fonts(form) if @font
+      end
       fields.each_value { |field| strip_actions(field) }
       if @flatten
         root.data.delete(:AcroForm)
@@ -362,16 +369,17 @@ module Gamba
     end
 
     # Each widget, its size and font size; drawn in an embedded font, the widget's default appearance names it, and so
-    # does its field's where it has its own.
+    # does its field's where it has its own. A flattened form keeps no field to type in.
     def each_widget(field)
       dictionary = field[:dictionary]
-      if @appearances.font && dictionary.key?(:DA) && !field[:widgets].any? { _1.equal?(dictionary) }
+      typed_in = @appearances.font && !@flatten
+      if typed_in && dictionary.key?(:DA) && !field[:widgets].any? { _1.equal?(dictionary) }
         dictionary[:DA] = embedded_default_appearance(field, dictionary)
       end
       field[:widgets].each do |widget|
         left, bottom, right, top = rectangle(widget)
         size = font_size(field, widget)
-        widget[:DA] = embedded_default_appearance(field, widget) if @appearances.font
+        widget[:DA] = embedded_default_appearance(field, widget) if typed_in
         yield widget, (right - left).abs, (top - bottom).abs, size
       end
     end
@@ -404,6 +412,33 @@ module Gamba
       return fonts if fonts.is_a?(Hash)
 
       resources[:Font] = {} if create
+    end
+
+    # A form filled again in an embedded font names the new fill's typing font: the one an earlier fill wrote, which
+    # no default appearance names any longer, leaves the form's resources, and the file with them.
+    def drop_unnamed_typing_fonts(form)
+      fonts = form_font_dictionary(form)
+      return unless fonts
+
+      named = typing_fonts_named(form)
+      fonts.delete_if { |name, _font| name.to_s.match?(TYPING_FONT_NAME) && !named.include?(name.to_s) }
+    end
+
+    # The typing fonts the default appearances of the form, and of every field and widget under it, name: each
+    # dictionary read once however a crafted file links them, each appearance scanned once.
+    def typing_fonts_named(form)
+      seen = {}.compare_by_identity
+      named = Set.new
+      queue = [form, *value_of(form[:Fields])]
+      while (node = queue.shift)
+        node = value_of(node)
+        next unless node.is_a?(Hash) && !seen.key?(node)
+
+        seen[node] = true
+        value_of(node[:DA]).to_s.b.scan(TYPING_FONT_TOKEN) { named << Regexp.last_match(1) }
+        queue.concat(Array(value_of(node[:Kids]))) unless node.equal?(form)
+      end
+      named
     end
 
     # The form's resources name the fonts the filled fields' default appearances point to.

@@ -38,16 +38,27 @@ module Gamba
       LINE_BREAKS = "\r\n"
       CONTROL_SPACES = "\t\v\f"
 
-      attr_reader :resources
-
       def initialize(font)
         @font = font
         @resources = {}
         @current = nil
+        @typing = false
+      end
+
+      # The fonts named, the default appearance's written only now, once the field is drawn.
+      def resources
+        @resources[@font.typing_font_name] ||= @font.typing_font_reference if @typing
+        @resources
       end
 
       def setting(size)
         "/#{use(0)} #{PDF::Core.real(size)} Tf"
+      end
+
+      # The default appearance's font, which viewers draw what readers type in.
+      def default_setting(size)
+        @typing = true
+        "/#{@font.typing_font_name} #{PDF::Core.real(size)} Tf"
       end
 
       # The value's text in the font: a character it has no glyph for raises rather than show nothing. A tab, or
@@ -379,7 +390,7 @@ module Gamba
     def text_appearance_setting(size, embedded = nil)
       return PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g") unless embedded
 
-      PDF::Core::LiteralString.new("#{embedded.setting(size)} 0 g")
+      PDF::Core::LiteralString.new("#{embedded.default_setting(size)} 0 g")
     end
 
     # The form's resources name the subsets of a field's font, which readers look its default appearance up in.

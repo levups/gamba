@@ -46,7 +46,8 @@ module Gamba
         end
       end
 
-      def bytes(extra_tables = {})
+      # copied: the tables of the font copied whole, none for a program only built to check its glyphs read.
+      def bytes(extra_tables = {}, copied = COPIED_TABLES)
         glyphs = glyph_data_including_components
         offsets = [0]
         glyf = glyphs.each_with_object(+"".b) do |data, table|
@@ -71,7 +72,7 @@ module Gamba
           "glyf" => glyf,
           "post" => post_table
         }
-        COPIED_TABLES.each { |tag| tables[tag] = @file.table(tag) if @file.table?(tag) }
+        copied.each { |tag| tables[tag] = @file.table(tag) if @file.table?(tag) }
         Subset.assemble(tables.merge(extra_tables))
       end
 
@@ -100,6 +101,20 @@ module Gamba
         head_offset = 12 + (table_count * 16) + tags.take_while { _1 != "head" }.sum { |tag| (tables[tag].bytesize + 3) & ~3 }
         font[head_offset + 8, 4] = [(CHECKSUM_MAGIC - Subset.checksum(font)) & 0xFFFFFFFF].pack("N")
         font
+      end
+
+      # A cmap table of one Microsoft Unicode (3, 1) subtable in format 4, mapping characters of the Basic
+      # Multilingual Plane to glyphs: one segment per run of characters whose glyphs follow each other, then the
+      # closing 0xFFFF segment.
+      def self.unicode_cmap(glyph_by_character)
+        segments = glyph_by_character.sort.slice_when { |(character, glyph), (next_character, next_glyph)| next_character != character + 1 || next_glyph != glyph + 1 }
+          .map { |run| [run.first[0], run.last[0], (run.first[1] - run.first[0]) & 0xFFFF] } << [0xFFFF, 0xFFFF, 1]
+        count = segments.size
+        search_range = 2 * (2**Math.log2(count).floor)
+        starts, ends, deltas = segments.transpose
+        subtable = [4, 16 + (8 * count), 0, 2 * count, search_range, Math.log2(search_range / 2).to_i, (2 * count) - search_range].pack("n7") +
+          ends.pack("n*") + [0].pack("n") + starts.pack("n*") + deltas.pack("n*") + ([0] * count).pack("n*")
+        [0, 1, 3, 1, 12].pack("n4 N") + subtable
       end
 
       def self.checksum(data)
