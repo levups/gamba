@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Use < Prawn::SVG::Elements::Base
     attr_reader :referenced_element_class, :referenced_element_source

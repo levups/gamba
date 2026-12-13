@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Polygon < Prawn::SVG::Elements::Base
     include Prawn::SVG::Pathable

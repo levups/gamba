@@ -1,7 +1,9 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Calculators
     class DocumentSizing
-      DEFAULT_ASPECT_RATIO = "xMidYMid meet".freeze
+      DEFAULT_ASPECT_RATIO = "xMidYMid meet"
 
       attr_writer :document_width, :document_height
       attr_writer :view_box, :preserve_aspect_ratio

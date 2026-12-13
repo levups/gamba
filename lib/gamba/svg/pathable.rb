@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Pathable
     Move = Struct.new(:destination)

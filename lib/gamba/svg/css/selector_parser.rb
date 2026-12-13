@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::CSS
     class SelectorParser
@@ -158,7 +160,7 @@ module Gamba
               return nil unless result.empty? || result.last.is_a?(Combinator)
 
               result << Modifier.new(:name)
-              result << Identifier.new("*")
+              result << Identifier.new(+"*")
             when "(" # e.g. :nth-child(3n+4)
               unless result.last.is_a?(Identifier) && result[-2] && result[-2].is_a?(Modifier) && result[-2].type == :pseudo_class
                 return nil

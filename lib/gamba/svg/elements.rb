@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG::Elements
     COMMA_WSP_REGEXP = /(?:\s+,?\s*|,\s*)/

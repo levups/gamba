@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG
     class FontRegistry
@@ -65,8 +67,12 @@ module Gamba
 
       @font_path = DEFAULT_FONT_PATHS.select { |path| Dir.exist?(path) }
 
+      # Gamba: the fonts a text component selected, by its font properties, until an @font-face adds a face.
+      attr_reader :selected_fonts
+
       def initialize(font_families)
         @font_families = font_families
+        @selected_fonts = {}
       end
 
       def installed_fonts
@@ -93,6 +99,7 @@ module Gamba
 
       def register_font_face(family_name, css_weight, css_style, css_stretch, font_data)
         merge_external_fonts
+        @selected_fonts.clear
 
         weight = css_weight ? weight_for_css_font_weight(css_weight) : :normal
         style = %w[italic oblique].include?(css_style) ? :italic : nil

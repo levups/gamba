@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   # The 3×3 matrices of SVG transforms, gradients and patterns, written out where prawn-svg used the matrix gem. Each
   # result is computed with the same operations in the same order as Matrix, so that the numbers written into the page

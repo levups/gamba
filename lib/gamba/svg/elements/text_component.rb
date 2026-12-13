@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   module Prawn::SVG
     class Elements::TextComponent < Elements::DirectRenderBase
@@ -205,6 +207,16 @@ module Gamba
       end
 
       def select_fonts
+        properties = computed_properties
+        key = [properties.font_family, properties.font_weight, properties.font_style, properties.font_stretch, document.fallback_font_name]
+        selection = (document.font_registry.selected_fonts[key] ||= find_fonts)
+        return selection if selection
+
+        warnings << "Font family '#{computed_properties.font_family}' style '#{computed_properties.font_style}' is not a known font, and the fallback font could not be found."
+        []
+      end
+
+      def find_fonts
         font_style = :italic if computed_properties.font_style == "italic"
         font_weight = computed_properties.font_weight
         font_stretch = computed_properties.font_stretch
@@ -217,15 +229,12 @@ module Gamba
 
           fonts << font
         end
+        return if fonts.empty?
 
         font_names = fonts.map(&:name)
         font_names.uniq!
         _, *fallback_font_names = font_names
-
-        return [fonts.first, fallback_font_names] if fonts.any?
-
-        warnings << "Font family '#{computed_properties.font_family}' style '#{computed_properties.font_style}' is not a known font, and the fallback font could not be found."
-        []
+        [fonts.first, fallback_font_names].freeze
       end
 
       def with_svg_fonts(prawn)

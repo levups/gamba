@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module Gamba
   class Prawn::SVG::Elements::Root < Prawn::SVG::Elements::Base
     def initialize(document, source = document.root, parent_calls = [], state = ::Gamba::Prawn::SVG::State.new)

@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 #
 # Unfortunately, prawn mutates arguments passed in to it.
 # When we make a copy of one of the call stacks, we need to make a deep
