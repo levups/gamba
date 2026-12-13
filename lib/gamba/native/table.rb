@@ -160,7 +160,8 @@ module Gamba
 
       def data
         @data ||= begin
-          body = @rows.map { |row| @columns.each_key.map { |name| value(row, name) } }
+          names = @columns.keys
+          body = @rows.map { |row| names.map { |name| value(row, name) } }
           @header ? [@columns.map { |name, options| options.fetch(:title) { name.to_s.tr("_", " ").capitalize } }, *body] : body
         end
       end
