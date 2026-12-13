@@ -88,24 +88,41 @@ module Gamba
 
     # The signer, the time and what viewers show of the signature, one per line in the box. The box draws in Helvetica:
     # the signer's name loses its invisible formatting characters, so none splits a letter from its accent, and a letter
-    # of it Helvetica cannot spell shows as a question mark, as the name is no text the caller chose.
-    def self.appearance_text(signing)
-      name = signer_name(signing[:certificate], control: "?").gsub(/\p{Cf}/, "").unicode_normalize(:nfc)
+    # of it Helvetica cannot spell shows as a question mark, as the name is no text the caller chose. A run of spaces of
+    # any width in it draws as one space, as the box draws it, so no-break spaces cannot set a fake field apart. The
+    # signer's line holds within width as the block measures text: see signer_line.
+    def self.appearance_text(signing, width, &)
+      name = signer_name(signing[:certificate], control: "?").gsub(/\p{Cf}/, "").gsub(/\p{Zs}+/, " ").unicode_normalize(:nfc)
       signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?").encode(Encoding::UTF_8)
-      lines = ["Signed by #{signer}", signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      lines = [signer_line(signer, width, &), signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
     end
 
+    # "Signed by" and as much of the signer as fits within width, cut with an ellipsis, down to the ellipsis alone:
+    # the name never wraps, so no word of a crafted name starts a line of its own, such as a fake "Reason:", nor pushes
+    # the time, reason and location out of the box. A box too narrow for "Signed by ..." wraps only those words. The
+    # ellipsis is three dots rather than U+2026, which a document drawing "Helvetica" from a font of its own garbles.
+    def self.signer_line(signer, width)
+      line = "Signed by #{signer}"
+      return line if yield(line) <= width
+
+      cut = ->(length) { "Signed by #{signer[0, length].rstrip}..." }
+      cut.call((0...signer.length).bsearch { |length| yield(cut.call(length + 1)) > width } || signer.length)
+    end
+    private_class_method :signer_line
+
     # The ASN.1 string types a name spells in more than a byte per letter, and how; OpenSSL gives their bytes as binary.
     WIDE_NAME_ENCODINGS = {OpenSSL::ASN1::BMPSTRING => Encoding::UTF_16BE, OpenSSL::ASN1::UNIVERSALSTRING => Encoding::UTF_32BE}.freeze
     private_constant :WIDE_NAME_ENCODINGS
 
-    # What a name may not start or end with, and the line breaks it may not hold.
+    # What a name may not start or end with, the line breaks it may not hold, and the bidi embeddings, overrides and
+    # isolates it may not hold: LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI and PDI.
     NAME_ENDS = /\A[\p{Cc}\p{Cf}\p{Z}\s]+|[\p{Cc}\p{Cf}\p{Z}\s]+\z/
     NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/
-    private_constant :NAME_ENDS, :NAME_BREAKS
+    NAME_BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/
+    private_constant :NAME_ENDS, :NAME_BREAKS, :NAME_BIDI_CONTROLS
 
     # The certificate's common name as text, nil when it has none to show, so the subject stands in.
     def self.common_name(certificate, control: " ")
@@ -116,10 +133,12 @@ module Gamba
     # A name entry as composed (NFC) UTF-8 text on one line, nil when it shows nothing. Blanks, control and invisible
     # characters at either end go, so a CA's trailing NUL or leading BOM is not spoken; a run of control characters or
     # line separators inside it reads as `control`: a space where text is read, a question mark in the box, where a
-    # space would let a line break in the name wrap into a line of its own. Invisible formatting characters inside it
-    # stay, as Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are spelled with them.
+    # space would let a line break in the name wrap into a line of its own. Bidi embeddings, overrides and isolates go
+    # wherever they are, so none reorders the text around the name or is left unclosed by the trimming; other invisible
+    # formatting characters inside it stay, as Persian and Indic names (ZWNJ) and mixed-direction ones (LRM) are
+    # spelled with them.
     def self.name_text(value, type, control)
-      name = decode_name(value, type).unicode_normalize(:nfc).gsub(NAME_ENDS, "")
+      name = decode_name(value, type).gsub(NAME_BIDI_CONTROLS, "").unicode_normalize(:nfc).gsub(NAME_ENDS, "")
       name.gsub(NAME_BREAKS, control) unless name.empty?
     end
     private_class_method :name_text
@@ -205,7 +224,7 @@ module Gamba
         signed_page = pages[(box ? box[:page] : 1) - 1]
         widget = ref!(Type: :Annot, Subtype: :Widget, FT: :Sig, T: PDF::Core::LiteralString.new(signature_field_name), V: signature,
           Rect: box ? box[:rect] : [0, 0, 0, 0], F: SIGNATURE_WIDGET_FLAGS, P: signed_page.dictionary)
-        widget.data[:AP] = {N: text_field_appearance(Signing.appearance_text(signing), box[:width], box[:height], box[:size], multiline: true)} if box
+        widget.data[:AP] = {N: signature_appearance(signing, box)} if box
         tooltip = signing[:tooltip] || ("Signature of #{Signing.signer_name(signing[:certificate])}" if tagged?)
         widget.data[:TU] = field_text(tooltip) if tooltip
         structure_annotation(@signature_form = Tagging::Element.new(:Form, @tagging.first), widget, signed_page) if tagged?

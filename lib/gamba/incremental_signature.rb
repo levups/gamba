@@ -65,7 +65,7 @@ module Gamba
       drawing = Fill::Appearances.new do |dictionary, content|
         reference(append(content ? PDF::Core::Reader::Stream.new(dictionary:, data: content) : dictionary))
       end
-      drawing.text(Signing.appearance_text(@signing), @box[:width], @box[:height], @box[:size], multiline: true, cells: nil)
+      drawing.signature(@signing, @box)
     end
 
     # Whether the XMP metadata declares a PDF/A part.
