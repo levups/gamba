@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [4.6.1] — 2026-12-13
+
+Text, tables, SVG and merging allocate far less with the same bytes, long paragraphs lay out in linear time, and YJIT no longer slows down render after render; text typed into a form field draws in the field's font, and masks repeated on every page stay on every page.
+
+**Faster** (every PDF byte for byte the same)
+- YJIT stays fast across renders: text boxes and table cells no longer get a singleton class each, which made a native catalog slower on every render (4 s, then 7 s) and allocate 25% more.
+- A paragraph running over many pages lays out in linear time instead of quadratic: 36 pages in 0.49 s instead of 1.51 s, 3x faster with YJIT too; balanced columns find their cuts by binary search, 30x faster at 1,200 children.
+- Text lays out and encodes with 40 to 65% fewer allocations: a justified TrueType report allocates 44% less and takes 22% less CPU (28% with YJIT).
+- Tables allocate a fifth less, with lighter strokes, indexed PNGs with transparency and QR codes.
+- `Gamba.combine`, `Gamba.split`, `Gamba.sign` and `Gamba.fill` read and write their PDFs with half the allocations (500 labels merged: 691,000 objects, now 350,000), and reading an RC4-encrypted file with a quarter.
+- An SVG with a stylesheet renders 4x faster: CSS selectors are matched in Ruby over one walk of the tree instead of through XPath, and sibling selectors over a group of 2,000 shapes take milliseconds instead of up to 42 seconds; drawing SVG allocates up to 62% less.
+
+**Fixed**
+- Text a reader types into a form field drawn in a TrueType font draws in that font for Latin text, through a WinAnsi copy of the font written once per document, about 25 KB per form; forms in Helvetica keep the same bytes.
+- A masked SVG (a mask, or a clip path of text) drawn on every page by a header, footer or repeater is named in each page's resources, built or streamed: pages after the first no longer lose the mask or show as broken in MuPDF and Poppler.
+- A visible signature cuts a long signer name to its line with "..." instead of wrapping it into a line that could pass for another field, and bidi embedding, override and isolate characters no longer reach the signer's `/Name`, tooltip or box.
+- A word too wide for its box, broken between its letters, no longer runs out of the box where a pair of its letters is kerned apart, hyphenated and right-to-left text included.
+
 ## [4.6.0] — 2026-12-13
 
 Documents write page by page as they are laid out, form fields draw in an embedded font fit for PDF/A and PDF/UA, and combine, split and fill leave nothing behind of the pages and fields they drop.
@@ -381,7 +399,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.6.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.6.1...HEAD
+[4.6.1]: https://github.com/levups/gamba/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/levups/gamba/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/levups/gamba/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/levups/gamba/compare/v4.3.0...v4.4.0
