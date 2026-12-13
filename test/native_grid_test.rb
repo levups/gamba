@@ -112,6 +112,24 @@ class NativeGridTest < Minitest::Test
     assert_equal [50.0, 180.0, 360.0], glyphs(document.to_s).map { _1[3] }.uniq
   end
 
+  # Columns of 59 / 3 pt: "nary" measures 19.45 pt letter by letter but 19.75 pt kerned, "ry" kerned apart in
+  # Helvetica, whether it is a word of its own or the last syllable of "ordinary" hyphenated.
+  def test_a_word_broken_between_letters_stays_in_its_narrow_column_once_kerned
+    document = Gamba.document(margin: 50) do |yielded|
+      yielded.grid(columns: 3, width: 59) do |grid|
+        ["a", "nary", "b", "c"].each { grid.text _1, size: 10 }
+        grid.text "ordinary", size: 10, lang: "en"
+      end
+    end
+    column_left = 50 + (59 / 3.0)
+    column_right = 50 + (2 * 59 / 3.0)
+    measure = Prawn::Document.new
+    in_column = glyphs(document.to_s).select { |_, _, _, x| x >= column_left - 0.01 && x < column_right - 0.01 }
+
+    assert_equal "naryordinary", in_column.map(&:first).join.delete("^a-z")
+    in_column.each { |glyph, _, size, x| assert_operator x + measure.width_of(glyph, size:), :<=, column_right + 0.01, glyph }
+  end
+
   def test_wrong_columns_gaps_and_cell_widths_raise
     document = Gamba.document
 

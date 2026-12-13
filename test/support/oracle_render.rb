@@ -422,6 +422,51 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
   end)
 end
 
+# ORACLE_KERNED_WRAP_BY_CHAR: like Gamba, a word broken between its letters takes the next one only if the letters
+# taken so far with it also fit kerned, as they are drawn, reversed when right to left, and not only measured one at a
+# time.
+if ENV["ORACLE_KERNED_WRAP_BY_CHAR"]
+  class << PrawnSwitch
+    # The direction of the box being wrapped, which its fragments take unless they have their own.
+    attr_accessor :box_direction
+  end
+
+  Prawn::Text::Formatted::Box.prepend(Module.new do
+    def wrap(*)
+      PrawnSwitch.box_direction = @direction
+      super
+    end
+  end)
+
+  Prawn::Text::Formatted::LineWrap.prepend(Module.new do
+    private
+
+    def wrap_by_char(segment)
+      @kerned_run_start = @accumulated_width + (@spacing_after_line || 0)
+      @kerned_run_offset = @fragment_output.length
+      super
+    end
+
+    def append_char(char)
+      fit_width = @fit_width || @width
+      run = @fragment_output[@kerned_run_offset..] + char
+      run = run.reverse if (@arranger.current_format_state[:direction] || PrawnSwitch.box_direction) == :rtl
+      if @kerning && @kerned_run_start + @document.width_of(run, kerning: true) > fit_width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
+        character_width = @document.width_of(char)
+        if @accumulated_width + character_width + (@spacing_after_line || 0) <= fit_width
+          PrawnSwitch.taken << "ORACLE_KERNED_WRAP_BY_CHAR"
+        elsif @unspaced_width && @unspaced_width + character_width <= @width
+          # Refused here before ORACLE_CHARACTER_SPACING_BETWEEN_WORDS could tell it changed the line too.
+          PrawnSwitch.taken << "ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"
+        end
+        return false
+      end
+
+      super
+    end
+  end)
+end
+
 # ORACLE_NAME_SOFT_MASK_ON_EACH_PAGE: like Gamba, a soft mask is named in the resources of each page or form that
 # draws it, not once per page count, which stays the same while a repeater draws on every page.
 if ENV["ORACLE_NAME_SOFT_MASK_ON_EACH_PAGE"]

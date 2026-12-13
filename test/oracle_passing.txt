@@ -273,4 +273,5 @@ table_without_cells
 character_spacing_wrapped_lines
 subset_tag_like_a_dynalab_font
 text_box_excess_keeps_soft_hyphens
+kerned_word_broken_between_letters
 svg_mask_on_every_page
