@@ -324,10 +324,30 @@ module Gamba
       end
       # An empty table cell goes too, so a source that loses anything loses its PDF/UA claim.
       @pruned ||= kept.size < kids.size
-      REPLACEMENT_TEXT_KEYS.each { data.delete(_1) } if lost
+      if lost
+        REPLACEMENT_TEXT_KEYS.each { data.delete(_1) }
+        data[:A] = without_summary(data[:A]) if data.key?(:A)
+      end
       data.delete(:Pg) if data[:Pg].nil?
       data[:K] = kept
       [!kept.empty?, lost]
+    end
+
+    # An element's attributes, a dictionary or an array of them and their revision numbers, without the summary of a
+    # table (ISO 32000-1 table 349), which tells of all its rows. Copied rather than changed: the copier writes
+    # attributes the same as another element's once, for both. An array is looked into one level only: it lists
+    # dictionaries, never arrays, and one listing itself would loop.
+    def without_summary(attributes)
+      value = value_of(attributes)
+      return dictionary_without_summary(attributes) unless value.is_a?(Array)
+
+      trimmed = value.map { dictionary_without_summary(_1) }
+      (trimmed.zip(value).all? { _1.equal?(_2) }) ? attributes : trimmed
+    end
+
+    def dictionary_without_summary(attributes)
+      value = value_of(attributes)
+      (value.is_a?(Hash) && value.key?(:Summary)) ? value.except(:Summary) : attributes
     end
 
     # An element's kid as prune_structure answers for an element: whether it stays, and whether content of a page left
@@ -746,22 +766,19 @@ module Gamba
     # action, a structure element or a popup of what is kept that names one leads nowhere, instead of writing it. A
     # field with no widget on any page sits on none left out, and one a widget kept names as its parent, or its
     # parent's, stays. What a page lists among its annotations that is none, without a rectangle, is not left out. A
-    # source leaving no annotation out leaves its actions as they are.
+    # source leaving no annotation out leaves its actions as they are. Telling what is an annotation parses it: one is
+    # enough to know actions are walked, and the copier tells the others only when a link reaches them.
     def leave_out_annotations(selected, all_pages)
       kept = annotation_numbers(selected)
-      left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) || !annotation?(@reader.object(number)) }
-      @leaving_out = !left.empty?
+      left = annotation_numbers(all_pages).reject { |number, _| kept.key?(number) }
+      @leaving_out = left.any? { |number, _| Copier.annotation?(@reader.object(number)) }
       return unless @leaving_out
 
-      left.each_key { @copier.leave_out(_1) }
+      left.each_key { @copier.leave_out_annotation(_1) }
       keep_widgets_parents(kept)
       form = @reader.resolve(@reader.catalog[:AcroForm])
       visited = {}
       listed(form[:Fields]).each { leave_out_unless_kept(_1, kept, left, 0, visited) } if form.is_a?(Hash)
-    end
-
-    def annotation?(object)
-      object.is_a?(Hash) && object.key?(:Rect)
     end
 
     # The fields above the widgets kept, added to them: a field stays when one of its widgets does, whether or not
@@ -815,7 +832,7 @@ module Gamba
 
       answers = listed(field[:Kids]).map { leave_out_unless_kept(_1, kept, left, depth + 1, visited) }
       answers.compact!
-      found = answers.any? || kept.key?(reference.number) || (answers.empty? && !left.key?(reference.number))
+      found = answers.any? || kept.key?(reference.number) || (answers.empty? && !(left.key?(reference.number) && Copier.annotation?(field)))
       @copier.leave_out(reference.number) unless found
       visited[reference.number] = found
     end
@@ -892,9 +909,10 @@ module Gamba
 
     # An action as acting_on_fields_kept leaves it, followed by its chain: the actions that take its place when it goes,
     # none when nothing of it is left. Each action of the source is answered and walked once, however many actions
-    # chain to it. A chain looping back to an action while it is walked is cut there, so that what takes the place of
-    # one that goes is never copied from a chain not walked yet. The walk keeps its own stack, so that a chain of any
-    # length is walked whole. Only a source leaving annotations out walks them.
+    # chain to it. A chain looping back to an action while it is walked keeps that link when both actions stay, and is
+    # cut there when either goes, so that what takes the place of one that goes is never copied from a chain not walked
+    # yet. The walk keeps its own stack, so that a chain of any length is walked whole. Only a source leaving
+    # annotations out walks them.
     def actions_kept(action)
       dictionary = value_of(action)
       return [action] unless dictionary.is_a?(Hash)
@@ -911,7 +929,7 @@ module Gamba
           frame[3] += 1
           walked = value_of(following)
           if @actions_walked.key?(walked)
-            frame[4].concat(@actions_walked[walked] || [])
+            frame[4].concat(@actions_walked[walked] || looping_back(following, walked, frame[1]))
           else
             @actions_walked[walked] = nil
             stack << [following, walked, chained_actions(walked), 0, []]
@@ -923,6 +941,13 @@ module Gamba
         end
       end
       @actions_walked[dictionary]
+    end
+
+    # A link back to an action still walked, from an action whose chain is walked: kept when both stay. Only a reference
+    # can loop back.
+    def looping_back(following, walked, dictionary)
+      kept = following.is_a?(PDF::Core::Reference) && action_kept?(walked) && action_kept?(dictionary)
+      kept ? [following] : []
     end
 
     # An action once its chain is walked, its /Next left with what of it is kept: itself, or what takes its place.

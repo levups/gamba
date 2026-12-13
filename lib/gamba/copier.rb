@@ -8,6 +8,10 @@ module Gamba
     # instead of overflowing the stack on a file that links its objects into a list as long as it likes.
     MAX_DESCRIBED_DEPTH = 32
 
+    def self.annotation?(object)
+      object.is_a?(Hash) && object.key?(:Rect)
+    end
+
     # shared and identifiers carry what was written from earlier files, so that a font they all use is written once.
     def initialize(reader, shared: {}, identifiers: {}, &reference)
       @reader = reader
@@ -34,11 +38,17 @@ module Gamba
       @left_out[number] = true
     end
 
+    # An object to leave out as #leave_out does if it is an annotation, told only once a link reaches it: telling
+    # parses it, which the annotations of the pages left out, most of a split, never need.
+    def leave_out_annotation(number)
+      (@left_out ||= {})[number] ||= :annotation
+    end
+
     # The value with each reference to the source replaced by one to its copy, written by #finish.
     def copy(value)
       case value
       when PDF::Core::Reader::Ref
-        if @left_out&.key?(value.number) && @copies[value.number].nil?
+        if @left_out && @copies[value.number].nil? && left_out?(value.number)
           @led_nowhere = true
           return nil
         end
@@ -76,6 +86,13 @@ module Gamba
 
     private
 
+    def left_out?(number)
+      state = @left_out[number]
+      return state unless state == :annotation
+
+      @left_out[number] = Copier.annotation?(@reader.object(number))
+    end
+
     # The keys or indices linking to an object left out are noted only for a dictionary or an array that had one, as
     # rare as pages left out.
     def copy_container(value)
@@ -106,7 +123,7 @@ module Gamba
         key = if value.is_a?(PDF::Core::Reader::Stream)
           description = describe(value.dictionary.except(:Length))
           [description, value.data] if description
-        elsif !(value.is_a?(Hash) && value.key?(:Rect))
+        elsif !Copier.annotation?(value)
           describe(value)
         end
       ensure
