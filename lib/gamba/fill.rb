@@ -115,6 +115,10 @@ module Gamba
         text_field_appearance(value, width, height, size, multiline:, cells:, font: @font)
       end
 
+      def signature(signing, box)
+        signature_appearance(signing, box)
+      end
+
       # A list box shows every option the file gives: a character of another option that the font, Helvetica or
       # font:, cannot draw shows as "?", and only the value set, the caller's own, raises.
       def list(options, value, width, height, size)

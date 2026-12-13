@@ -467,6 +467,22 @@ if ENV["ORACLE_KERNED_WRAP_BY_CHAR"]
   end)
 end
 
+# ORACLE_NAME_SOFT_MASK_ON_EACH_PAGE: like Gamba, a soft mask is named in the resources of each page or form that
+# draws it, not once per page count, which stays the same while a repeater draws on every page.
+if ENV["ORACLE_NAME_SOFT_MASK_ON_EACH_PAGE"]
+  Prawn::Document.prepend(Module.new do
+    private
+
+    def soft_mask_registry
+      registries = @oracle_soft_mask_registries ||= {}
+      registries[state.page.dictionary.identifier] ||= Hash.new do |_registry, key|
+        PrawnSwitch.taken << "ORACLE_NAME_SOFT_MASK_ON_EACH_PAGE" if registries.each_value.any? { _1.key?(key) }
+        nil
+      end
+    end
+  end)
+end
+
 CACHE_DIRECTORY = File.expand_path("../../corpus/cache", __dir__)
 MANUAL_DIRECTORY = File.join(CACHE_DIRECTORY, "prawn/manual/")
 
