@@ -94,7 +94,6 @@ module Gamba
             serialize_into(buffer, entry, in_content_stream)
           end
           buffer << ">>"
-        when Reference then buffer << value.identifier.to_s << " 0 R"
         else buffer << serialize(value, in_content_stream)
         end
       end
