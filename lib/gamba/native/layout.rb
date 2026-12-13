@@ -731,8 +731,8 @@ module Gamba
         end
         line_pitch = @line_height ? {leading: line_height_leading(prawn, size)} : {}
         sized = size ? {size:} : {}
-        Prawn::Text::Formatted::Box.new(fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang), **@text_options,
-          **line_pitch, **sized, **shrink_options}).extend(AutomaticFallback)
+        AutomaticFallback.box(Prawn::Text::Formatted::Box, fragments, {document: prawn, at:, width:, height:, hyphenate: hyphenation_language(prawn, @hyphenate, default_lang: @default_lang),
+          **@text_options, **line_pitch, **sized, **shrink_options})
       end
 
       # With overflow: :shrink_to_line, the size at which none of its lines wraps at this width, half a point at a

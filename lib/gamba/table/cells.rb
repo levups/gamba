@@ -53,7 +53,6 @@ module Gamba
         end
 
         def []=(row, column, cell)
-          cell.extend(Cell::InTable)
           cell.row = row
           cell.column = column
           if @indexed

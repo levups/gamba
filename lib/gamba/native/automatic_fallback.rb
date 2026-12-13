@@ -4,8 +4,8 @@ module Gamba
   module Layout
     # How Gamba's own API draws a character its text's font lacks: in the first of the document's fallback fonts,
     # then of Gamba.last_resort_font, that has it, in the text's face when that font has it too. A character none
-    # of them has raises, naming it. Prawn's text boxes take it on by extending this module, which Prawn's API
-    # never does: there, a character the font lacks draws as an empty box, as in Prawn.
+    # of them has raises, naming it. Gamba's own API draws in the boxes of AutomaticFallback.box, which Prawn's
+    # API never does: there, a character the font lacks draws as an empty box, as in Prawn.
     module AutomaticFallback
       # Laid out by the text box itself: controls, and the break opportunities a Unicode font strips or hyphenates.
       LAID_OUT = /[\p{Cc}\u200B\u00AD]/
@@ -22,6 +22,15 @@ module Gamba
       LAST_RESORT_FAMILY = "Gamba.last_resort_font"
       DROPPED = :dropped
       OWN = :own
+
+      # A box of Prawn's box_class that draws this way, of a subclass built once: extending each box would give it a
+      # class of its own, which YJIT compiles again and again. With extensions registered on box_class, the box
+      # still extends this module, which keeps its place before them.
+      def self.box(box_class, text, options)
+        return box_class.new(text, options).extend(self) unless box_class.extensions.empty?
+
+        BOX_CLASSES.fetch(box_class).new(text, options)
+      end
 
       def self.covers?(font, text)
         font.glyphs_present?(text) || (font.unicode? && font.glyphs_present?(text.gsub(LAID_OUT, "")))
@@ -81,10 +90,10 @@ module Gamba
             [{text:}]
           end
         options = text_options.except(:inline_format)
-        arranger = Prawn::Text::Formatted::Arranger.new(pdf, options).extend(Arranger)
+        arranger = Arranger.new(pdf, options)
         width = nil
         pdf.font_size(options[:size] || pdf.font_size) do
-          arranger.consumed = Prawn::Text::Formatted::Box.new(formatted_text, options.merge(document: pdf)).extend(self).send(:normalize_encoding)
+          arranger.consumed = box(Prawn::Text::Formatted::Box, formatted_text, options.merge(document: pdf)).send(:normalize_encoding)
           arranger.finalize_line
           width = arranger.line_width
         end
@@ -93,7 +102,7 @@ module Gamba
 
       # Prawn's arranger refuses to switch fonts in a text whose font has no family (a file, a single standard
       # face): a run of another font is drawn in that font all the same.
-      module Arranger
+      class Arranger < Prawn::Text::Formatted::Arranger
         def apply_font_settings(fragment = nil, &block)
           AutomaticFallback.with_last_resort(@document) do
             state = fragment ? fragment.format_state : current_format_state
@@ -112,7 +121,7 @@ module Gamba
       private
 
       def normalize_encoding
-        @arranger.extend(Arranger)
+        @arranger = Arranger.new(@document, kerning: @options[:kerning]) unless @arranger.is_a?(Arranger)
         AutomaticFallback.with_last_resort(@document) { super }
       end
 
@@ -250,6 +259,20 @@ module Gamba
       def fallback_families
         @fallback_families ||= Gamba.last_resort_font ? [*@fallback_fonts, LAST_RESORT_FAMILY] : @fallback_fonts
       end
+
+      class FormattedBox < Prawn::Text::Formatted::Box
+        include AutomaticFallback
+
+        def self.extensions = superclass.extensions
+      end
+
+      class TextBox < Prawn::Text::Box
+        include AutomaticFallback
+
+        def self.extensions = superclass.extensions
+      end
+
+      BOX_CLASSES = {Prawn::Text::Formatted::Box => FormattedBox, Prawn::Text::Box => TextBox}.freeze
     end
   end
 end

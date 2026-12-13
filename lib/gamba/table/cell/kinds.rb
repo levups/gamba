@@ -123,9 +123,9 @@ module Gamba
             if inline_format
               options = drawn_text_options.except(:inline_format).merge(extra_options).merge(document: @pdf)
               array = @pdf.text_formatter.format(@content, *(inline_format.is_a?(Array) ? inline_format : []))
-              automatic_fallback(Prawn::Text::Formatted::Box.new(array, options))
+              new_text_box(Prawn::Text::Formatted::Box, array, options)
             else
-              automatic_fallback(Prawn::Text::Box.new(@content, drawn_text_options.merge(extra_options).merge(document: @pdf)))
+              new_text_box(Prawn::Text::Box, @content, drawn_text_options.merge(extra_options).merge(document: @pdf))
             end
           end
 
@@ -133,10 +133,6 @@ module Gamba
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
             with_font { @pdf.width_of(text, drawn_text_options) }
-          end
-
-          def automatic_fallback(box)
-            @automatic_fallback ? box.extend(Gamba::Layout::AutomaticFallback) : box
           end
 
           def fallback_content_width
@@ -149,6 +145,10 @@ module Gamba
           end
 
           private
+
+          def new_text_box(box_class, text, options)
+            @automatic_fallback ? Gamba::Layout::AutomaticFallback.box(box_class, text, options) : box_class.new(text, options)
+          end
 
           # A font of one face, given by its file or by a standard face's name, its own or the document's, is its own
           # regular: asked by name, Prawn would look it up in a family it does not have.
