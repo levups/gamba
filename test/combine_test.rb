@@ -768,6 +768,92 @@ d) Tj"
     assert_equal 71, written.scan("/S /URI").size
   end
 
+  # Kept actions looping back to each other keep both links, whichever of them a link reaches first.
+  def test_kept_actions_looping_back_to_each_other_keep_both_links
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    source = Prawn::Document.new do
+      x = ref!(S: :URI, URI: literal.call("https://example.com/x"))
+      y = ref!(S: :URI, URI: literal.call("https://example.com/y"), Next: x)
+      x.data[:Next] = y
+      link_annotation([0, 0, 50, 50], A: x)
+      link_annotation([50, 0, 100, 50], A: y)
+      start_new_page
+      link_annotation([0, 0, 50, 50], A: {S: :URI, URI: literal.call("https://example.com/bob")})
+    end.render
+
+    objects = PdfObjects.new(Gamba.combine([{pdf: source, pages: [1]}]))
+    x, y = objects.value(objects.pages.first)["/Annots"].map { objects.value(_1)["/A"] }
+
+    assert_equal y, objects.value(x)["/Next"]
+    assert_equal x, objects.value(y)["/Next"]
+  end
+
+  # Telling what a page left out lists is an annotation parses it: only the first, and those a link reaches, are told.
+  def test_the_annotations_of_a_page_left_out_are_not_read_unless_reached
+    points = "0 " * 200_000
+    heavy = (10..49).to_h { [_1, "<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] /QuadPoints [#{points}] >>"] }
+    source = classic_pdf({
+      2 => "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+      6 => PAGE.delete_suffix(" >>") + " /Annots [7 0 R #{heavy.keys.map { "#{_1} 0 R" }.join(" ")}] >>",
+      7 => "<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] >>",
+      **heavy
+    })
+
+    assert_equal 1, Gamba.page_count(Timeout.timeout(2) { Gamba.combine([{pdf: source, pages: [1]}]) })
+  end
+
+  # A table losing rows on pages left out loses its summary too, whether its attributes are one dictionary or a list;
+  # a table kept whole keeps the same attributes as a table that lost rows.
+  def test_a_table_losing_rows_loses_its_summary
+    literal = ->(text) { PDF::Core::LiteralString.new(text) }
+    tagged = Prawn::Document.new do
+      kept = state.page.dictionary
+      start_new_page
+      left_out = state.page.dictionary
+      root = ref!(Type: :StructTreeRoot)
+      table = lambda do |attributes, *rows|
+        ref!(Type: :StructElem, S: :Table, P: root, A: attributes).tap do |element|
+          element.data[:K] = rows.map { |page, mcid| ref!(Type: :StructElem, S: :TR, P: element, Pg: page, K: mcid) }
+        end
+      end
+      summary = ->(text) { ref!(O: :Table, Summary: literal.call(text)) }
+      root.data[:K] = [
+        table.call({O: :Table, Summary: literal.call("bob inline summary")}, [kept, 0], [left_out, 0]),
+        table.call([{O: :Layout, Placement: :Block}, 0, summary.call("bob listed summary")], [kept, 1], [left_out, 1]),
+        table.call(summary.call("shared summary"), [kept, 2], [left_out, 2]),
+        table.call(summary.call("shared summary"), [kept, 3])
+      ]
+      @root.data.update(StructTreeRoot: root, MarkInfo: {Marked: true})
+    end.render
+
+    combined = Gamba.combine([{pdf: tagged, pages: [1]}])
+    written = qpdf(combined, %w[--qdf --object-streams=disable --preserve-unreferenced])
+    objects = PdfObjects.new(combined)
+    summaries = objects.of_type("/StructElem").select { _1["/S"] == "/Table" }.map do |table|
+      attributes = objects.value(table["/A"])
+      (attributes.is_a?(Array) ? attributes : [attributes]).filter_map { objects.value(_1)["/Summary"] if objects.value(_1).is_a?(Hash) }
+    end
+
+    assert_equal [[], [], [], ["u:shared summary"]], summaries
+    ["bob inline summary", "bob listed summary"].each { refute_includes written, _1 }
+  end
+
+  # Attributes listing themselves, as a damaged file may, are looked into once.
+  def test_a_table_losing_rows_with_attributes_listing_themselves_is_combined
+    source = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R /MarkInfo << /Marked true >> >>",
+      2 => "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+      6 => PAGE,
+      8 => "<< /Type /StructTreeRoot /K [9 0 R] >>",
+      9 => "<< /Type /StructElem /S /Table /P 8 0 R /A 12 0 R /K [10 0 R 11 0 R] >>",
+      10 => "<< /Type /StructElem /S /TR /P 9 0 R /Pg 3 0 R /K 0 >>",
+      11 => "<< /Type /StructElem /S /TR /P 9 0 R /Pg 6 0 R /K 0 >>",
+      12 => "[12 0 R]"
+    })
+
+    assert_equal 1, Gamba.page_count(Gamba.combine([{pdf: source, pages: [1]}]))
+  end
+
   # What a page left out lists among its annotations that is no annotation is not left out: the page kept that uses
   # it keeps it.
   def test_what_a_page_left_out_lists_as_annotation_but_is_none_stays
