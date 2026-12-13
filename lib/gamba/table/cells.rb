@@ -43,7 +43,13 @@ module Gamba
           return nil if empty?
 
           index_cells unless @indexed
-          @cell_by_column_by_row[@first_row + row]&.[](@first_column + column)
+          row_cells = @rows[@first_row + row] || []
+          column_cells = @columns[@first_column + column] || []
+          if row_cells.length < column_cells.length
+            row_cells.find { _1.column == @first_column + column }
+          else
+            column_cells.find { _1.row == @first_row + row }
+          end
         end
 
         def []=(row, column, cell)
@@ -53,7 +59,6 @@ module Gamba
           if @indexed
             (@rows[row] ||= []) << cell
             (@columns[column] ||= []) << cell
-            (@cell_by_column_by_row[row] ||= {})[column] ||= cell
             @first_row = row if !@first_row || row < @first_row
             @first_column = column if !@first_column || column < @first_column
             @row_count = @rows.size
@@ -102,11 +107,9 @@ module Gamba
         def index_cells
           @rows = {}
           @columns = {}
-          @cell_by_column_by_row = {}
           each do |cell|
             (@rows[cell.row] ||= []) << cell
             (@columns[cell.column] ||= []) << cell
-            (@cell_by_column_by_row[cell.row] ||= {})[cell.column] ||= cell
           end
           @first_row = @rows.keys.min
           @first_column = @columns.keys.min
