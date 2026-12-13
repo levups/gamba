@@ -11,6 +11,7 @@ module Gamba
     JOINED = '\p{L}\p{M}\p{N}@/\\\\_\u00AD'
     # Words seen, kept so a paragraph wrapped again costs no lookups; emptied past this many, which bounds memory.
     MAX_CACHED_WORDS = 50_000
+    NO_BREAKS = [].freeze
     LOAD_LOCK = Mutex.new
 
     @by_language = {}
@@ -69,10 +70,11 @@ module Gamba
 
     # The indices of the characters a word may break before.
     def breaks(word)
-      return [] if word.length < @left_minimum + @right_minimum
+      return NO_BREAKS if word.length < @left_minimum + @right_minimum
 
-      key = word.downcase.tr("’", "'")
-      return [] unless key.length == word.length
+      key = word.downcase
+      key = key.tr("’", "'") if key.include?("’")
+      return NO_BREAKS unless key.length == word.length
 
       @breaks_by_word.replace(@exceptions) if @breaks_by_word.size > MAX_CACHED_WORDS
       @breaks_by_word[key] ||= liang_breaks(key).freeze

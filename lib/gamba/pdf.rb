@@ -18,6 +18,7 @@ module Gamba
 
       DELIMITER_OR_IRREGULAR_BYTES = ((0..32).to_a + [35, 37, 40, 41, 47, 60, 62, 91, 93, 123, 125] + (127..255).to_a).freeze
       LITERAL_STRING_ESCAPES = {"(" => "\\(", ")" => "\\)", "\\" => "\\\\", "\r" => "\\r"}.freeze
+      LITERAL_STRING_ESCAPED = /[\\\r()]/
       REGULAR_NAME = %r{\A[!-~&&[^#%()<>\[\]{}/]]*\z}
       # Dictionary keys read from other files are symbols too: past a size no document of ours reaches, stop caching.
       NAME_CACHE_LIMIT = 10_000
@@ -64,7 +65,7 @@ module Gamba
         # Names read from other files are escaped every time: caching them would keep every font subset name forever.
         when Name then escape_name(value.value)
         when Real then value.source
-        when LiteralString then "(#{value.gsub(/[\\\r()]/, LITERAL_STRING_ESCAPES)})"
+        when LiteralString then literal_string(value)
         when ByteString then "<#{value.unpack1("H*")}>"
         when Time then "(#{date(value)})"
         when String then "<#{(in_content_stream ? value : utf16be(value)).unpack1("H*")}>"
@@ -97,6 +98,10 @@ module Gamba
 
       def utf16be(string)
         "\xFE\xFF".b + string.encode(::Encoding::UTF_16BE).b
+      end
+
+      def literal_string(bytes)
+        "(#{bytes.match?(LITERAL_STRING_ESCAPED) ? bytes.gsub(LITERAL_STRING_ESCAPED, LITERAL_STRING_ESCAPES) : bytes})"
       end
     end
   end

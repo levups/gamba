@@ -48,15 +48,39 @@ module Gamba
       end
 
       # The same for single characters, by code point: the common case, where a character already given its code
-      # costs a single hash access, and its glyph is only looked up the first time.
-      def encode_codepoints(codepoints, glyph_by_code)
+      # costs a single hash access, and its glyph is only looked up the first time. With kerning, the block scales
+      # each offset between two glyphs, which joins the bytes of a part into an array: [subset index, [bytes,
+      # offset, bytes, …]], the bytes after an offset joining the part before it when they share its subset.
+      def encode_codepoints(codepoints, glyph_by_code, kerning_by_glyph_key = nil)
         parts = []
+        bytes = nil
+        previous_glyph = nil
         codepoints.each do |codepoint|
-          if codepoint == SPACE && !parts.empty?
-            parts.last[1] << SPACE
+          if kerning_by_glyph_key
+            glyph = glyph_by_code[codepoint]
+            if previous_glyph && (offset = kerning_by_glyph_key[(previous_glyph << 16) | glyph])
+              last = parts.last
+              last[1] = [last[1]] unless last[1].is_a?(Array)
+              last[1] << yield(offset)
+              bytes = nil
+            end
+            previous_glyph = glyph
+          end
+          if codepoint == SPACE && bytes
+            bytes << SPACE
+            next
+          end
+
+          index, code = @location_by_cluster[codepoint] ||= code_for([glyph_by_code[codepoint], codepoint])
+          last = parts.last
+          if bytes && last[0] == index
+            bytes << code
+          elsif last && last[0] == index
+            bytes = code.chr(::Encoding::BINARY)
+            last[1] << bytes
           else
-            index, code = @location_by_cluster[codepoint] ||= code_for([glyph_by_code[codepoint], codepoint])
-            append(parts, index, code)
+            bytes = code.chr(::Encoding::BINARY)
+            parts << [index, bytes]
           end
         end
         parts

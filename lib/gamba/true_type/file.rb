@@ -191,8 +191,9 @@ module Gamba
       def default_advance_widths
         @default_advance_widths ||= begin
           metric_count = horizontal_header[3]
-          raise Error, "Malformed font: no horizontal metrics" unless metric_count.between?(1, table("hmtx").bytesize / 4)
-          widths = table("hmtx").unpack("n*").each_slice(2).first(metric_count).map!(&:first)
+          hmtx = table("hmtx")
+          raise Error, "Malformed font: no horizontal metrics" unless metric_count.between?(1, hmtx.bytesize / 4)
+          widths = Array.new(metric_count) { |index| (hmtx.getbyte(index * 4) << 8) | hmtx.getbyte((index * 4) + 1) }
           widths + ([widths.last] * (glyph_count - metric_count))
         end
       end
@@ -212,6 +213,25 @@ module Gamba
       # Kerning between two glyphs, in font units, or nil.
       def kerning_offset(left, right)
         kerning_by_glyph_key[(left << 16) | right]
+      end
+
+      # The first kerning subtable's values, keyed by `left << 16 | right` like its records.
+      def kerning_by_glyph_key
+        @kerning_by_glyph_key ||= begin
+          kern = table("kern")
+          subtable = nil
+          if kern
+            version = kern.unpack1("n")
+            if version == 1
+              length, coverage = kern.unpack("@8 N n")
+              subtable = kern.byteslice(16, length - 8) if (coverage & 0xFF).zero?
+            elsif kern.unpack1("@2 n").positive?
+              coverage = kern.unpack1("@8 n")
+              subtable = kern.byteslice(10..) if (coverage >> 8).zero?
+            end
+          end
+          subtable ? format0_kerning_by_glyph_key(subtable) : {}
+        end
       end
 
       def glyph_data(glyph)
@@ -363,25 +383,6 @@ module Gamba
           else
             table("loca").unpack("N#{glyph_count + 1}")
           end
-      end
-
-      # The first kerning subtable's values, keyed by `left << 16 | right` like its records.
-      def kerning_by_glyph_key
-        @kerning_by_glyph_key ||= begin
-          kern = table("kern")
-          subtable = nil
-          if kern
-            version = kern.unpack1("n")
-            if version == 1
-              length, coverage = kern.unpack("@8 N n")
-              subtable = kern.byteslice(16, length - 8) if (coverage & 0xFF).zero?
-            elsif kern.unpack1("@2 n").positive?
-              coverage = kern.unpack1("@8 n")
-              subtable = kern.byteslice(10..) if (coverage >> 8).zero?
-            end
-          end
-          subtable ? format0_kerning_by_glyph_key(subtable) : {}
-        end
       end
 
       # A format 0 record is a uint32 glyph pair key then an int16 value: `N s>` reads both as they are stored.

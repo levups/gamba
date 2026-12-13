@@ -15,7 +15,7 @@ module Gamba
           def wrap(array)
             initialize_wrap(array)
             loop do
-              @line_wrap.wrap_line(document: @document, kerning: @kerning, width: available_width, arranger: @arranger,
+              @line_wrap.fill_line(document: @document, kerning: @kerning, width: available_width, arranger: @arranger,
                 disable_wrap_by_char: @disable_wrap_by_char, hyphenated: !@hyphenation.nil?, direction: @direction)
               break unless enough_height_for_this_line?
 
@@ -46,22 +46,22 @@ module Gamba
               printed_fragments << fragment.text
               fragments_this_line << fragment
             end
-            @arranger.fragments.replace([])
+            @arranger.fragments.clear
 
             accumulated_width = 0
-            drawn_fragments = []
+            drawn_fragments = [] if @laid_out_lines
             word_break = @document.tagged? && line_ends_between_words?(fragments_this_line.last, newline)
             fragments_this_line.reverse! if @direction == :rtl
             fragments_this_line.last.word_break_after = true if word_break
+            line_width = @line_wrap.width
             fragments_this_line.each do |fragment|
               fragment.default_direction = @direction
-              drawn_fragment = [fragment, accumulated_width, @line_wrap.width, word_spacing]
-              format_and_draw_fragment(*drawn_fragment)
-              drawn_fragments << drawn_fragment if @laid_out_lines
+              format_and_draw_fragment(fragment, accumulated_width, line_width, word_spacing)
+              drawn_fragments << [fragment, accumulated_width, line_width, word_spacing] if drawn_fragments
               accumulated_width += fragment.width
             end
             @laid_out_lines << [@baseline_y, drawn_fragments, @descender, @line_wrap.wrapped_width] if @laid_out_lines
-            @printed_lines << printed_fragments.map { _1.dup.force_encoding(::Encoding::UTF_8) }.join
+            @printed_lines << printed_fragments.map { (_1.encoding == ::Encoding::UTF_8) ? _1 : _1.dup.force_encoding(::Encoding::UTF_8) }.join
           end
 
           NEXT_LINE_AFTER_A_WORD_BREAK = /\A[ \t\n]/

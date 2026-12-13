@@ -31,7 +31,7 @@ module Gamba
             @document = document
             @fragments = []
             @unconsumed = []
-            @kerning = options[:kerning]
+            @width_options = {kerning: options[:kerning]}
           end
 
           def space_count
@@ -64,9 +64,9 @@ module Gamba
               fragment = Fragment.new(hash[:text], hash.except(:text), @document)
               @fragments << fragment
               measure(fragment)
-              @max_line_height = [@max_line_height, fragment.line_height].compact.max
-              @max_descender = [@max_descender, fragment.descender].compact.max
-              @max_ascender = [@max_ascender, fragment.ascender].compact.max
+              @max_line_height = larger(@max_line_height, fragment.line_height)
+              @max_descender = larger(@max_descender, fragment.descender)
+              @max_ascender = larger(@max_ascender, fragment.ascender)
             end
           end
 
@@ -97,7 +97,7 @@ module Gamba
             next_unconsumed_hash = @unconsumed.shift
             return unless next_unconsumed_hash
 
-            @consumed << next_unconsumed_hash.dup
+            @consumed << next_unconsumed_hash
             @current_format_state = next_unconsumed_hash.except(:text)
             next_unconsumed_hash[:text]
           end
@@ -123,7 +123,7 @@ module Gamba
               font = fragment.font
               size = fragment.size
               character_spacing = fragment.character_spacing
-              styles = fragment.styles
+              styles = fragment.format_state[:styles]
             else
               font = current_format_state[:font]
               size = current_format_state[:size]
@@ -173,6 +173,8 @@ module Gamba
           end
 
           def font_style(styles)
+            return :normal unless styles
+
             styles = Array(styles)
             bold = styles.include?(:bold)
             italic = styles.include?(:italic)
@@ -184,6 +186,11 @@ module Gamba
           end
 
           private
+
+          # The first of two equal values, as Array#max keeps it; nil only when both are.
+          def larger(current, candidate)
+            (candidate && (current.nil? || candidate > current)) ? candidate : current
+          end
 
           def load_previous_format_state
             @current_format_state = @consumed.empty? ? {} : @consumed.last.except(:text)
@@ -207,7 +214,7 @@ module Gamba
 
           def measure(fragment)
             apply_font_settings(fragment) do
-              fragment.width = @document.width_of(fragment.text, kerning: @kerning)
+              fragment.width = @document.width_of(fragment.text, @width_options)
               fragment.line_height = @document.font.height
               fragment.descender = @document.font.descender
               fragment.ascender = @document.font.ascender

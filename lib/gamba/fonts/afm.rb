@@ -66,8 +66,15 @@ module Gamba
           scale = (options[:size] || size) / 1000.0
           return unscaled_width_of(string) * scale unless options[:kerning]
 
-          strings, offsets = kern(string).partition { _1.is_a?(String) }
-          (unscaled_width_of(strings.join) - offsets.sum) * scale
+          width = 0
+          last_byte = nil
+          string.each_byte do |byte|
+            offset = last_byte && @kerning_by_byte_pair[(last_byte << 8) | byte]
+            width += offset if offset
+            width += @width_by_byte[byte]
+            last_byte = byte
+          end
+          width * scale
         end
 
         def has_kerning_data?
@@ -88,6 +95,10 @@ module Gamba
 
         def to_utf8(text)
           text.encode(::Encoding::UTF_8)
+        end
+
+        def measured_string(string)
+          (string.encoding == ::Encoding::Windows_1252) ? string : normalize_encoding(string)
         end
 
         def character_count(string)
@@ -150,15 +161,15 @@ module Gamba
 
         # Runs of bytes, separated by the kerning offset between two of them, in thousandths of the font size.
         def kern(string)
-          runs = [String.new(encoding: ::Encoding::BINARY)]
+          runs = ["".b]
           last_byte = nil
           string.each_byte do |byte|
             offset = last_byte && @kerning_by_byte_pair[(last_byte << 8) | byte]
-            runs << -offset << String.new(encoding: ::Encoding::BINARY) if offset
+            runs << -offset << "".b if offset
             runs.last << byte
             last_byte = byte
           end
-          runs.map { |run| run.is_a?(String) ? run.force_encoding(::Encoding::Windows_1252) : run }
+          runs.map! { |run| run.is_a?(String) ? run.force_encoding(::Encoding::Windows_1252) : run }
         end
 
         def unscaled_width_of(string)

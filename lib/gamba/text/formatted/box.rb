@@ -166,7 +166,7 @@ module Gamba
           private
 
           def ink_fragment(fragment, x, y, word_spacing)
-            fragment.callback_objects.each { |callback| callback.render_behind(fragment) if callback.respond_to?(:render_behind) }
+            fragment.callback_objects.each { |callback| callback.render_behind(fragment) if callback.respond_to?(:render_behind) } if fragment.format_state[:callback]
             map_soft_hyphen(fragment) if @hyphenation
             @document.word_spacing(word_spacing) do
               if @draw_text_callback
@@ -361,9 +361,12 @@ module Gamba
           end
 
           def draw_fragment_overlays(fragment)
-            @document.stroke_line(fragment.underline_points) if fragment.styles.include?(:underline)
-            @document.stroke_line(fragment.strikethrough_points) if fragment.styles.include?(:strikethrough)
+            styles = fragment.format_state[:styles]
+            @document.stroke_line(fragment.underline_points) if styles&.include?(:underline)
+            @document.stroke_line(fragment.strikethrough_points) if styles&.include?(:strikethrough)
             draw_link_annotations(fragment)
+            return unless fragment.format_state[:callback]
+
             fragment.callback_objects.each { |callback| callback.render_in_front(fragment) if callback.respond_to?(:render_in_front) }
           end
 
