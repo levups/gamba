@@ -218,8 +218,8 @@ module Gamba
       def initialize(width: nil, grow: nil, keep_with_next: false, role: self.class::DEFAULT_ROLE, alt: nil, lang: nil)
         raise ArgumentError, "width and grow exclude each other: a box is as wide as told, or shares what is left" if width && grow
         raise ArgumentError, "width is :fit: only a text is as wide as its words, #{self.class::KIND} takes a width in points" if width == :fit && !is_a?(Text)
-        accepted = self.class::ROLES + (self.class::DEFAULT_ROLE ? [] : [nil])
-        raise ArgumentError, "role is #{role.inspect}#{Gamba::Suggestion.for(role, self.class::ROLES)}: #{self.class::KIND} takes #{self.class::ROLES.map(&:inspect).join(", ")}" unless accepted.include?(role)
+        accepted = self.class::ROLES.include?(role) || (role.nil? && !self.class::DEFAULT_ROLE)
+        raise ArgumentError, "role is #{role.inspect}#{Gamba::Suggestion.for(role, self.class::ROLES)}: #{self.class::KIND} takes #{self.class::ROLES.map(&:inspect).join(", ")}" unless accepted
         raise ArgumentError, "alt is the alternative text of a figure: give it with role: :figure, not #{role.inspect}" if alt && role != :figure
         alt = Gamba::Tagging.text(alt)
         raise ArgumentError, "alt is #{alt.inspect}: give the text a reader hears in place of the figure" if alt && !Gamba::Tagging.visible_text?(alt)
@@ -412,6 +412,7 @@ module Gamba
       WRAPS = %i[balance].freeze
       # The share of the room a narrower layout leaves that goes to its left, by alignment.
       ALIGNED_SHARES = {left: 0, center: 0.5, right: 1, justify: 0}.freeze
+      ORIGIN = [0, 0].freeze
       # Halvings of the width a balanced text is wrapped at: closer than a thousandth of the box.
       BALANCE_STEPS = 10
       # The face of a span's Prawn styles.
@@ -463,7 +464,7 @@ module Gamba
         return super unless fit?
 
         @natural_width ||= with_font(@prawn) do
-          box = box(@prawn, @fragments, [0, 0], MEASURING_HEIGHT_POINTS, MEASURING_HEIGHT_POINTS)
+          box = box(@prawn, @fragments, ORIGIN, MEASURING_HEIGHT_POINTS, MEASURING_HEIGHT_POINTS)
           located { box.render(dry_run: true, keep_layout: true) }
           box.line_widths.max
         end
@@ -534,7 +535,7 @@ module Gamba
             # Measured already, by a box kept with this one: its lines serve again. The rest of a paragraph is
             # measured anew, as it will be drawn: its widows, orphans and fit on the page come from its own lines,
             # not from those it took before the break.
-            probe = fragments.equal?(@fragments) ? measured_box(prawn, width) : laid_out(prawn, fragments, width)
+            probe = fragments.equal?(@fragments) ? measured_box(prawn, width) : rest_probe(prawn, fragments, width, cursor)
             height = height_for_this_page(probe, cursor)
             if height.zero?
               cursor.next_page
@@ -563,20 +564,18 @@ module Gamba
       # A page can start with this paragraph's first `orphans` lines, or with all of it when it is shorter. A trimmed
       # text does not break.
       def first_height(prawn, width, _page_height)
-        return height(prawn, width) if @trim
+        height = height(prawn, width)
+        return height if @trim
 
-        height(prawn, width)
         bottoms = @measured_box.line_bottoms
-        return height(prawn, width) if bottoms.size <= @orphans
-
-        bottoms[@orphans - 1]
+        (bottoms.size <= @orphans) ? height : bottoms[@orphans - 1]
       end
 
       private
 
       # A heading is bookmarked where its first line is drawn, under the last heading of a higher level.
       def bookmark(prawn, top)
-        @bookmarks&.add(HEADINGS.index(role) + 1, @fragments.sum("") { _1[:text] }.split.join(" "), top)
+        @bookmarks&.add(HEADINGS.index(role) + 1, @fragments.map { _1[:text] }.join.split.join(" "), top)
       end
 
       def check_line_height(line_height, text_options, overflow)
@@ -650,7 +649,7 @@ module Gamba
       # where Prawn would cut it.
       def shrunk_box(prawn, width, room)
         (@shrunk_box_by_room ||= {})[[width, room]] ||= with_font(prawn) do
-          box = box(prawn, @fragments, [0, 0], width, room, **@shrink_options)
+          box = box(prawn, @fragments, ORIGIN, width, room, **@shrink_options)
           begin
             located { box.render(dry_run: true) }
           rescue Prawn::Errors::CannotFit
@@ -667,9 +666,23 @@ module Gamba
 
       # The fragments wrapped at this width, with no height to stop them, their lines kept.
       def laid_out(prawn, fragments, width)
-        box = box(prawn, fragments, [0, 0], width, MEASURING_HEIGHT_POINTS)
+        box = box(prawn, fragments, ORIGIN, width, MEASURING_HEIGHT_POINTS)
         located { box.render(dry_run: true, keep_layout: true) }
         box
+      end
+
+      # The rest of a paragraph laid out no further than the page after this one: enough to place this page's lines
+      # and to count its widows, unless fewer than its widows would be left below them.
+      def rest_probe(prawn, fragments, width, cursor)
+        probe = box(prawn, fragments, ORIGIN, width, cursor.remaining + cursor.page_height + FIT_TOLERANCE_POINTS)
+        located { probe.render(dry_run: true, keep_layout: true) }
+        return probe if probe.everything_printed?
+
+        bottoms = probe.line_bottoms
+        fitting = bottoms.count { |bottom| bottom <= cursor.remaining + FIT_TOLERANCE_POINTS }
+        return probe if fitting.positive? && fitting < bottoms.size && bottoms.size - fitting >= @widows
+
+        laid_out(prawn, fragments, width)
       end
 
       # The height to give this page's box, 0 when the paragraph moves on to the next page: as many lines as fit,
@@ -740,17 +753,17 @@ module Gamba
       def line_size(prawn, width)
         return unless @line_min_size
 
-        (@line_size_by_width ||= {})[width] ||= begin
-          size = @text_options[:size] || prawn.font_size
-          step = Prawn::Text::Formatted::Box::SHRINK_STEP
-          size = [size - step, @line_min_size].max while size > @line_min_size && wraps?(prawn, width, size)
-          size
-        end
+        (@line_size_by_width ||= {})[width] ||= shrunk_to_line(prawn, width, @text_options[:size] || prawn.font_size)
       end
 
-      def wraps?(prawn, width, size)
-        line_count = ->(box_width) { laid_out_lines(prawn, @fragments, box_width, size) }
-        line_count.call(width) > line_count.call(MEASURING_HEIGHT_POINTS)
+      def shrunk_to_line(prawn, width, size)
+        return size if size <= @line_min_size
+
+        step = Prawn::Text::Formatted::Box::SHRINK_STEP
+        # The lines its own breaks make: as many at a smaller size.
+        unwrapped_lines = laid_out_lines(prawn, @fragments, MEASURING_HEIGHT_POINTS, size)
+        size = [size - step, @line_min_size].max while size > @line_min_size && laid_out_lines(prawn, @fragments, width, size) > unwrapped_lines
+        size
       end
 
       # As CSS's text-wrap: balance, the narrowest width that wraps the text in no more lines than its box does, so
@@ -771,7 +784,7 @@ module Gamba
       end
 
       def laid_out_lines(prawn, fragments, width, size)
-        box = box(prawn, fragments, [0, 0], width, MEASURING_HEIGHT_POINTS, size:, balance: false)
+        box = box(prawn, fragments, ORIGIN, width, MEASURING_HEIGHT_POINTS, size:, balance: false)
         located { box.render(dry_run: true, keep_layout: true) }
         box.line_bottoms.size
       end
@@ -1878,14 +1891,16 @@ module Gamba
       # Children told their width take it, a text as wide as its words no more than the others leave it; the others
       # share what is left by their grow, 1 unless told.
       def child_widths(width)
-        room = inner_width(width) - (@gap * [@children.size - 1, 0].max)
-        told = @children.sum { |child| child.fit? ? 0 : child.width || 0 }
-        widths = @children.map { |child| child.fit? ? [child.width, room - told].min : child.width }
-        shared = room - widths.sum { _1 || 0 }
-        total_grow = @children.sum { |child| child.width ? 0 : child.grow || 1 }
-        raise Prawn::Errors::CannotFit, "a row's children are #{-shared.to_f.round(1)} pt wider than the row: their widths and gaps take #{(inner_width(width) - shared).to_f.round(1)} pt of its #{inner_width(width).to_f.round(1)} pt" if shared.negative?
+        (@child_widths_by_width ||= {})[width] ||= begin
+          room = inner_width(width) - (@gap * [@children.size - 1, 0].max)
+          told = @children.sum { |child| child.fit? ? 0 : child.width || 0 }
+          widths = @children.map { |child| child.fit? ? [child.width, room - told].min : child.width }
+          shared = room - widths.sum { _1 || 0 }
+          total_grow = @children.sum { |child| child.width ? 0 : child.grow || 1 }
+          raise Prawn::Errors::CannotFit, "a row's children are #{-shared.to_f.round(1)} pt wider than the row: their widths and gaps take #{(inner_width(width) - shared).to_f.round(1)} pt of its #{inner_width(width).to_f.round(1)} pt" if shared.negative?
 
-        widths.each_with_index.map { |child_width, index| child_width || (shared * (@children[index].grow || 1) / total_grow.to_f) }
+          widths.each_with_index.map { |child_width, index| child_width || (shared * (@children[index].grow || 1) / total_grow.to_f) }
+        end
       end
     end
 
@@ -2057,38 +2072,53 @@ module Gamba
           column_width = column_width(width)
           heights = @children.map { _1.height(prawn, column_width) }
           column_count = [@count, heights.size].min
-          spans = column_spans(heights)
-          cut_children(spans, tallest_columns(spans, heights.size, column_count), column_count)
+          sums = heights.each_with_object([0]) { |height, running| running << running.last + height }
+          growing = !@gap.negative? && heights.none?(&:negative?)
+          cut_children(sums, tallest_columns(sums, column_count, growing), column_count)
         end
       end
 
-      # spans[first][last]: how high the children from first to last, excluded, are in one column.
-      def column_spans(heights)
-        sums = heights.each_with_object([0]) { |height, running| running << running.last + height }
-        Array.new(heights.size + 1) do |first|
-          Array.new(heights.size + 1) { |last| (last > first) ? sums[last] - sums[first] + (@gap * (last - first - 1)) : 0 }
-        end
+      # How high the children from first to last, excluded, are in one column.
+      def span(sums, first, last)
+        sums[last] - sums[first] + (@gap * (last - first - 1))
+      end
+
+      # The tallest column of a cut whose first column holds the children from first to last, excluded.
+      def cut_height(sums, rest, first, last)
+        [span(sums, first, last), rest[last]].max
       end
 
       # tallest[columns][first]: the tallest column of the best cut of the children from first on into `columns`.
-      def tallest_columns(spans, child_count, column_count)
+      # When a column only grows as it takes more children, and the rest only shrinks, the best cut is where they
+      # cross.
+      def tallest_columns(sums, column_count, growing)
+        child_count = sums.size - 1
         # No column holds nothing but the empty rest.
         tallest = [Array.new(child_count + 1) { (_1 == child_count) ? 0 : Float::INFINITY }]
         (1..column_count).each do |columns|
+          rest = tallest.last
           tallest << (0..child_count).map do |first|
             lasts = (first + 1..child_count - columns + 1)
-            lasts.none? ? Float::INFINITY : lasts.map { |last| [spans[first][last], tallest[columns - 1][last]].max }.min
+            if lasts.none?
+              Float::INFINITY
+            elsif growing
+              crossing = lasts.bsearch { |last| span(sums, first, last) >= rest[last] } || lasts.end
+              crossed = cut_height(sums, rest, first, crossing)
+              (crossing > first + 1) ? [cut_height(sums, rest, first, crossing - 1), crossed].min : crossed
+            else
+              lasts.map { |last| cut_height(sums, rest, first, last) }.min
+            end
           end
         end
         tallest
       end
 
       # Column after column, the earliest cut that keeps the best tallest column.
-      def cut_children(spans, tallest, column_count)
+      def cut_children(sums, tallest, column_count)
         first = 0
         column_count.downto(1).map do |columns|
           best = tallest[columns][first]
-          last = (first + 1..@children.size - columns + 1).find { [spans[first][_1], tallest[columns - 1][_1]].max <= best }
+          last = (first + 1..@children.size - columns + 1).find { cut_height(sums, tallest[columns - 1], first, _1) <= best }
           @children[first...last].tap { first = last }
         end
       end
@@ -2147,12 +2177,15 @@ module Gamba
       FRAGMENT_STYLES = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       FONT_STYLES = %i[normal bold italic bold_italic].freeze
       DEFAULT_STYLE = :default
+      NO_ATTRIBUTES = {}.freeze
       ALIGNMENTS = %i[left center right justify].freeze
 
       def self.check_options(given, accepted)
-        unknown = given.keys - accepted
-        return if unknown.empty?
+        known = true
+        given.each_key { |key| known &&= accepted.include?(key) }
+        return if known
 
+        unknown = given.keys - accepted
         named = unknown.map { "#{_1.inspect}#{Gamba::Suggestion.for(_1, accepted)}" }.join(", ")
         raise ArgumentError, "unknown option#{"s" if unknown.size > 1} #{named}: accepted options are #{accepted.map(&:inspect).join(", ")}"
       end
@@ -2212,13 +2245,13 @@ module Gamba
 
       # The default style's font, size, colour and hyphenation, which a table's cells start from.
       def cell_defaults
-        defaults = @attributes_by_name.fetch(DEFAULT_STYLE, {})
+        defaults = @attributes_by_name.fetch(DEFAULT_STYLE, NO_ATTRIBUTES)
         check_style(DEFAULT_STYLE, defaults)
         defaults.slice(:font, :size, :color, :hyphenate)
       end
 
       def default_lang
-        @attributes_by_name.fetch(DEFAULT_STYLE, {})[:lang]
+        @attributes_by_name.fetch(DEFAULT_STYLE, NO_ATTRIBUTES)[:lang]
       end
 
       # Prawn's table places its cells' text by the document's current font size as well as the cell's: in a document
@@ -2238,17 +2271,19 @@ module Gamba
       # string, or an array of spans: strings, or hashes of a text and the attributes it changes.
       def text_arguments(content, style, attributes)
         self.class.check_options(attributes, TEXT_ATTRIBUTES)
-        check_style(DEFAULT_STYLE, @attributes_by_name.fetch(DEFAULT_STYLE, {}))
+        defaults = @attributes_by_name.fetch(DEFAULT_STYLE, NO_ATTRIBUTES)
+        check_style(DEFAULT_STYLE, defaults)
         style = nil if style == DEFAULT_STYLE
-        check_style(style, named(style)) if style
+        styled = named(style)
+        check_style(style, styled) if style
         self.class.check_cell(attributes)
-        lang_given = attributes.key?(:lang) || named(style).key?(:lang)
-        own_lang = attributes.fetch(:lang) { named(style)[:lang] }
-        attributes = merged_attributes(@attributes_by_name.fetch(DEFAULT_STYLE, {}), named(style), attributes)
+        lang_given = attributes.key?(:lang) || styled.key?(:lang)
+        own_lang = attributes.fetch(:lang) { styled[:lang] }
+        attributes = merged_attributes(defaults, styled, attributes)
         layout = attributes.slice(*LAYOUT_ATTRIBUTES)
         layout[:lang] = own_lang
-        layout[:default_lang] = default_lang unless lang_given
-        attributes = attributes.except(*LAYOUT_ATTRIBUTES)
+        layout[:default_lang] = defaults[:lang] unless lang_given
+        LAYOUT_ATTRIBUTES.each { attributes.delete(_1) }
         content = inline_spans(content) if attributes.delete(:inline_format)
         font = attributes.delete(:font)
         font_options = single_face?(font) ? {features: @default_font_features} : {}
@@ -2320,9 +2355,16 @@ module Gamba
 
       # The :default style's, then the named style's, then the call's. The line pitch, leading or line_height, is one:
       # the last of them to tell it wins, its other name dropped.
-      def merged_attributes(*layers)
-        pitch = layers.reverse.find { _1.key?(:leading) || _1.key?(:line_height) } || {}
-        {**layers.reduce({}, :merge).except(:leading, :line_height), **pitch.slice(:leading, :line_height)}
+      def merged_attributes(defaults, styled, given)
+        merged = {}.update(defaults, styled, given)
+        pitch = [given, styled, defaults].find { _1.key?(:leading) || _1.key?(:line_height) }
+        merged.delete(:leading)
+        merged.delete(:line_height)
+        return merged unless pitch
+
+        merged[:leading] = pitch[:leading] if pitch.key?(:leading)
+        merged[:line_height] = pitch[:line_height] if pitch.key?(:line_height)
+        merged
       end
 
       # A value a style holds names the style when it is refused.
@@ -2333,7 +2375,7 @@ module Gamba
       end
 
       def named(name)
-        return {} unless name
+        return NO_ATTRIBUTES unless name
 
         @attributes_by_name.fetch(name) do
           raise ArgumentError, "unknown style #{name.inspect}#{Gamba::Suggestion.for(name, @attributes_by_name.keys)}: " \

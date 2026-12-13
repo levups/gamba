@@ -17,7 +17,6 @@ module Gamba
       SEPARATORS = /[\u2028\u2029]/
       SPACE = /\A\p{Zs}\z/
       NO_BREAK_SPACES = "\u00A0\u202F\u2007"
-      STYLES_BY_FACE = {normal: [], bold: [:bold], italic: [:italic], bold_italic: %i[bold italic]}.freeze
       # Registered only while a box of Gamba's own API uses it: Prawn's code never finds it in font_families.
       LAST_RESORT_FAMILY = "Gamba.last_resort_font"
       DROPPED = :dropped
@@ -42,8 +41,7 @@ module Gamba
         families = document.font_families
         return yield if file.nil? || families.key?(LAST_RESORT_FAMILY)
 
-        face = {file:, features: Gamba::Document::DEFAULT_FONT_FEATURES}
-        families[LAST_RESORT_FAMILY] = STYLES_BY_FACE.keys.to_h { [_1, face] }
+        families[LAST_RESORT_FAMILY] = last_resort_faces(file)
         begin
           yield
         ensure
@@ -51,11 +49,18 @@ module Gamba
         end
       end
 
+      def self.last_resort_faces(file)
+        (@last_resort_faces_by_file ||= {})[file] ||= begin
+          face = {file:, features: Gamba::Document::DEFAULT_FONT_FEATURES}.freeze
+          Styles::FRAGMENT_STYLES.keys.to_h { [_1, face] }.freeze
+        end
+      end
+
       # Bold or italic: the face a font was registered as, or else the one it declares (a TrueType font in its head
       # table, a standard one in its name), whichever call loaded it first.
       def self.face_of(font)
         style = font.options[:style]
-        return style if style != :normal && STYLES_BY_FACE.key?(style)
+        return style if style != :normal && Styles::FRAGMENT_STYLES.key?(style)
 
         bold, italic =
           if font.is_a?(Prawn::Fonts::TTF)
@@ -129,14 +134,14 @@ module Gamba
 
       def fragments_by_fallback_font(hash)
         text = AutomaticFallback.utf8_or_nil(hash[:text])
-        return [hash] unless text
+        return hash unless text
 
         styles = Array(hash[:styles])
         style = @arranger.font_style(styles)
         family = hash[:font] || @document.font.family
         runs = @document.save_font do
           own_font = (hash[:font] || (family && style != :normal)) ? @document.font(family, style:) : @document.font
-          return [hash] if AutomaticFallback.covers?(own_font, text)
+          return hash if AutomaticFallback.covers?(own_font, text)
 
           face = (style == :normal) ? AutomaticFallback.face_of(own_font) : style
           font_runs(text, own_font, face)
@@ -145,7 +150,7 @@ module Gamba
         runs.map do |(font, font_face), characters|
           next hash.merge(text: characters) if font == OWN
 
-          hash.merge(text: characters, font:, styles: plain_styles + STYLES_BY_FACE.fetch(font_face))
+          hash.merge(text: characters, font:, styles: plain_styles + Styles::FRAGMENT_STYLES.fetch(font_face))
         end
       end
 
