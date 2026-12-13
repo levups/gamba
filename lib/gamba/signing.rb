@@ -90,10 +90,10 @@ module Gamba
     # the signer's name loses its invisible formatting characters, so none splits a letter from its accent, and a letter
     # of it Helvetica cannot spell shows as a question mark, as the name is no text the caller chose. The signer's line
     # holds within width as the block measures Windows-1252 text: see signer_line.
-    def self.appearance_text(signing, width, &measure)
+    def self.appearance_text(signing, width, &)
       name = signer_name(signing[:certificate], control: "?").gsub(/\p{Cf}/, "").unicode_normalize(:nfc)
       signer = name.encode(Encoding::Windows_1252, undef: :replace, replace: "?")
-      lines = [signer_line(signer, width, &measure).encode(Encoding::UTF_8), signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
+      lines = [signer_line(signer, width, &).encode(Encoding::UTF_8), signing[:signed_at].strftime("%Y-%m-%d %H:%M %z")]
       lines << "Reason: #{signing[:reason]}" if signing[:reason]
       lines << "Location: #{signing[:location]}" if signing[:location]
       lines.join("\n")
@@ -104,10 +104,12 @@ module Gamba
     private_constant :SIGNED_BY, :ELLIPSIS
 
     # "Signed by" and as much of the signer (Windows-1252) as fits within width, cut with an ellipsis, down to the
-    # ellipsis alone: the line never wraps, so no word of a crafted name starts a line of its own, such as a fake
-    # "Reason:", nor pushes the time, reason and location out of the box.
+    # ellipsis alone: the name never wraps, so no word of a crafted name starts a line of its own, such as a fake
+    # "Reason:", nor pushes the time, reason and location out of the box. A box too narrow for "Signed by …" wraps
+    # only those words.
     def self.signer_line(signer, width)
-      return SIGNED_BY + signer if yield(SIGNED_BY + signer) <= width
+      line = SIGNED_BY + signer
+      return line if yield(line) <= width
 
       cut = ->(length) { SIGNED_BY + signer[0, length].rstrip + ELLIPSIS }
       cut.call((0...signer.length).bsearch { |length| yield(cut.call(length + 1)) > width } || signer.length)
@@ -122,7 +124,7 @@ module Gamba
     # isolates it may not hold: LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI and PDI.
     NAME_ENDS = /\A[\p{Cc}\p{Cf}\p{Z}\s]+|[\p{Cc}\p{Cf}\p{Z}\s]+\z/
     NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/
-    NAME_BIDI_CONTROLS = /[‪-‮⁦-⁩]/
+    NAME_BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/
     private_constant :NAME_ENDS, :NAME_BREAKS, :NAME_BIDI_CONTROLS
 
     # The certificate's common name as text, nil when it has none to show, so the subject stands in.

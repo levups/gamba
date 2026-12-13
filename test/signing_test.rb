@@ -199,9 +199,9 @@ class SigningTest < Minitest::Test
       [["CN", "Alice\n\xE2\x80\x8B", utf8]] => "u:Signature of Alice",
       [["CN", "\xEF\xBB\xBFAlice".encode("UTF-16BE").b, bmp]] => "u:Signature of Alice",
       [["CN", "Alice\xE2\x80\xA8Reason: Paid", utf8]] => "u:Signature of Alice Reason: Paid",
-      [["CN", "Alice ⁧Martin⁩", utf8]] => "u:Signature of Alice Martin",
-      [["CN", "‫nitra‬‮M‬ Alice‎", utf8], ["O", "Example⁦⁩", utf8]] => "u:Signature of nitraM Alice",
-      [["CN", "⁨⁩", utf8], ["O", "Exa‪mple‬", utf8]] => "u:Signature of O=Example",
+      [["CN", "Alice \u2067Martin\u2069", utf8]] => "u:Signature of Alice Martin",
+      [["CN", "\u202Bnitra\u202C\u202EM\u202C Alice\u200E", utf8], ["O", "Example\u2066\u2069", utf8]] => "u:Signature of nitraM Alice",
+      [["CN", "\u2068\u2069", utf8], ["O", "Exa\u202Ample\u202C", utf8]] => "u:Signature of O=Example",
       [["O", "Soci\xC3\xA9t\xC3\xA9".b, t61]] => "u:Signature of O=Société"
     }.each do |entries, tooltip|
       certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new(entries))
@@ -217,7 +217,7 @@ class SigningTest < Minitest::Test
 
   def test_the_signature_names_its_signer_without_bidi_embeddings_overrides_or_isolates
     key = OpenSSL::PKey::RSA.new(2048)
-    {"Alice ⁧Martin⁩" => "u:Alice Martin", "Zoë‮ nitraM‬‏" => "u:Zoë nitraM"}.each do |name, signer|
+    {"Alice \u2067Martin\u2069" => "u:Alice Martin", "Zoë\u202E nitraM\u202C\u200F" => "u:Zoë nitraM"}.each do |name, signer|
       certificate = certificate("Alice", key.public_key, nil, key, subject: OpenSSL::X509::Name.new([["CN", name, OpenSSL::ASN1::UTF8STRING]]))
       document = Prawn::Document.new { text "Contract" }
       document.sign(certificate:, key:)
