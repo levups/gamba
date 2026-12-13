@@ -74,7 +74,12 @@ class OracleTest < Minitest::Test
       alone_by_switch.each do |switch, alone|
         names_by_switch[switch].each do |name|
           assert Oracle.switched?(alone, name, switch), "#{switch} no longer changes how Prawn draws #{name}"
-          refute_empty Oracle.differences(alone, reference, name), "Prawn no longer shows the bug in #{name} with #{switch} alone"
+          # Prawn's invalid PDF is proven above, and MuPDF may refuse to read it: the switch alone makes it valid.
+          if DIVERGENCES_BY_EXAMPLE[name].any? { _1["prawn_switch"] == switch && _1["prawn_writes_invalid_pdf"] }
+            assert_nil Oracle.invalidity(File.join(alone.directory, "#{name}.pdf")), "#{switch} alone no longer fixes the bug in #{name}"
+          else
+            refute_empty Oracle.differences(alone, reference, name), "Prawn no longer shows the bug in #{name} with #{switch} alone"
+          end
         end
       end
     end
