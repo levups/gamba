@@ -61,7 +61,11 @@ module Gamba
         mask = ref!(Type: :Mask, S: :Luminosity, G: group)
         graphic_state_dictionary = ref!(Type: :ExtGState, SMask: mask, AIS: false, BM: :Normal, OP: false, op: false, OPM: 1, SA: true)
 
-        registry_key = [page.dimensions, group.stream, pages.size].hash
+        # Gamba: keyed on the page or form whose resources hold the name too. Prawn keys it on the page count alone,
+        # which stays the same while a header, a footer or a repeater draws on each page: the later ones named no mask.
+        # The page count stays in the key: a mask's bytes name the masks nested in it by names of its own resources,
+        # so the same bytes drawn on a page again once another page is added may set other masks.
+        registry_key = [page.dimensions, group.stream, pages.size, page.dictionary.identifier].hash
         @soft_mask_registry ||= {}
         unless @soft_mask_registry[registry_key]
           masks = page.resources[:ExtGState] ||= {}
