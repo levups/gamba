@@ -422,6 +422,30 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
   end)
 end
 
+# ORACLE_KERNED_WRAP_BY_CHAR: like Gamba, a word broken between its letters takes the next one only if the letters
+# taken so far with it also fit kerned, as they are drawn, and not only measured one at a time.
+if ENV["ORACLE_KERNED_WRAP_BY_CHAR"]
+  Prawn::Text::Formatted::LineWrap.prepend(Module.new do
+    private
+
+    def wrap_by_char(segment)
+      @kerned_run_start = @accumulated_width + (@spacing_after_line || 0)
+      @kerned_run_offset = @fragment_output.length
+      super
+    end
+
+    def append_char(char)
+      fit_width = @fit_width || @width
+      if @kerning && @kerned_run_start + @document.width_of(@fragment_output[@kerned_run_offset..] + char, kerning: true) > fit_width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
+        PrawnSwitch.taken << "ORACLE_KERNED_WRAP_BY_CHAR" if @accumulated_width + @document.width_of(char) + (@spacing_after_line || 0) <= fit_width
+        return false
+      end
+
+      super
+    end
+  end)
+end
+
 CACHE_DIRECTORY = File.expand_path("../../corpus/cache", __dir__)
 MANUAL_DIRECTORY = File.join(CACHE_DIRECTORY, "prawn/manual/")
 

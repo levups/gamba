@@ -181,3 +181,9 @@
     - text-kerning_and_character_spacing-1
     - text_state_across_page_break
     - text_state_page_numbers
+- bug: A word wider than its box, broken between its letters, runs out of the box where a pair of its letters is kerned apart
+  proof: 'Prawn documents :width as the width of the box its text is wrapped in, and draws text kerned by default; Prawn::Text::Formatted::LineWrap#append_char measures the letters of a word too wide for its line one at a time, without kerning ("kerning doesn''t make sense in the context of a single character"), so letters whose pairs are kerned apart, such as "ry" and "rt" in Helvetica, are drawn wider than they were measured. Gamba takes a letter only if the letters taken so far with it also fit kerned; a pair kerned closer, or unkerned text, breaks where Prawn breaks it'
+  prawn_issue:
+  prawn_switch: ORACLE_KERNED_WRAP_BY_CHAR
+  examples:
+    - kerned_word_broken_between_letters

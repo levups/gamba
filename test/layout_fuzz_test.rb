@@ -82,6 +82,13 @@ class LayoutFuzzTest < Minitest::Test
     assert_operator placed, :>=, CASES * MINIMUM_PLACED_SHARE, "seed #{SEED}: too few trees fit their pages to test anything"
   end
 
+  # Trees seeds once failed on, kept as generated: test/fixtures/layout_trees/seed_<seed>_tree_<index>.rb.
+  def test_trees_of_past_failing_seeds_are_placed_without_problems
+    Dir[File.join(__dir__, "fixtures/layout_trees/*.rb")].each do |path|
+      assert_nil problem(File.read(path)), File.basename(path)
+    end
+  end
+
   # The same trees as PDF/UA documents, one in TAGGED_SHARE: every content drawn is tagged or an artifact (else
   # drawing raises), and each page's marked content is balanced and mapped back to its elements.
   def test_random_box_trees_tagged_mark_their_content_on_every_page

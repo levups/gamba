@@ -263,9 +263,11 @@ module Gamba
             return wrap_hyphenated_by_char(segment) if @hyphenated
 
             character_spacing = counted_character_spacing
+            run_start = @accumulated_width + @spacing_after_line
+            run_offset = @fragment_output.length
             segment.each_char do |character|
               character_width = @document.width_of(character) + @spacing_after_line
-              break unless @accumulated_width + character_width <= @fit_width
+              break unless @accumulated_width + character_width <= @fit_width && kerned_run_fits?(run_start, run_offset, character)
 
               @accumulated_width += character_width
               @fragment_output << character
@@ -281,9 +283,11 @@ module Gamba
             letters = (soft_hyphen && segment.end_with?(soft_hyphen)) ? segment.chomp(soft_hyphen) : segment
             character_spacing = counted_character_spacing
             added_widths = []
+            run_start = @accumulated_width + @spacing_after_line
+            run_offset = @fragment_output.length
             letters.each_grapheme_cluster do |grapheme|
               grapheme_width = grapheme.each_char.sum { @document.width_of(_1) + character_spacing } - character_spacing + @spacing_after_line
-              break unless @accumulated_width + grapheme_width <= @fit_width
+              break unless @accumulated_width + grapheme_width <= @fit_width && kerned_run_fits?(run_start, run_offset, grapheme)
 
               @accumulated_width += grapheme_width
               @spacing_after_line = character_spacing
@@ -295,6 +299,15 @@ module Gamba
             length, width = added_widths.last
             @fragment_output.slice!(-length..)
             @accumulated_width -= width
+          end
+
+          # A word broken between letters is measured one letter at a time, unkerned, but drawn kerned: a pair kerned
+          # apart, such as "ry" in Helvetica, would run the letters past the line. The letters taken so far from
+          # run_offset, with the next one, must fit kerned as well; a pair kerned closer changes nothing.
+          def kerned_run_fits?(run_start, run_offset, letters)
+            return true unless @width_options[:kerning]
+
+            run_start + @document.width_of(@fragment_output[run_offset..] + letters, @width_options) <= @fit_width + SPACED_WIDTH_TOLERANCE_POINTS
           end
 
           # The rest of a syllable broken at a column narrower than one letter and a hyphen starts with that hyphen.
