@@ -127,9 +127,10 @@ module Gamba
           cipher.key = key
           cipher.iv = bytes.byteslice(0, 16)
           cipher.padding = 0
-          plain = cipher.update(bytes.byteslice(16, (bytes.bytesize - 16) / 16 * 16)) + cipher.final
+          plain = cipher.update(bytes.byteslice(16, (bytes.bytesize - 16) / 16 * 16)) << cipher.final
           padding = plain.getbyte(-1)
-          (padding.between?(1, 16) && plain.end_with?(padding.chr * padding)) ? plain.byteslice(0, plain.bytesize - padding) : plain
+          plain.bytesplice(plain.bytesize - padding, padding, "") if padding.between?(1, 16) && (1..padding).all? { plain.getbyte(-_1) == padding }
+          plain
         rescue ArgumentError, OpenSSL::Cipher::CipherError => error
           raise Prawn::Errors::MalformedPDF, "Cannot decrypt: #{error.message}"
         end

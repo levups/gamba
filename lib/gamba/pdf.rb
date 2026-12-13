@@ -38,9 +38,8 @@ module Gamba
       # Five decimals, trailing zeros dropped but one: 1 is "1.0", 0.5 is "0.5", 1/3 is "0.33333".
       def real(number)
         digits = format("%.5f", number)
-        last = digits.bytesize - 1
-        last -= 1 while digits.getbyte(last) == 48 && digits.getbyte(last - 1) != 46
-        digits.byteslice(0, last + 1)
+        digits.chop! while digits.getbyte(-1) == 48 && digits.getbyte(-2) != 46
+        digits
       end
 
       def real_params(numbers)
@@ -52,7 +51,8 @@ module Gamba
         return value.to_s if value.is_a?(Integer)
 
         digits = real(value)
-        digits.end_with?(".0") ? digits.delete_suffix(".0") : digits
+        digits.delete_suffix!(".0")
+        digits
       end
 
       def serialize(value, in_content_stream = false)
@@ -69,13 +69,36 @@ module Gamba
         when ByteString then "<#{value.unpack1("H*")}>"
         when Time then "(#{date(value)})"
         when String then "<#{(in_content_stream ? value : utf16be(value)).unpack1("H*")}>"
-        when Array then "[#{value.map { serialize(_1, in_content_stream) }.join(" ")}]"
-        when Hash then "<<#{value.map { |key, entry| "#{serialize(key.to_sym)} #{serialize(entry, in_content_stream)}" }.join("\n")}>>"
+        when Array, Hash then serialize_into(+"", value, in_content_stream)
         when Reference then value.to_s
         when Serializable then serialize(value.to_hash, in_content_stream)
         else raise Prawn::Errors::FailedObjectConversion, "This object cannot be serialized to PDF (#{value.inspect})"
         end
       end
+
+      # An array or a dictionary appended to buffer, its entries too, rather than each entry a string of its own.
+      def serialize_into(buffer, value, in_content_stream)
+        case value
+        when Array
+          buffer << "["
+          value.each_with_index do |entry, index|
+            buffer << " " unless index.zero?
+            serialize_into(buffer, entry, in_content_stream)
+          end
+          buffer << "]"
+        when Hash
+          buffer << "<<"
+          separator = ""
+          value.each do |key, entry|
+            buffer << separator << serialize(key.to_sym) << " "
+            separator = "\n"
+            serialize_into(buffer, entry, in_content_stream)
+          end
+          buffer << ">>"
+        else buffer << serialize(value, in_content_stream)
+        end
+      end
+      private_class_method :serialize_into
 
       # PDF::Core's name for serialize, which code written for Prawn calls, prawn-svg among it.
       def pdf_object(object, in_content_stream = false)

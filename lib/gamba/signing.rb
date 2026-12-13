@@ -181,9 +181,9 @@ module Gamba
       contents_end = contents_at + (2 * SIGNATURE_BYTES) + 2
       byte_range = [0, contents_at, contents_end, pdf.bytesize - contents_end]
       pdf[range_at, placeholder.bytesize] = fit_byte_range(byte_range, placeholder.bytesize)
-      signed = pdf.byteslice(0, contents_at) + pdf.byteslice(contents_end, pdf.bytesize - contents_end)
+      signed_bytes_digest = OpenSSL::Digest.new("SHA256") << pdf.byteslice(0, contents_at) << pdf.byteslice(contents_end, pdf.bytesize - contents_end)
       sign = signing[:signer] || ->(digest) { signing[:key].sign_raw("SHA256", digest) }
-      der = Cms.new(certificate: signing[:certificate], chain: signing[:chain], sign:, timestamp: signing[:timestamp]).call(OpenSSL::Digest.digest("SHA256", signed))
+      der = Cms.new(certificate: signing[:certificate], chain: signing[:chain], sign:, timestamp: signing[:timestamp]).call(signed_bytes_digest.digest)
       raise ArgumentError, "the signature takes #{der.bytesize} bytes, more than the #{SIGNATURE_BYTES} reserved: a shorter chain" if der.bytesize > SIGNATURE_BYTES
 
       pdf[contents_at + 1, der.bytesize * 2] = der.unpack1("H*")

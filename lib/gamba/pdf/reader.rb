@@ -18,11 +18,14 @@ module Gamba
         NAME_BODY = %r{[^\x00\t\n\f\r ()<>\[\]{}/%]*}n
         NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)/n
         REFERENCE_TAIL = /[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+R(?![^\x00\t\n\f\r ()<>\[\]{}\/%])/n
+        REFERENCE_TAIL_ZERO = /[\x00\t\n\f\r ]+0[\x00\t\n\f\r ]+R(?![^\x00\t\n\f\r ()<>\[\]{}\/%])/n
         OBJECT_HEADER = /[\x00\t\n\f\r ]*(\d+)[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+obj/n
         # Bytes a keyword ends before (ISO 32000-1 §7.2.2): whitespace and delimiters.
         WHITESPACE_BYTES = "\x00\t\n\f\r ".bytes.freeze
         KEYWORD_END_BYTES = (WHITESPACE_BYTES + "()<>[]{}/%".bytes).freeze
         DIGIT_BYTES = (48..57)
+        # Digits of an integer read without a String: 18 always fit in a Fixnum.
+        MAX_INTEGER_DIGITS = 18
         STREAM_KEYWORD = /stream(?:\r\n|\n|\r)?/n
         KEYWORD = /[^\x00\t\n\f\r ()<>\[\]{}\/%]+/n
         LITERAL_ESCAPES = {"n" => "\n", "r" => "\r", "t" => "\t", "b" => "\b", "f" => "\f"}.freeze
@@ -52,6 +55,7 @@ module Gamba
         PREDICTOR_BITS_PER_COMPONENT = [1, 2, 4, 8, 16].freeze
         PREDICTOR_COLORS = 1..32
         STRAY_DELIMITERS = /(?:[\x00\t\n\f\r ]+|%[^\r\n]*|[)>\]{}])*/n
+        STRAY_DELIMITER_START_BYTES = "\x00\t\n\f\r %)>]{}".bytes.to_h { [_1, true] }.freeze
 
         attr_reader :version, :trailer, :decryption
 
@@ -61,6 +65,7 @@ module Gamba
           @scanner = StringScanner.new(@bytes)
           @objects = {}
           @object_streams = {}
+          @references = {}
           @nesting_depth = 0
           @resolution_depth = 0
           @decoded_bytes_left = [@bytes.bytesize * DECODED_BYTES_PER_FILE_BYTE, MAX_DECODED_BYTES].min
@@ -339,14 +344,14 @@ module Gamba
             value = object(number)
             next unless value.is_a?(Stream) && value.dictionary[:Type] == TYPE_OBJECT_STREAM
 
-            offsets = begin
+            header = begin
               object_stream(number)[2]
             rescue LimitExceeded
               raise
             rescue Prawn::Errors::MalformedPDF
               next # a damaged object stream loses its own objects, not the file
             end
-            offsets.each_with_index { |(packed, _), index| @locations[packed] ||= [:compressed, number, index] }
+            (0...header.size).step(2) { |position| @locations[header[position]] ||= [:compressed, number, position / 2] }
           end
           @trailer[:Root] ||= @locations.keys.find { |number| (catalog = object(number)).is_a?(Hash) && catalog[:Type] == TYPE_CATALOG }&.then { |number| Ref.new(number:, generation: 0) }
           raise Prawn::Errors::MalformedPDF, "No document catalog found" unless @trailer[:Root]
@@ -429,31 +434,31 @@ module Gamba
           stream = object_stream(stream_number)
           return nil unless stream
 
-          data, first, offsets, offset_by_number = stream
-          found, offset = offsets[index]
-          offset = offset_by_number[number] unless found == number
-          return nil unless offset && (first + offset).between?(0, data.bytesize)
+          stream_scanner, first, header, offset_by_number = stream
+          offset = (header[2 * index] == number) ? header[(2 * index) + 1] : offset_by_number[number]
+          return nil unless offset && (first + offset).between?(0, stream_scanner.string.bytesize)
 
           scanner = @scanner
-          @scanner = StringScanner.new(data)
+          @scanner = stream_scanner
           @scanner.pos = first + offset
           parse_top_level_value
         ensure
           @scanner = scanner if scanner
         end
 
-        # [decoded bytes, /First, [[number, offset], ...], {number => offset}], inflated once per object stream; false
-        # when it is not a stream. The first offset of a number wins, as a scan of the header would find it.
+        # [a scanner over the decoded bytes, /First, [number, offset, number, offset, ...], {number => offset}],
+        # inflated once per object stream; false when it is not a stream. The first offset of a number wins, as a scan
+        # of the header would find it.
         def object_stream(stream_number)
           @object_streams[stream_number] ||= begin
             value = object(stream_number)
             if value.is_a?(Stream)
               data = decode(value)
               first = Reader.integer(value.dictionary[:First])
-              offsets = data.byteslice(0, first).to_s.scan(/\d+/n).map(&:to_i).each_slice(2).to_a
+              header = data.byteslice(0, first).to_s.scan(/\d+/n).map!(&:to_i)
               offset_by_number = {}
-              offsets.each { |number, offset| offset_by_number[number] = offset unless offset_by_number.key?(number) }
-              [data, first, offsets, offset_by_number]
+              (0...header.size).step(2) { |position| offset_by_number[header[position]] = header[position + 1] unless offset_by_number.key?(header[position]) }
+              [StringScanner.new(data), first, header, offset_by_number]
             else
               false
             end
@@ -509,30 +514,33 @@ module Gamba
           row_width = (colors * bits * columns + 7) / 8
           return +"".b if 1 + row_width > data.bytesize
 
-          output = +"".b
-          previous = Array.new(row_width, 0)
+          output = String.new(capacity: data.bytesize, encoding: ::Encoding::BINARY)
           position = 0
           while position + 1 + row_width <= data.bytesize
             filter = data.getbyte(position)
-            row = data.byteslice(position + 1, row_width).bytes
-            row_width.times do |index|
-              left = (index >= pixel_width) ? row[index - pixel_width] : 0
-              up = previous[index]
-              up_left = (index >= pixel_width) ? previous[index - pixel_width] : 0
-              predicted = case filter
-              when 1 then left
-              when 2 then up
-              when 3 then (left + up) / 2
-              when 4 then paeth(left, up, up_left)
-              else 0
-              end
-              row[index] = (row[index] + predicted) & 0xFF
-            end
-            output << row.pack("C*")
-            previous = row
+            start = output.bytesize
+            output << data.byteslice(position + 1, row_width)
+            unpredict_row(output, filter, start, pixel_width, row_width) if filter.between?(1, 4)
             position += 1 + row_width
           end
           output
+        end
+
+        # Decodes in place the row of output starting at start; the row above the first one is zeros.
+        def unpredict_row(output, filter, start, pixel_width, row_width)
+          above = start - row_width
+          row_width.times do |index|
+            at = start + index
+            left = (filter == 2 || index < pixel_width) ? 0 : output.getbyte(at - pixel_width)
+            up = (filter == 1 || above < 0) ? 0 : output.getbyte(above + index)
+            predicted = case filter
+            when 1 then left
+            when 2 then up
+            when 3 then (left + up) / 2
+            else paeth(left, up, (index < pixel_width || above < 0) ? 0 : output.getbyte(above + index - pixel_width))
+            end
+            output.setbyte(at, (output.getbyte(at) + predicted) & 0xFF)
+          end
         end
 
         def paeth(left, up, up_left)
@@ -554,12 +562,16 @@ module Gamba
 
         # A stray delimiter, ")", ">", "]", "{" or "}", is skipped as viewers do.
         def parse_value
-          @scanner.skip(STRAY_DELIMITERS)
-          case next_byte
+          byte = next_byte
+          if STRAY_DELIMITER_START_BYTES.key?(byte)
+            @scanner.skip(STRAY_DELIMITERS)
+            byte = next_byte
+          end
+          case byte
           when 47 then Name.new(value: name_bytes)
           when 40 then parse_literal_string
           when 60
-            @scanner.match?(/<</n) ? parse_dictionary : parse_hex_string
+            (@scanner.string.getbyte(@scanner.pos + 1) == 60) ? parse_dictionary : parse_hex_string
           when 91 then parse_array
           when 43, 45, 46, 48..57 then parse_number
           when nil then raise Prawn::Errors::MalformedPDF, "Unexpected end of data"
@@ -573,12 +585,33 @@ module Gamba
           name.include?("#") ? name.gsub(/#(\h\h)/n) { |escape| escape[1, 2].hex.chr } : name
         end
 
+        # An unsigned integer short enough to be a Fixnum is read byte by byte, without a String.
         def parse_number
+          string = @scanner.string
+          start = position = @scanner.pos
+          integer = 0
+          while DIGIT_BYTES.cover?(byte = string.getbyte(position)) && position - start < MAX_INTEGER_DIGITS
+            integer = (integer * 10) + byte - 48
+            position += 1
+          end
+          return parse_number_token if position == start || byte == 46 || DIGIT_BYTES.cover?(byte)
+
+          @scanner.pos = position
+          reference_or_integer(integer)
+        end
+
+        def parse_number_token
           token = @scanner.scan(NUMBER) || raise(Prawn::Errors::MalformedPDF, "Bad number at #{@scanner.pos}")
           return Real.new(source: token) if token.include?(".")
+          return token.to_i if token.start_with?("+", "-")
 
-          integer = token.to_i
-          return Ref.new(number: integer, generation: @scanner[1].to_i) if !token.start_with?("+", "-") && @scanner.skip(REFERENCE_TAIL)
+          reference_or_integer(token.to_i)
+        end
+
+        # A reference of generation 0, nearly all of them, is the same Ref every time.
+        def reference_or_integer(integer)
+          return (@references[integer] ||= Ref.new(number: integer, generation: 0)) if @scanner.skip(REFERENCE_TAIL_ZERO)
+          return Ref.new(number: integer, generation: @scanner[1].to_i) if @scanner.skip(REFERENCE_TAIL)
 
           integer
         end
@@ -599,7 +632,7 @@ module Gamba
           dictionary = {}
           loop do
             skip_whitespace
-            break if @scanner.skip(/>>/n)
+            break if next_byte == 62 && @scanner.skip(/>>/n)
             raise Prawn::Errors::MalformedPDF, "Unterminated dictionary" if @scanner.eos?
 
             unless next_byte == 47
@@ -609,7 +642,7 @@ module Gamba
 
             key = name_bytes.to_sym
             skip_whitespace
-            break if @scanner.skip(/>>/n)
+            break if next_byte == 62 && @scanner.skip(/>>/n)
 
             dictionary[key] = parse_value
           end
@@ -624,7 +657,10 @@ module Gamba
           array = []
           loop do
             skip_whitespace
-            break if @scanner.skip(/\]/n)
+            if next_byte == 93
+              @scanner.pos += 1
+              break
+            end
             raise Prawn::Errors::MalformedPDF, "Unterminated array" if @scanner.eos?
 
             array << parse_value

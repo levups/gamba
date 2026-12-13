@@ -229,7 +229,9 @@ module Gamba
           key_bytes = key.bytes
           256.times do |i|
             j = (j + @state[i] + key_bytes[i % key_bytes.size]) & 0xFF
-            @state[i], @state[j] = @state[j], @state[i]
+            swapped = @state[i]
+            @state[i] = @state[j]
+            @state[j] = swapped
           end
         end
 
@@ -237,12 +239,14 @@ module Gamba
           state = @state.dup
           i = 0
           j = 0
-          string.b.bytes.map do |byte|
+          output = String.new(capacity: string.bytesize, encoding: ::Encoding::BINARY)
+          string.each_byte do |byte|
             i = (i + 1) & 0xFF
             j = (j + state[i]) & 0xFF
             state[i], state[j] = state[j], state[i]
-            byte ^ state[(state[i] + state[j]) & 0xFF]
-          end.pack("C*")
+            output << (byte ^ state[(state[i] + state[j]) & 0xFF])
+          end
+          output
         end
       end
     end

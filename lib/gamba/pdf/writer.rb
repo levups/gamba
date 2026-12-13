@@ -217,7 +217,7 @@ module Gamba
           end
           dictionary = dictionary.merge(Length: bytes.bytesize)
           dictionary[:Filter] = :FlateDecode if compressed
-          emit("#{identifier} 0 obj\n#{PDF::Core.serialize(dictionary)}\nstream\n")
+          emit("#{identifier} 0 obj\n#{PDF::Core.serialize(dictionary)}\nstream\n".force_encoding(::Encoding::BINARY))
           emit(bytes)
           emit("\nendstream\nendobj\n")
         end
@@ -241,7 +241,10 @@ module Gamba
           rows = (+"\x00".b) << ("\x00" * offset_width).b << "\xFF\xFF".b
           (1...size).each do |object_identifier|
             type, field, generation_or_index = location_by_identifier.fetch(object_identifier)
-            rows << type.chr << [field].pack("Q>").byteslice(8 - offset_width, offset_width) << [generation_or_index.to_i].pack("n")
+            rows << type
+            (offset_width - 1).downto(0) { |byte| rows << ((field >> (8 * byte)) & 0xFF) }
+            generation_or_index = generation_or_index.to_i
+            rows << ((generation_or_index >> 8) & 0xFF) << (generation_or_index & 0xFF)
           end
           dictionary = {Type: :XRef, Size: size, W: [1, offset_width, 2], Root: root, Info: info}.merge(trailer)
           emit_indirect_stream(identifier, dictionary, rows, encrypted: false)
