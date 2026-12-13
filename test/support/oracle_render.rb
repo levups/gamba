@@ -423,8 +423,21 @@ if ENV["ORACLE_CHARACTER_SPACING_BETWEEN_WORDS"]
 end
 
 # ORACLE_KERNED_WRAP_BY_CHAR: like Gamba, a word broken between its letters takes the next one only if the letters
-# taken so far with it also fit kerned, as they are drawn, and not only measured one at a time.
+# taken so far with it also fit kerned, as they are drawn, reversed when right to left, and not only measured one at a
+# time.
 if ENV["ORACLE_KERNED_WRAP_BY_CHAR"]
+  class << PrawnSwitch
+    # The direction of the box being wrapped, which its fragments take unless they have their own.
+    attr_accessor :box_direction
+  end
+
+  Prawn::Text::Formatted::Box.prepend(Module.new do
+    def wrap(*)
+      PrawnSwitch.box_direction = @direction
+      super
+    end
+  end)
+
   Prawn::Text::Formatted::LineWrap.prepend(Module.new do
     private
 
@@ -436,7 +449,9 @@ if ENV["ORACLE_KERNED_WRAP_BY_CHAR"]
 
     def append_char(char)
       fit_width = @fit_width || @width
-      if @kerning && @kerned_run_start + @document.width_of(@fragment_output[@kerned_run_offset..] + char, kerning: true) > fit_width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
+      run = @fragment_output[@kerned_run_offset..] + char
+      run = run.reverse if (@arranger.current_format_state[:direction] || PrawnSwitch.box_direction) == :rtl
+      if @kerning && @kerned_run_start + @document.width_of(run, kerning: true) > fit_width + PrawnSwitch::SPACED_WIDTH_TOLERANCE_POINTS
         character_width = @document.width_of(char)
         if @accumulated_width + character_width + (@spacing_after_line || 0) <= fit_width
           PrawnSwitch.taken << "ORACLE_KERNED_WRAP_BY_CHAR"

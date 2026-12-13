@@ -195,6 +195,7 @@ module Gamba
             @width_options = {kerning: options[:kerning]}
             @width = options[:width]
             @disable_wrap_by_char = options[:disable_wrap_by_char]
+            @direction = options[:direction]
             @hyphenated = options[:hyphenated]
             @accumulated_width = 0
             @fit_width = @width
@@ -308,11 +309,16 @@ module Gamba
           # A word broken between letters is measured one letter at a time, unkerned, but drawn kerned: a pair kerned
           # apart, such as "ry" in Helvetica, would run the letters past the line. The letters taken from run_offset,
           # each [length, width] in added_widths, are given back from the last one until they fit kerned too; a pair
-          # kerned closer gives back none. Measured once per line, not once per letter.
+          # kerned closer gives back none. Measured once per line, not once per letter, and reversed as right to left
+          # text is drawn.
           def drop_letters_kerned_past_line(run_start, run_offset, added_widths)
             return unless @width_options[:kerning]
 
-            while !added_widths.empty? && run_start + @document.width_of(@fragment_output[run_offset..], @width_options) > @fit_width + SPACED_WIDTH_TOLERANCE_POINTS
+            right_to_left = (@arranger.current_format_state[:direction] || @direction) == :rtl
+            until added_widths.empty?
+              run = @fragment_output[run_offset..]
+              break if run_start + @document.width_of(right_to_left ? run.reverse : run, @width_options) <= @fit_width + SPACED_WIDTH_TOLERANCE_POINTS
+
               length, width = added_widths.pop
               @fragment_output.slice!(-length..)
               @accumulated_width -= width

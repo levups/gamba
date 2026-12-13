@@ -20,6 +20,16 @@ class KernedWrapTest < Minitest::Test
     assert_equal "nary", printed("nary", width: 19.6, kerning: false)
   end
 
+  # Drawn reversed, "nary" is "yran", 19.35 pt kerned; "ytrx" puts "rt" side by side, kerned apart.
+  def test_right_to_left_letters_are_measured_kerned_as_drawn_reversed
+    assert_equal "nary", printed("nary", width: 19.6, direction: :rtl)
+
+    lines = printed("ytrx" * 6, width: 60, direction: :rtl).lines.map(&:chomp)
+
+    assert_equal "ytrx" * 6, lines.join
+    lines.each { assert_operator Prawn::Document.new.width_of(_1.reverse, size: 10, kerning: true), :<=, 60, _1 }
+  end
+
   def test_letters_kerned_closer_break_where_measured_one_at_a_time
     width = Prawn::Document.new.width_of("AVAV", size: 10)
 
