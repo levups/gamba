@@ -26,11 +26,13 @@ module Gamba
           STYLE_BY_CLOSING_TAG = STYLE_BY_OPENING_TAG.transform_keys { _1.sub("<", "</") }.freeze
           PREFIX_BY_STYLE = {bold: "<b>", italic: "<i>", underline: "<u>", strikethrough: "<strikethrough>", subscript: "<sub>", superscript: "<sup>"}.freeze
           SUFFIX_BY_STYLE = PREFIX_BY_STYLE.transform_values { _1.sub("<", "</") }.freeze
-          # Keyed by the parser's own attribute names: a dozen pairs at most.
-          ATTRIBUTE_PATTERNS = Hash.new do |patterns, (name, hash_prefixed)|
-            prefix = hash_prefixed ? "#?" : ""
-            patterns[[name, hash_prefixed]] = [/\b#{name}="#{prefix}([^"]*)"/, /\b#{name}='#{prefix}([^']*)'/].freeze
-          end
+          # The parser's own attributes, compiled once; any other name is compiled when asked for.
+          ATTRIBUTE_PATTERNS = %w[href anchor local name size character_spacing].to_h do |name|
+            [name, [/\b#{name}="([^"]*)"/, /\b#{name}='([^']*)'/].freeze]
+          end.freeze
+          HASH_PREFIXED_ATTRIBUTE_PATTERNS = %w[rgb c m y k].to_h do |name|
+            [name, [/\b#{name}="#?([^"]*)"/, /\b#{name}='#?([^']*)'/].freeze]
+          end.freeze
 
           def self.format(string, *_arguments)
             raise Errors.invalid_text(string) unless string.valid_encoding?
@@ -158,8 +160,11 @@ module Gamba
           end
 
           def self.attribute(token, name, hash_prefixed: false)
-            double_quoted, single_quoted = ATTRIBUTE_PATTERNS[[name, hash_prefixed]]
-            token[double_quoted, 1] || token[single_quoted, 1]
+            double_quoted, single_quoted = (hash_prefixed ? HASH_PREFIXED_ATTRIBUTE_PATTERNS : ATTRIBUTE_PATTERNS)[name]
+            return token[double_quoted, 1] || token[single_quoted, 1] if double_quoted
+
+            prefix = hash_prefixed ? "#?" : ""
+            token[/\b#{name}="#{prefix}([^"]*)"/, 1] || token[/\b#{name}='#{prefix}([^']*)'/, 1]
           end
 
           def self.escape(text)

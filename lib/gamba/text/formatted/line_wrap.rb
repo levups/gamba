@@ -60,13 +60,8 @@ module Gamba
             fragment.scan(BREAKS_BY_ENCODING[fragment.encoding].scan_pattern)
           end
 
+          # The line's text, which Wrap never reads: it passes line_text: false to skip joining it.
           def wrap_line(options)
-            fill_line(options)
-            @arranger.line
-          end
-
-          # Wraps a line without joining its text, which only wrap_line returns.
-          def fill_line(options)
             initialize_line(options)
             while (fragment = @arranger.next_string)
               @fragment_output = +""
@@ -81,6 +76,7 @@ module Gamba
             @wrapped_width = @accumulated_width
             @accumulated_width = @arranger.line_width
             @space_count = @arranger.space_count
+            @arranger.line unless options[:line_text] == false
           end
 
           private
