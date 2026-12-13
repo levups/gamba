@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "support/pdf_objects"
 require "gamba/prawn"
 require "open3"
 require "pathname"
@@ -234,8 +235,7 @@ class StreamingTest < Minitest::Test
     end
   end
 
-  # A mask is a form of its own inside the band's: what the band draws after it stays in the band's form. (Each page
-  # gets its own mask: one mask on every page is named on the first page only, built or streamed.)
+  # A mask is a form of its own inside the band's: what the band draws after it stays in the band's form.
   def test_a_band_reading_the_total_keeps_what_it_draws_after_a_mask
     build = lambda do |document|
       document.footer do |footer, page|
@@ -249,6 +249,41 @@ class StreamingTest < Minitest::Test
 
     assert_equal 3, Gamba::PdfCheck.text_layout(built).size
     assert_empty Gamba::PdfCheck.page_differences(built, streamed { build.call(_1) })
+  end
+
+  # The same soft mask drawn on every page by a header or a footer, a mask or a clip path of text, is named in the
+  # resources of each page that draws it, built or streamed: MuPDF and Poppler reported the later pages broken and
+  # drew them without the mask.
+  def test_the_same_mask_on_every_page_is_named_on_each_page
+    {
+      "mask" => %(<defs><mask id="m"><rect width="5" height="10" fill="white"/></mask></defs><rect width="10" height="10" fill="red" mask="url(#m)"/>),
+      "clip path of text" => %(<defs><clipPath id="c"><text x="0" y="9" font-size="10">A</text></clipPath></defs><rect width="10" height="10" fill="red" clip-path="url(#c)"/>)
+    }.each do |masked, shapes|
+      svg = %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">#{shapes}</svg>)
+      {
+        "header" => ->(document) { document.header { |header, _page| header.svg svg, width: 10 } },
+        "footer reading the total" => lambda do |document|
+          document.footer do |footer, page|
+            footer.svg svg, width: 10
+            footer.text "Page #{page.number} of #{page.total}"
+          end
+        end
+      }.each do |band, declare|
+        build = lambda do |document|
+          declare.call(document)
+          3.times { |index| document.text "Alice #{index}" and document.page_break }
+          document.prawn.delete_page(-1)
+        end
+        built = Gamba.document { build.call(_1) }.to_s
+        written = streamed { build.call(_1) }
+
+        {"built" => built, "streamed" => written}.each do |how, pdf|
+          assert_equal Array.new(3, {"/GS1" => true}), ext_gstates_set(pdf), "#{masked} in a #{band}, #{how}"
+          assert_equal 3, Gamba::PdfCheck.text_layout(pdf).size, "#{masked} in a #{band}, #{how}"
+        end
+        assert_empty Gamba::PdfCheck.page_differences(built, written), "#{masked} in a #{band}"
+      end
+    end
   end
 
   # A trailing page deleted inside a block, or before a setting changes, is no written page: the block ends as built.
@@ -780,6 +815,21 @@ class StreamingTest < Minitest::Test
     recorder = Recorder.new
     Gamba.document(to: recorder, **options, &)
     recorder.bytes
+  end
+
+  # For each page, the ExtGState names its content, or a form it draws, sets with gs, each true when the resources of
+  # that page or form hold it.
+  def ext_gstates_set(pdf)
+    objects = PdfObjects.new(pdf)
+    objects.pages.map { |page| ext_gstates_set_in(objects, objects.value(page), objects.content(page)).to_h }
+  end
+
+  def ext_gstates_set_in(objects, holder, content)
+    resources = objects.value(holder["/Resources"]) || {}
+    names = (objects.value(resources["/ExtGState"]) || {}).keys
+    forms = objects.value(resources["/XObject"]) || {}
+    content.scan(%r{(/\S+)\s+gs\b}).flatten.uniq.map { [_1, names.include?(_1)] } +
+      content.scan(%r{(/\S+)\s+Do\b}).flatten.uniq.filter_map { forms[_1] }.flat_map { |form| ext_gstates_set_in(objects, objects.value(form), objects.stream(form)) }
   end
 
   def refusal(**options, &block)

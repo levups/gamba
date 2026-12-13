@@ -142,6 +142,13 @@
   differences:
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
+- bug: A soft mask drawn again on every page, such as a masked SVG in a repeater, a header or a footer, is named in the first page's resources only, so readers draw the later pages without it
+  proof: 'ISO 32000-1 §7.8.3: a content stream names an ExtGState through the resource dictionary of the page or form it belongs to; Prawn::SoftMask#soft_mask keys its registry on the page count, which stays the same while go_to_page reaches each page, so the later pages write the gs operator with a name their resources lack (MuPDF: cannot find ExtGState resource; Poppler: ExtGState is unknown). Gamba keys it on the page or form whose resources hold the name'
+  prawn_issue:
+  prawn_writes_invalid_pdf: true
+  prawn_switch: ORACLE_NAME_SOFT_MASK_ON_EACH_PAGE
+  examples:
+    - svg_mask_on_every_page
 - bug: An SVG viewBox holding fewer than four numbers, such as an empty one, raises NoMethodError
   proof: 'SVG 1.1 §7.7: viewBox is "a list of four numbers"; prawn-svg reads the missing ones as nil and calls positive? on them. Gamba reads them as 0, as prawn-svg reads a viewBox of words, and draws what prawn-svg draws with such a viewBox: the document and a marker are refused with a warning, and a nested svg or symbol draws at scale 1 within its clip'
   prawn_issue:
