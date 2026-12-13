@@ -50,6 +50,16 @@ module Gamba
         "/#{use(0)} #{PDF::Core.real(size)} Tf"
       end
 
+      # The default appearance's font, which viewers draw what readers type in: the font's typing font, a TrueType
+      # font's WinAnsiEncoding copy, or else its first subset.
+      def default_setting(size)
+        name, reference = @font.typing_font
+        return setting(size) unless name
+
+        @resources[name] ||= reference
+        "/#{name} #{PDF::Core.real(size)} Tf"
+      end
+
       # The value's text in the font: a character it has no glyph for raises rather than show nothing. A tab, or
       # another space that is a control character, is a space, as Helvetica draws it.
       def text(value)
@@ -379,7 +389,7 @@ module Gamba
     def text_appearance_setting(size, embedded = nil)
       return PDF::Core::LiteralString.new("/#{TEXT_FONT} #{PDF::Core.real(size)} Tf 0 g") unless embedded
 
-      PDF::Core::LiteralString.new("#{embedded.setting(size)} 0 g")
+      PDF::Core::LiteralString.new("#{embedded.default_setting(size)} 0 g")
     end
 
     # The form's resources name the subsets of a field's font, which readers look its default appearance up in.

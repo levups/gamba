@@ -15,7 +15,7 @@ class FormFontsTest < Minitest::Test
     pdf = order_form(pdf: :ua, lang: "en", info: {Title: "Order"}).to_s
     fields = acro_form_fields(pdf).to_h { [_1["fullname"], _1] }
 
-    assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(pdf).fetch("name")
+    assert_match %r{\A/F\d+\.WinAnsi 10\.0 Tf 0 g\z}, default_appearances(pdf).fetch("name")
     assert_equal "u:Ελένη Martin", fields.fetch("name")["value"]
     refute_includes pdf, "/BaseFont /Helvetica"
     assert_includes output("pdftotext", write(pdf), "-"), "Ελένη Martin"
@@ -41,7 +41,7 @@ class FormFontsTest < Minitest::Test
     filled = Gamba.fill(form, {"name" => "Alice"}, font:)
 
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
-    assert_match(%r{\A/F20001\.0 }, default_appearances(filled).fetch("name"))
+    assert_match(%r{\A/F20001\.WinAnsi }, default_appearances(filled).fetch("name"))
   end
 
   def test_fill_in_an_embedded_font_keeps_the_forms_own_default_appearance_and_turns_tabs_into_spaces
@@ -53,7 +53,7 @@ class FormFontsTest < Minitest::Test
     end.render
     filled = Gamba.fill(form, {"name" => "one\ttwo", "notes" => "three\tfour"}, font:)
 
-    assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, default_appearances(filled).fetch("name"))
+    assert_match(%r{\A/F1\.WinAnsi 0 Tf 0 0 1 rg\z}, default_appearances(filled).fetch("name"))
     assert_equal ["one two"], output("qpdf", "--qdf", "--object-streams=disable", write(filled), "-").b.scan(/^\((one.*?)\) Tj$/).flatten
     drawn = Prawn::Document.new { text_field "notes", at: [0, 700], width: 100, height: 40, value: "one\ttwo", multiline: true, font: }.render
     assert_includes output("pdftotext", write(drawn), "-"), "one two"
@@ -69,9 +69,9 @@ class FormFontsTest < Minitest::Test
     end.render
     filled = default_appearances(Gamba.fill(form, appearances.keys.to_h { [_1, "Alice"] }, font:))
 
-    assert_match(%r{\A/F1\.0 0 Tf 0 0 1 rg\z}, filled.fetch("auto"))
-    assert_match(%r{\A0\.5 g /F1\.0 12 Tf\z}, filled.fetch("sized"))
-    assert_match(%r{\A/F1\.0 10\.0 Tf 0 g\z}, filled.fetch("none"))
+    assert_match(%r{\A/F1\.WinAnsi 0 Tf 0 0 1 rg\z}, filled.fetch("auto"))
+    assert_match(%r{\A0\.5 g /F1\.WinAnsi 12 Tf\z}, filled.fetch("sized"))
+    assert_match(%r{\A/F1\.WinAnsi 10\.0 Tf 0 g\z}, filled.fetch("none"))
 
     inherited = Prawn::Document.new do
       widget = text_field("x", at: [0, 700], width: 100, height: 20)
@@ -82,7 +82,7 @@ class FormFontsTest < Minitest::Test
     end.render
     widget = PdfObjects.new(Gamba.fill(inherited, {"parent" => "Alice"}, font:)).of_type("/Annot").first
 
-    assert_match(%r{\A/F1\.0 14 Tf 1 0 0 rg\z}, widget["/DA"].delete_prefix("u:"))
+    assert_match(%r{\A/F1\.WinAnsi 14 Tf 1 0 0 rg\z}, widget["/DA"].delete_prefix("u:"))
   end
 
   def test_a_line_break_in_one_line_of_an_embedded_font_shows_as_a_space
@@ -107,7 +107,7 @@ class FormFontsTest < Minitest::Test
     resources = PdfObjects.new(pdf).then { |objects| objects.value(objects.catalog["/AcroForm"])["/DR"] }
 
     assert_includes output("pdftotext", write(pdf), "-"), "Ελένη"
-    assert(default_appearances(pdf).values.all? { _1.match?(%r{\A/F\d+\.0 10\.0 Tf 0 g\z}) })
+    assert(default_appearances(pdf).values.all? { _1.match?(%r{\A/F\d+\.WinAnsi 10\.0 Tf 0 g\z}) })
     assert resources["/Font"].keys.any? { _1.start_with?("/F") }
     assert_raises_with(ArgumentError, /Helvetica or in an embedded font/) { document.text_field "other", at: [0, 600], width: 100, height: 20, font: "Courier" }
     assert_raises_with(Prawn::Errors::IncompatibleStringEncoding, /no glyph/) { document.text_field "other", at: [0, 600], width: 100, height: 20, value: "\u{10FFFD}", font: "DejaVu" }
@@ -153,13 +153,73 @@ class FormFontsTest < Minitest::Test
     assert_equal({"name" => "/Helv 10.0 Tf 0 g"}, default_appearances(document.render))
   end
 
+  def test_text_typed_into_a_blank_field_draws_in_the_fields_font
+    font = dejavu_file
+    prawn = Prawn::Document.new { text_field "name", at: [0, 700], width: 200, height: 20, font: }.render
+    blank = order_form(pdf: :ua, lang: "en", info: {Title: "Order"}, values: false).to_s
+
+    [prawn, blank].each do |pdf|
+      path = write(typed(pdf, "name", TYPED))
+      assert_includes output("pdftotext", path, "-"), TYPED
+      assert_includes output("mutool", "draw", "-F", "txt", path), TYPED
+    end
+    assert_valid blank, "ua1"
+    assert_valid order_form(pdf_a: true, values: false).to_s, "3b"
+  end
+
+  def test_text_typed_into_a_filled_field_draws_in_the_font_it_was_filled_in
+    form = Prawn::Document.new { text_field "name", at: [0, 700], width: 200, height: 20 }.render
+    filled = Gamba.fill(form, {"name" => "Alice"}, font: dejavu_file)
+
+    assert_includes output("pdftotext", write(typed(filled, "name", TYPED, was: "Alice")), "-"), TYPED
+  end
+
+  # One font per document, whatever the number of fields: WinAnsiEncoding's characters, each with its glyph and its
+  # width, in a font program whose Unicode cmap finds them.
+  def test_the_font_readers_type_in_holds_every_character_of_win_ansi_encoding_once_per_document
+    font = dejavu_file
+    pdf = Prawn::Document.new do
+      text_field "name", at: [0, 700], width: 200, height: 20, font:, value: "Ελένη"
+      choice_field "city", at: [0, 650], width: 200, height: 20, options: %w[Paris Zürich], value: "Paris", font:
+    end.render
+    objects = PdfObjects.new(pdf)
+    fonts = objects.value(objects.value(objects.catalog["/AcroForm"])["/DR"])["/Font"]
+    names = default_appearances(pdf).values.map { _1[%r{\A/(\S+)}, 1] }.uniq
+    name, = names
+    typing = objects.value(fonts.fetch("/#{name}"))
+    program = Gamba::TrueType::File.new(objects.stream(objects.value(typing["/FontDescriptor"])["/FontFile2"]))
+    widths = objects.value(typing["/Widths"])
+    dejavu = Gamba::TrueType::File.open(font)
+
+    assert_equal [name], names
+    assert_equal [name], fonts.keys.map { _1.delete_prefix("/") }.grep(/WinAnsi/)
+    assert_equal ["/TrueType", "/WinAnsiEncoding", 32, 255], typing.values_at("/Subtype", "/Encoding", "/FirstChar", "/LastChar")
+    assert_equal 0, objects.value(typing["/FontDescriptor"])["/Flags"] & 4, "not symbolic"
+    (32..255).each do |code|
+      character = code.chr(Encoding::Windows_1252).encode(Encoding::UTF_8).ord
+      next if code == 127 || {0xA0 => 0x20, 0xAD => 0x2D}.key?(character)
+
+      assert program.glyph_by_code[character].positive?, "a glyph for #{character.chr(Encoding::UTF_8)}"
+      assert_equal Integer(dejavu.advance_widths[dejavu.glyph_by_code[character]] * 1000.0 / dejavu.header.units_per_em), widths[code - 32]
+    rescue Encoding::UndefinedConversionError
+      assert_equal 0, widths[code - 32]
+    end
+  end
+
+  def test_an_opentype_field_font_names_its_own_font_for_typing
+    font = File.join(NativeBench::DATA_DIRECTORY, "fonts", "Bodoni-Book.otf")
+    pdf = Prawn::Document.new { text_field "name", at: [0, 700], width: 200, height: 20, value: "Alice", font: }.render
+
+    assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(pdf).fetch("name")
+  end
+
   def test_fill_draws_values_in_an_embedded_font_and_keeps_a_pdf_ua_form_valid
     blank = order_form(pdf: :ua, lang: "en", info: {Title: "Order"}, values: false).to_s
     filled = Gamba.fill(blank, {"name" => "Ελένη Martin", "notes" => "Two lines\nof notes", "agree" => true, "city" => "Zürich"}, font: dejavu_file)
     fields = acro_form_fields(filled).to_h { [_1["fullname"], _1] }
 
     assert_equal "u:Ελένη Martin", fields.fetch("name")["value"]
-    assert_match %r{\A/F\d+\.0 10\.0 Tf 0 g\z}, default_appearances(filled).fetch("notes")
+    assert_match %r{\A/F\d+\.WinAnsi 10\.0 Tf 0 g\z}, default_appearances(filled).fetch("notes")
     assert_includes output("pdftotext", write(filled), "-"), "Ελένη Martin"
     assert_valid filled, "ua1"
     refute Gamba::PdfCheck.pdf_a_failure(Gamba.fill(blank, "name" => "Alice"), flavour: "ua1").nil?, "a fill in Helvetica is not PDF/UA"
@@ -338,6 +398,21 @@ class FormFontsTest < Minitest::Test
     path = File.join(Dir.mktmpdir, "form.pdf")
     File.binwrite(path, pdf)
     path
+  end
+
+  TYPED = "Zürich Œuvre ½ €"
+
+  # The file once a reader has typed text into the field, its value was (or none), and a viewer has drawn it: qpdf,
+  # asked to draw appearances anew, draws the value in the font the field's default appearance names.
+  def typed(pdf, name, text, was: nil)
+    qdf = Open3.capture2("qpdf", "--qdf", "--object-streams=disable", write(pdf), "-", binmode: true).first
+    value = "/V <FEFF#{text.encode(Encoding::UTF_16BE).unpack1("H*")}>"
+    was ? qdf.sub!("/V (#{was})", value) : qdf.sub!("/T (#{name})") { "#{_1}\n  #{value}" }
+    qdf.sub!("/Fields", "/NeedAppearances true\n  /Fields")
+    source = write(Open3.capture2("fix-qdf", stdin_data: qdf, binmode: true).first)
+    drawn = File.join(File.dirname(source), "typed.pdf")
+    system("qpdf", "--generate-appearances", source, drawn, exception: true)
+    File.binread(drawn)
   end
 
   # Each field's default appearance by its name.

@@ -6,6 +6,12 @@ module Gamba
       # An OpenType font with CFF outlines, embedded as a Type0 font over a CIDFontType0: its character identifiers
       # are glyph indices, as a CFF program that is not CID-keyed requires (ISO 32000-1 §9.7.4.2).
       class OTF < TTF
+        # A form field's default appearance names the composite font itself: there is no simple TrueType copy of
+        # CFF outlines.
+        def typing_font
+          nil
+        end
+
         def encode_text(text, options = {})
           text = text.chomp
           runs =
