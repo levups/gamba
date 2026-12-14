@@ -284,6 +284,18 @@ class NativeBreaksTest < Minitest::Test
     assert_raises(ArgumentError) { document.text "A", style: :body }
   end
 
+  # The start a page needs of a paragraph comes from its lines at the width asked, not at the last width it was
+  # measured at: five lines when narrow, one when wide.
+  def test_the_start_of_a_paragraph_comes_from_its_lines_at_the_width_asked
+    prawn = Prawn::Document.new
+    styles = Gamba::Layout::Styles.new(prawn, [])
+    text = Gamba::Layout::Text.new(**styles.text_arguments("alpha beta gamma delta epsilon", nil, {}))
+    text.height(prawn, 40)
+    text.height(prawn, 500)
+
+    assert_in_delta FIRST_LINE_POINTS + LINE_ADVANCE, text.first_height(prawn, 40, PAGE_POINTS), 0.01
+  end
+
   private
 
   def paragraph(lines)

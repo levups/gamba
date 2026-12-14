@@ -567,7 +567,7 @@ module Gamba
         height = height(prawn, width)
         return height if @trim
 
-        bottoms = @measured_box.line_bottoms
+        bottoms = laid_out_at(prawn, width).line_bottoms
         (bottoms.size <= @orphans) ? height : bottoms[@orphans - 1]
       end
 
