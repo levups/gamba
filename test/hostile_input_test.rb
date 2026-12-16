@@ -278,12 +278,24 @@ class HostileInputTest < Minitest::Test
   end
 
   def test_tokens_are_the_ones_the_parser_regex_finds
-    pieces = ["<", ">", "a", "<a", "<b>", "</b>", "<link href='x'>", "</link>", "\n", "<color rgb='ff0000'>", "x>y", "é", "&lt;"]
+    pieces = ["<", ">", "a", "<a", "<b>", "</b>", "<link href='x'>", "</link>", "\n", "<color rgb='ff0000'>", "x>y", "é", "&lt;", " < ", "<2", "</"]
     random = Random.new(42)
     2_000.times do
       string = Array.new(random.rand(12)) { pieces.sample(random:) }.join
       assert_equal string.scan(Prawn::Text::Formatted::Parser::PARSER_REGEX), Prawn::Text::Formatted::Parser.tokens(string), string
     end
+  end
+
+  def test_lone_less_than_signs_tokenize_in_linear_time
+    Timeout.timeout(SECONDS) { Prawn::Text::Formatted::Parser.format("a < " * 200_000) }
+    Timeout.timeout(SECONDS) { Prawn::Text::Formatted::Parser.format("<b>a</b> < " * 50_000) }
+  end
+
+  def test_a_less_than_sign_that_opens_no_tag_stays_text
+    texts = ->(string) { Prawn::Text::Formatted::Parser.format(string).map { [_1[:text], _1[:styles]] } }
+
+    assert_equal [["a < b, 1<2 ", []], ["c", [:bold]], [" <3 <", []]], texts.call("a < b, 1<2 <b>c</b> <3 <")
+    assert_equal [["x ", []], ["font", []]], texts.call("x <font")
   end
 
   def test_a_style_opened_again_and_again_stays_one_style

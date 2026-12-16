@@ -7,13 +7,18 @@ module Gamba
         # Turns inline markup (<b>, <i>, <u>, <strikethrough>, <sub>, <sup>, <link>, <a>, <color>, <font>, <br>)
         # into formatted text arrays, and back.
         class Parser
+          # Text runs up to a "<" that may open a tag. One followed by neither a letter nor "/", "!" or "?" opens none,
+          # in HTML (WHATWG HTML §13.2.5.6, tag open state) as in the tags Prawn reads: it stays text where Prawn drops it.
+          # Unrolled, so that text without "<" scans as fast as [^<\n]+.
+          TEXT = "(?:[^<\n]+(?:<(?![A-Za-z/!?])[^<\n]*)*|<(?![A-Za-z/!?])[^<\n]*(?:<(?![A-Za-z/!?])[^<\n]*)*)"
           PARSER_REGEX = Regexp.new(
             "\n|<b>|</b>|<i>|</i>|<u>|</u>|<strikethrough>|</strikethrough>|<sub>|</sub>|<sup>|</sup>|<link[^>]*>|</link>|" \
-            "<color[^>]*>|</color>|<font[^>]*>|</font>|<strong>|</strong>|<em>|</em>|<a[^>]*>|</a>|[^<\n]+",
+            "<color[^>]*>|</color>|<font[^>]*>|</font>|<strong>|</strong>|<em>|</em>|<a[^>]*>|</a>|#{TEXT}",
             Regexp::MULTILINE
           )
           # Past the last ">", no tag can end: only text and newlines are left.
-          TEXT_REGEX = /\n|[^<\n]+/
+          TEXT_REGEX = /\n|#{TEXT}/
+          TAG_START = %r{<[A-Za-z/!?]}
           ESCAPE_CHARS = {"&" => "&amp;", ">" => "&gt;", "<" => "&lt;"}.freeze
           UNESCAPE_CHARS = ESCAPE_CHARS.invert.freeze
           CMYK_ATTRIBUTES = %w[c m y k].freeze
@@ -45,7 +50,7 @@ module Gamba
           # first "<" past the last ">", only TEXT_REGEX can match.
           def self.tokens(string)
             last_tag_end = string.rindex(">")
-            cut = last_tag_end ? string.index("<", last_tag_end) : string.index("<")
+            cut = string.index(TAG_START, last_tag_end || 0)
             return string.scan(PARSER_REGEX) unless cut
 
             string[0, cut].scan(PARSER_REGEX).concat(string[cut..].scan(TEXT_REGEX))
