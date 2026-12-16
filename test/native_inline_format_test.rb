@@ -81,6 +81,10 @@ class NativeInlineFormatTest < Minitest::Test
     assert_equal "42", Gamba.escape_markup(42)
   end
 
+  def test_escaping_text_with_bytes_its_encoding_lacks_raises_as_drawing_it_does
+    assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.escape_markup("caf\xE9") }
+  end
+
   private
 
   # The URIs the first page links to, in drawing order.

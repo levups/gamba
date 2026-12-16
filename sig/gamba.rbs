@@ -19,6 +19,7 @@ module Gamba
   def self.combine: (untyped sources, ?page_size: untyped, ?orientation: untyped) -> untyped
   def self.document: (**untyped options) -> untyped
   def self.eager_load!: () -> untyped
+  def self.escape_markup: (untyped text) -> untyped
   def self.fill: (untyped pdf, ?untyped values, ?flatten: untyped, ?font: untyped, **untyped named) -> untyped
   def self.last_resort_font: () -> untyped
   def self.last_resort_font=: (untyped file) -> untyped
