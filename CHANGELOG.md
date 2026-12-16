@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [4.7.0] — 2026-12-16
+
+Inline formatting gets a documented way to escape user text.
+
+**New**
+- `Gamba.escape_markup(text)` escapes `&`, `<` and `>`, the only references inline formatting reads, so user text put between tags draws as typed; `h` and Rails' `tag` helpers also encode `'` and `"`, which the markup draws as `&#39;` and `&quot;`.
+
 ## [4.6.1] — 2026-12-13
 
 Text, tables, SVG and merging allocate far less with the same bytes, long paragraphs lay out in linear time, and YJIT no longer slows down render after render; text typed into a form field draws in the field's font, and masks repeated on every page stay on every page.
@@ -399,7 +406,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.6.1...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/levups/gamba/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/levups/gamba/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/levups/gamba/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/levups/gamba/compare/v4.4.0...v4.5.0
