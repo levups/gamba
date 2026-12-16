@@ -223,6 +223,16 @@ module Gamba
     IncrementalSignature.new(signing, appearance: appearance && Signing.box(appearance), password:).call(pdf)
   end
 
+  # Text made safe to put between the tags of inline formatting (inline_format: true): &, < and > become &amp;, &lt;
+  # and &gt;, the only references the markup reads, so the text is drawn as it is. ERB::Util.html_escape (h) and Rails'
+  # tag helpers also encode ' and ", which the markup draws as typed. Not for an attribute's value, such as href.
+  def self.escape_markup(text)
+    text = text.to_s
+    raise Prawn::Errors.invalid_text(text) unless text.valid_encoding?
+
+    Prawn::Text::Formatted::Parser.escape(text)
+  end
+
   # The number of pages of a PDF (bytes, or an IO).
   def self.page_count(pdf)
     PDF::Core::Reader.new(pdf.respond_to?(:read) ? pdf.read : pdf.to_s).pages.size

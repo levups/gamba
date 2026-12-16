@@ -66,6 +66,25 @@ class NativeInlineFormatTest < Minitest::Test
     assert_equal "inline_format: true reads the tags of a String, not of Array: give spans as they are", error.message
   end
 
+  # User text inside markup, escaped with Gamba.escape_markup, is drawn as typed, references and tags included.
+  def test_escaped_user_text_is_drawn_as_typed
+    comment = %(Alice's "cable" <2 m> & plug &amp; <b>)
+    markup = "Note: <b>#{Gamba.escape_markup(comment)}</b>"
+    native = Gamba.document { _1.text markup, inline_format: true }.to_s
+    prawn = Prawn::Document.new { text markup, inline_format: true }.render
+
+    [native, prawn].each do |pdf|
+      drawn = Gamba::PdfCheck.text_layout(pdf).first.glyphs.map(&:first).join
+
+      assert_equal "Note: #{comment}".delete(" "), drawn.delete(" ")
+    end
+    assert_equal "42", Gamba.escape_markup(42)
+  end
+
+  def test_escaping_text_with_bytes_its_encoding_lacks_raises_as_drawing_it_does
+    assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.escape_markup("caf\xE9") }
+  end
+
   private
 
   # The URIs the first page links to, in drawing order.
