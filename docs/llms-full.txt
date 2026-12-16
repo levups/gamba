@@ -319,7 +319,8 @@ Any of it can be built to attack the server that renders it.
   nothing about the content to someone without them.
 
 Inline formatting still turns `<link href="...">` into a clickable link. Escape user text before you put it inside
-markup. A word with no space to break at, thousands of characters long, takes time that grows with the square of its
+markup with `Gamba.escape_markup`: `h` and Rails' `tag` helpers also encode `'` and `"`, which the markup draws as
+typed. A word with no space to break at, thousands of characters long, takes time that grows with the square of its
 length, as in Prawn: limit the length of what users type.
 
 To report a vulnerability, see [SECURITY.md](https://github.com/levups/gamba/blob/main/SECURITY.md).
@@ -1595,6 +1596,15 @@ Span attributes
 ```ruby
 document.text "Payment terms", size: 14, weight: :bold
 document.text ["Due within ", {text: "30 days", weight: :bold}, ", by bank transfer."], color: "444444"
+```
+
+#### `Gamba.escape_markup(text)`
+
+Text made safe to put between the tags of `inline_format: true`: its `&`, `<` and `>` are escaped the way the markup reads them back, so it is drawn as typed. `h` and Rails’ `tag` helpers also encode `'` and `"`, which the markup draws as `&#39;` and `&quot;`. Not for an attribute’s value, such as a link’s `href`.
+
+```ruby
+comment = "Alice's cable <2 m> & plug"
+document.text "Note: <b>#{Gamba.escape_markup(comment)}</b>", inline_format: true
 ```
 
 #### `document.style(name, **attributes)`

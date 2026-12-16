@@ -135,6 +135,15 @@
           <div class="reference-pages"><img src="reference/text-be554358e8.png" width="360" height="86" alt="Payment terms in bold, then a grey line where 30 days is in bold" loading="lazy"></div>
         </div>
       </article>
+      <article id="escape-markup" class="reference-entry">
+        <h3 class="reference-signature"><code>Gamba.escape_markup(text)</code></h3>
+        <p>Text made safe to put between the tags of <code>inline_format: true</code>: its <code>&amp;</code>, <code>&lt;</code> and <code>&gt;</code> are escaped the way the markup reads them back, so it is drawn as typed. <code>h</code> and Rails’ <code>tag</code> helpers also encode <code>'</code> and <code>&quot;</code>, which the markup draws as <code>&amp;#39;</code> and <code>&amp;quot;</code>. Not for an attribute’s value, such as a link’s <code>href</code>.</p>
+        <div class="reference-example">
+<pre><code class="language-ruby"><span class="n">comment</span> <span class="o">=</span> <span class="s2">"Alice's cable &lt;2 m&gt; &amp; plug"</span>
+<span class="n">document</span><span class="p">.</span><span class="nf">text</span> <span class="s2">"Note: &lt;b&gt;</span><span class="si">#{</span><span class="no">Gamba</span><span class="p">.</span><span class="nf">escape_markup</span><span class="p">(</span><span class="n">comment</span><span class="p">)</span><span class="si">}</span><span class="s2">&lt;/b&gt;"</span><span class="p">,</span> <span class="ss">inline_format: </span><span class="kp">true</span></code></pre>
+          <div class="reference-pages"><img src="reference/escape-markup-d4d290cfb9.png" width="360" height="56" alt="Note: then, in bold, Alice&#39;s cable &lt;2 m&gt; &amp; plug" loading="lazy"></div>
+        </div>
+      </article>
       <article id="style" class="reference-entry">
         <h3 class="reference-signature"><code>document.style(name, **attributes)</code></h3>
         <p>Text attributes under a name, which <code>style:</code> then gives a text. The <code>:default</code> style applies to every text, and what a call passes wins over its style.</p>

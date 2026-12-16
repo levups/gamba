@@ -319,7 +319,8 @@ Any of it can be built to attack the server that renders it.
   nothing about the content to someone without them.
 
 Inline formatting still turns `<link href="...">` into a clickable link. Escape user text before you put it inside
-markup. A word with no space to break at, thousands of characters long, takes time that grows with the square of its
+markup with `Gamba.escape_markup`: `h` and Rails' `tag` helpers also encode `'` and `"`, which the markup draws as
+typed. A word with no space to break at, thousands of characters long, takes time that grows with the square of its
 length, as in Prawn: limit the length of what users type.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

@@ -5,6 +5,7 @@ Gamba:
   ".combine": [req sources, key page_size, key orientation]
   ".document": [keyrest options]
   ".eager_load!": []
+  ".escape_markup": [req text]
   ".fill": [req pdf, opt values, key flatten, key font, keyrest named]
   ".last_resort_font": []
   ".last_resort_font=": [req file]
