@@ -284,8 +284,9 @@
       block: "|table|"
       alt: "A table of SKU, Description and Qty with two rows, the second shaded"
       text: >-
-        A table with named columns, over rows that are hashes or objects answering those names. It runs over pages
-        with its header repeated; the block receives the <code>Prawn::Table</code> for spans and single cells.
+        A table with named columns, over rows that are hashes or objects answering those names; a cell takes a String
+        or spans, as a text does. It runs over pages with its header repeated; the block receives the
+        <code>Prawn::Table</code> for spans and single cells.
       options:
         Options: Gamba::Layout::Table::OPTIONS
         "Each column": Gamba::Layout::Table::COLUMN_OPTIONS

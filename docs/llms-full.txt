@@ -320,8 +320,9 @@ Any of it can be built to attack the server that renders it.
 
 Inline formatting still turns `<link href="...">` into a clickable link. Escape user text before you put it inside
 markup with `Gamba.escape_markup`: `h` and Rails' `tag` helpers also encode `'` and `"`, which the markup draws as
-typed. It escapes text, not an attribute's value: give a link from user data as a span's `link:`. A word with no space
-to break at, thousands of characters long, takes time that grows with the square of its length, as in Prawn: limit the
+typed. It escapes text, not an attribute's value: give a link from user data as a span's `link:`. Gamba's own API
+needs no escaping at all: a text and a table cell take spans, never read as markup. A word with no space to break
+at, thousands of characters long, takes time that grows with the square of its length, as in Prawn: limit the
 length of what users type.
 
 To report a vulnerability, see [SECURITY.md](https://github.com/levups/gamba/blob/main/SECURITY.md).
@@ -709,7 +710,7 @@ document.stack(header: true, gap: 10) do |category|
 end
 ```
 
-Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. A column given `header: true` heads its rows, as the titles head the columns: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads “Total HT” with “263,63 €”; it draws nothing, so give it a `weight` to see it too. Without `columns`, a table of hashes has those of its first row.
+Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. A column given `header: true` heads its rows, as the titles head the columns: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads “Total HT” with “263,63 €”; it draws nothing, so give it a `weight` to see it too. Without `columns`, a table of hashes has those of its first row. A cell takes spans as a text does, for a grey comment under a label: they draw what the same words escaped in markup draw, and are never read as markup, `inline_format` or not, so what users type needs no escaping.
 
 ```ruby
 lines = [{sku: "A-1", description: "Gadget", quantity: 2, total: "20,00"}]
@@ -1759,7 +1760,7 @@ end
 
 #### `document.table(rows, **options) { |table| … }` `container.table(rows, **options) { |table| … }`
 
-A table with named columns, over rows that are hashes or objects answering those names. It runs over pages with its header repeated; the block receives the `Prawn::Table` for spans and single cells. [More in the guide](https://levups.github.io/gamba/guide.html#tables).
+A table with named columns, over rows that are hashes or objects answering those names; a cell takes a String or spans, as a text does. It runs over pages with its header repeated; the block receives the `Prawn::Table` for spans and single cells. [More in the guide](https://levups.github.io/gamba/guide.html#tables).
 
 Options
 
