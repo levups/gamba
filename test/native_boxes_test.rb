@@ -53,7 +53,7 @@ class NativeBoxesTest < Minitest::Test
   def test_a_span_a_cell_cannot_draw_raises
     error = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: ["A", {txt: "B"}]}]) }.to_s }
 
-    assert_match(/\Aa span is \{txt: "B"\}: give a String, or a Hash with text: /, error.message)
+    assert_equal "a span is #{{txt: "B"}.inspect}: give a String, or a Hash with text: and the attributes it changes", error.message
   end
 
   def test_columns_are_those_of_the_first_row_unless_named_and_titles_come_from_their_names
