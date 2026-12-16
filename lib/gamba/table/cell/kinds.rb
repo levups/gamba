@@ -14,6 +14,10 @@ module Gamba
           end
 
           attr_writer :font, :text_color
+          # Set by Gamba's own tables: the spans a cell was given, then the fragments they make in its font and face,
+          # drawn as they are, inline_format or not.
+          attr_accessor :native_spans
+          attr_writer :fragments
 
           def initialize(pdf, point, options = {})
             @text_options = {}
@@ -119,7 +123,10 @@ module Gamba
 
           def text_box(extra_options = {})
             inline_format = @text_options[:inline_format]
-            if inline_format
+            if @fragments
+              options = drawn_text_options.except(:inline_format).merge(extra_options).merge(document: @pdf)
+              new_text_box(Prawn::Text::Formatted::Box, @fragments.map(&:dup), options)
+            elsif inline_format
               options = drawn_text_options.except(:inline_format).merge(extra_options).merge(document: @pdf)
               array = @pdf.text_formatter.format(@content, *(inline_format.is_a?(Array) ? inline_format : []))
               new_text_box(Prawn::Text::Formatted::Box, array, options)
@@ -129,16 +136,27 @@ module Gamba
           end
 
           def styled_width_of(text)
+            return fragments_width if @fragments && text.equal?(@content)
             return @pdf.width_of(text, @text_options) unless @sized_in_its_font
 
             with_font { @pdf.width_of(text, drawn_text_options) }
+          end
+
+          # As wide as Prawn measures the same words in markup (Prawn::Document#width_of with inline_format).
+          def fragments_width
+            with_font do
+              arranger = Prawn::Text::Formatted::Arranger.new(@pdf, drawn_text_options.except(:inline_format))
+              arranger.consumed = @fragments.map(&:dup)
+              arranger.finalize_line
+              arranger.line_width
+            end
           end
 
           def fallback_content_width
             fallback = Gamba::Layout::AutomaticFallback
             text = fallback.utf8_or_nil(@content)
             # Inline formatting names fonts and faces of its own: each run is measured in its own.
-            return styled_width_of(@content) if text.nil? || (!@text_options[:inline_format] && with_font { fallback.covers?(@pdf.font, text) })
+            return styled_width_of(@content) if @fragments || text.nil? || (!@text_options[:inline_format] && with_font { fallback.covers?(@pdf.font, text) })
 
             with_font { fallback.width_of(@pdf, @content, drawn_text_options) }
           end

@@ -2335,6 +2335,11 @@ module Gamba
           "#{font_style}: \"Name-#{font_style}.ttf\", then font: \"Name\"#{alternative}"
       end
 
+      # A table cell's spans as Prawn's fragments, in the cell's font and face, coloured as the cell.
+      def cell_fragments(spans, font, font_style)
+        span_fragments(spans, font, nil, font_style)
+      end
+
       private
 
       # Courier for Courier-Bold, and the options that reach the face it would take, while the document still has that

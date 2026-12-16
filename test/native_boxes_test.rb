@@ -25,6 +25,37 @@ class NativeBoxesTest < Minitest::Test
     assert_in_delta prawn.cursor, native.prawn.cursor, 0.001
   end
 
+  def test_a_cell_of_spans_draws_what_its_words_escaped_in_markup_draw_and_never_reads_them_as_markup
+    label = "Kit <A> & co"
+    comment = %(Alice's cable "FPL" <short>)
+    columns = {description: {}, quantity: {align: :right}}
+    escape = Prawn::Text::Formatted::Parser.method(:escape)
+    markup = "#{escape.call(label)}\n<font size='8'><color rgb='777777'>#{escape.call(comment)}</color></font>"
+    spans = [label, "\n", {text: comment, size: 8, color: "777777"}]
+    expected = Gamba.document { _1.table([{description: markup, quantity: 2}], columns:) { |table| table.cells.inline_format = true } }
+    drawn = Gamba.document { _1.table([{description: spans, quantity: 2}], columns:) { |table| table.cells.inline_format = true } }
+    plain = Gamba.document { _1.table([{description: spans, quantity: 2}], columns:) }
+
+    assert_equal pages(expected.to_s), pages(drawn.to_s)
+    assert_equal pages(expected.to_s), pages(plain.to_s)
+    assert_equal "DescriptionQuantity#{label}#{comment}2".b, glyphs(drawn.to_s).map(&:first).join.b
+  end
+
+  def test_spans_in_a_cell_take_their_attributes_and_the_cell_its_options
+    row = {name: {content: ["A", {text: "B", weight: :bold}, {text: "C", italic: true}], align: :right}, amount: "D"}
+    document = Gamba.document { _1.table([row], header: false, columns: {name: {width: 100, size: 9}, amount: {}}) }
+    a, b, c = glyphs(document.to_s)
+
+    assert_equal [["A", "Helvetica", 9.0], ["B", "Helvetica-Bold", 9.0], ["C", "Helvetica-Oblique", 9.0]], [a, b, c].map { _1.first(3) }
+    assert_operator a[3], :>, 60
+  end
+
+  def test_a_span_a_cell_cannot_draw_raises
+    error = assert_raises(ArgumentError) { Gamba.document { _1.table([{name: ["A", {txt: "B"}]}]) }.to_s }
+
+    assert_equal "a span is #{{txt: "B"}.inspect}: give a String, or a Hash with text: and the attributes it changes", error.message
+  end
+
   def test_columns_are_those_of_the_first_row_unless_named_and_titles_come_from_their_names
     document = Gamba.document { |yielded| yielded.table([{first_name: "Alice", city: "Paris"}]) }
 

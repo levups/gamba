@@ -320,8 +320,9 @@ Any of it can be built to attack the server that renders it.
 
 Inline formatting still turns `<link href="...">` into a clickable link. Escape user text before you put it inside
 markup with `Gamba.escape_markup`: `h` and Rails' `tag` helpers also encode `'` and `"`, which the markup draws as
-typed. It escapes text, not an attribute's value: give a link from user data as a span's `link:`. A word with no space
-to break at, thousands of characters long, takes time that grows with the square of its length, as in Prawn: limit the
+typed. It escapes text, not an attribute's value: give a link from user data as a span's `link:`. Gamba's own API
+needs no escaping at all: a text and a table cell take spans, never read as markup. A word with no space to break
+at, thousands of characters long, takes time that grows with the square of its length, as in Prawn: limit the
 length of what users type.
 
 To report a vulnerability, see [SECURITY.md](https://github.com/levups/gamba/blob/main/SECURITY.md).
@@ -462,6 +463,7 @@ A bug counts only when a specification or Prawn’s own documentation proves it;
 | --- | --- |
 | Encrypted documents have no `/ID` in their trailer, so qpdf and strict readers reject them | ISO 32000-1 §7.5.5, trailer dictionary, ID: “Required if an Encrypt entry is present” |
 | Built-in fonts measure Ÿ (byte 159) as ÿ, so right-aligned or wrapped text holding it overflows | ISO 32000-1 Annex D.2: WinAnsiEncoding maps byte 237 octal to Ydieresis, not ydieresis |
+| Inline formatting drops a `<` that opens no tag, as in “a < b” or “1<2”, and draws the text without it | Prawn documents `inline_format` as an HTML-esque string recognizing the tags it lists; a `<` followed by neither a letter nor `/`, `!` or `?` opens none of them, nor any tag in HTML, which keeps it as text (WHATWG HTML §13.2.5.6, tag open state) |
 | The faces of one font collection share their width cache, so text in one face is measured with another’s widths | `Prawn::Font#eql?` compares the file name, family and size, which every face of a `.ttc` shares; Prawn documents each face as a font of its own |
 | Wrapped text with a positive `character_spacing` runs past the right edge of its box, or past the left one aligned right | ISO 32000-1 §9.3.2 adds the character spacing to the displacement of every glyph, the last one of a word too, and Prawn documents `:width` as the width of the box; Prawn’s line wrapping measures each word on its own, without the spacing after its last glyph, so a line takes words that do not fit. Gamba counts that spacing before the next word of the same fragment; a negative spacing, which only breaks lines a little early, it leaves as Prawn does |
 | A word wider than its box, broken between its letters, runs out of the box where a pair of its letters is kerned apart | Prawn documents `:width` as the width of the box and draws text kerned by default, but measures the letters of a word too wide for its line one at a time, unkerned, so letters kerned apart, such as “ry” in Helvetica, are drawn wider than they were measured. Gamba takes a letter only if the letters taken so far with it also fit kerned; a pair kerned closer, or unkerned text, breaks where Prawn breaks it |
@@ -709,7 +711,7 @@ document.stack(header: true, gap: 10) do |category|
 end
 ```
 
-Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. A column given `header: true` heads its rows, as the titles head the columns: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads “Total HT” with “263,63 €”; it draws nothing, so give it a `weight` to see it too. Without `columns`, a table of hashes has those of its first row.
+Tables and images are boxes too, on the document, in a stack or in a row. A table has named columns: its rows are hashes, or objects answering the columns’ names, so nothing is counted by position. Each column takes a `title` (its name, spelled out, unless told), a `width`, an `align` and the text attributes `weight`, `italic`, `size` and `color`. `width: :fit` makes a column as wide as its widest cell, its title and padding included, no narrower than its `min_width`; the other columns share the rest. A column given `header: true` heads its rows, as the titles head the columns: a [tagged PDF](https://levups.github.io/gamba/guide.html#tagged-pdf) reads “Total HT” with “263,63 €”; it draws nothing, so give it a `weight` to see it too. Without `columns`, a table of hashes has those of its first row. A cell takes spans as a text does, for a grey comment under a label: they draw what the same words escaped in markup draw, and are never read as markup, `inline_format` or not, so what users type needs no escaping.
 
 ```ruby
 lines = [{sku: "A-1", description: "Gadget", quantity: 2, total: "20,00"}]
@@ -1759,7 +1761,7 @@ end
 
 #### `document.table(rows, **options) { |table| … }` `container.table(rows, **options) { |table| … }`
 
-A table with named columns, over rows that are hashes or objects answering those names. It runs over pages with its header repeated; the block receives the `Prawn::Table` for spans and single cells. [More in the guide](https://levups.github.io/gamba/guide.html#tables).
+A table with named columns, over rows that are hashes or objects answering those names; a cell takes a String or spans, as a text does. It runs over pages with its header repeated; the block receives the `Prawn::Table` for spans and single cells. [More in the guide](https://levups.github.io/gamba/guide.html#tables).
 
 Options
 

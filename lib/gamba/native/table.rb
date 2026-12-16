@@ -161,7 +161,7 @@ module Gamba
       def data
         @data ||= begin
           names = @columns.keys
-          body = @rows.map { |row| names.map { |name| value(row, name) } }
+          body = @rows.map { |row| names.map { |name| cell_value(value(row, name)) } }
           @header ? [@columns.map { |name, options| options.fetch(:title) { name.to_s.tr("_", " ").capitalize } }, *body] : body
         end
       end
@@ -171,6 +171,32 @@ module Gamba
         when Hash then row[name]
         when Array then raise ArgumentError, "a row is an array: rows are hashes, or objects answering the columns' names (Prawn's table of arrays is document.prawn.table)"
         else row.public_send(name)
+        end
+      end
+
+      # Spans, each a String or a Hash of its text and the attributes it changes, as a text's: a text cell drawn from
+      # them, its words never read as markup. Prawn's table would take the Array for a table nested in the cell.
+      def cell_value(value)
+        if spans?(value) then {content: spans_text(value), native_spans: value}
+        elsif value.is_a?(Hash) && spans?(value[:content]) then value.merge(content: spans_text(value[:content]), native_spans: value[:content])
+        else value
+        end
+      end
+
+      def spans?(value)
+        value.is_a?(Array) && value.all? { _1.is_a?(String) || _1.is_a?(Hash) }
+      end
+
+      def spans_text(spans)
+        spans.map { _1.is_a?(Hash) ? _1[:text].to_s : _1 }.join
+      end
+
+      # Once styled, each cell of spans takes its fragments, in its own font and face.
+      def resolve_spans(table)
+        table.cells.each do |cell|
+          next unless cell.is_a?(Prawn::Table::Cell::Text) && (spans = cell.native_spans)
+
+          cell.fragments = @styles.cell_fragments(spans, cell.font_name, cell.font_style)
         end
       end
 
@@ -272,6 +298,7 @@ module Gamba
               style(table.row(0), @header) if @header
               styled_widths(table) { @styling.call(table) } if @styling
               check_faces(table)
+              resolve_spans(table)
               @made = table
             end
           end

@@ -20,6 +20,15 @@
     - 'page 1: glyph 0 is ["Ÿ", "Helvetica", 12.0, 568.0, 44.62] instead of ["Ÿ", "Helvetica", 12.0, 570.0, 44.62]'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
     - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
+- bug: Inline formatting drops a "<" that opens no tag, as in "a < b" or "1<2", and draws the text without it
+  proof: 'Prawn documents inline_format as an HTML-esque string recognizing the tags it lists; a "<" followed by neither a letter nor "/", "!" or "?" opens none of them, nor any tag in HTML, which keeps it as text (WHATWG HTML §13.2.5.6, tag open state)'
+  prawn_issue:
+  examples:
+    - inline_format_lone_less_than
+  differences:
+    - 'page 1: glyph 7 is ["<", "Helvetica", 12.0, 76.32, 44.62] instead of [" ", "Helvetica", 12.0, 76.32, 44.62]'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi\z/'
+    - '/\Apage 1: \d+ pixel rows differ at 150 dpi in Poppler\z/'
 - bug: The faces of one font collection share their width cache, so text in one face is measured with another's widths
   proof: 'Prawn::Font#eql? compares the file name, family and size, which every face of a .ttc shares; Prawn documents each face as a font of its own'
   prawn_issue:
