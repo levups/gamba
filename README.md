@@ -321,8 +321,9 @@ Any of it can be built to attack the server that renders it.
 Inline formatting still turns `<link href="...">` into a clickable link. Escape user text before you put it inside
 markup with `Gamba.escape_markup`: `h` and Rails' `tag` helpers also encode `'` and `"`, which the markup draws as
 typed. It escapes text, not an attribute's value: give a link from user data as a span's `link:`. Gamba's own API
-needs no escaping at all: a text and a table cell take spans, never read as markup. A word with no space to break
-at, thousands of characters long, takes time that grows with the square of its length, as in Prawn: limit the
+needs no escaping at all: a text and a table cell take spans, an array of pieces, each a String or a Hash of its
+`text:` and the style it changes (`weight:`, `color:`, `link:`…), never read as markup. A word with no space to
+break at, thousands of characters long, takes time that grows with the square of its length, as in Prawn: limit the
 length of what users type.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
