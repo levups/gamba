@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [4.8.0] — 2026-12-17
+
+Gamba's own tables take spans in their cells, so what users type prints as typed without escaping, and inline formatting keeps a `<` that opens no tag.
+
+**New**
+- A cell of `table` takes spans, as `text` does (a String, or a Hash of its `text` and `weight`, `italic`, `size`, `color`, `font`, `link`, `underline`), alone or as a cell hash's `content`: they draw what the same words escaped in markup draw, and are never read as markup, `inline_format` or not.
+
+**Fixed**
+- Inline formatting keeps a `<` that opens no tag, as in "a < b", "1<2" or "<3", where Prawn drops it; a `<` followed by a letter still opens a tag.
+
 ## [4.7.0] — 2026-12-16
 
 Inline formatting gets a documented way to escape user text.
@@ -406,7 +416,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.7.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.8.0...HEAD
+[4.8.0]: https://github.com/levups/gamba/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/levups/gamba/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/levups/gamba/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/levups/gamba/compare/v4.5.0...v4.6.0
