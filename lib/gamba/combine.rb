@@ -196,6 +196,7 @@ module Gamba
       renumbered = Set.new.compare_by_identity
       first_entry = @structure[:nums].size
       used = copies.flat_map do |page|
+        repair_marked_content(page.data, parents)
         annotations = Array(value_of(page.data[:Annots])).map { value_of(_1) }.grep(Hash).select { renumbered.add?(_1) }
         [renumber_parent(page.data, :StructParents, parents), *annotations.map { renumber_parent(_1, :StructParent, parents) }]
       end
@@ -217,6 +218,49 @@ module Gamba
       types = {}
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
         !tree.key?(:ClassMap) && elements.each_key.none? { _1.key?(:ID) || standard_type(_1[:S], types) == :H }
+    end
+
+    # Damage to a Flate stream can leave just the ID of /MCID, which readers take for inline image data.
+    # The parent tree gives the tag at each MCID. Keep a reconstruction only if the original checksum agrees.
+    def repair_marked_content(page, parents)
+      return unless (entries = @reader.resolve(parents[page[:StructParents]])).is_a?(Array)
+
+      # Resizing wraps the original streams between two more for the transformation.
+      Array(value_of(page[:Contents])).each { |content| repair_content_stream(content, entries) }
+    end
+
+    def repair_content_stream(content, entries)
+      return unless content.is_a?(PDF::Core::Reference) && content.stream? && content.data.is_a?(Hash)
+      return unless content.data[:Filter] == PDF::Core::Reader::FLATE && !content.data[:DecodeParms]
+
+      bytes = content.stream
+      return unless (data = damaged_content(bytes))
+
+      repaired = data.gsub(%r{/[A-Za-z0-9]+[ \r\n]+ID (\d{1,9})>> BDC}n) do |fragment|
+        index = Regexp.last_match(1)
+        element = @reader.resolve(entries[index.to_i])
+        tag = element[:S] if element.is_a?(Hash)
+        next fragment unless tag.is_a?(PDF::Core::Name) && tag.value.bytesize <= 127
+
+        "#{PDF::Core.escape_name(tag.value)} <</MCID #{index}>> BDC"
+      end
+      return if repaired == data || Zlib.adler32(repaired) != bytes.unpack1("N", offset: bytes.bytesize - 4)
+
+      content.stream = Zlib::Deflate.deflate(repaired)
+    end
+
+    # Try only small streams: stop at the first full output buffer, or when inflation succeeds.
+    def damaged_content(bytes)
+      return unless bytes.bytesize.between?(6, 16_384)
+
+      inflater = Zlib::Inflate.new
+      inflater.inflate(bytes) { return }
+      nil
+    rescue Zlib::Error => error
+      inflater.flush_next_out if error.is_a?(Zlib::DataError) && inflater.total_in == bytes.bytesize
+    ensure
+      inflater&.reset
+      inflater&.close
     end
 
     # A parent tree entry of the source naming an element pruned names nothing instead, so that the element is not
