@@ -421,6 +421,28 @@ d) Tj"
     assert_nil catalog["/AcroForm"]
   end
 
+  def test_a_damaged_mcid_is_restored_only_when_the_checksum_confirms_the_tag
+    original = "/H1 <</MCID 0>> BDC BT /F1 12 Tf (alice) Tj ET EMC"
+    damaged = Zlib::Deflate.deflate(original.sub("1 <</MC", "\n\n\n"))
+    damaged[-4, 4] = [Zlib.adler32(original)].pack("N")
+    combined_stream = lambda do |tag, **options|
+      source = classic_pdf({
+        1 => "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>",
+        3 => PAGE.sub("/Contents", "/StructParents 0 /Contents"),
+        4 => stream(damaged).sub("/Length", "/Filter /FlateDecode /Length"),
+        6 => "<< /Type /StructTreeRoot /K [7 0 R] /ParentTree << /Nums [0 [7 0 R]] >> >>",
+        7 => "<< /Type /StructElem /S /#{tag} /P 6 0 R /Pg 3 0 R /K 0 >>"
+      })
+      reader = PDF::Core::Reader.new(Gamba.combine([source], **options))
+      contents = reader.resolve(reader.pages.first.last[:Contents])
+      (contents.is_a?(Array) ? reader.resolve(contents.fetch(1)) : contents).data
+    end
+
+    assert_equal original, Zlib.inflate(combined_stream.call("H1"))
+    assert_equal original, Zlib.inflate(combined_stream.call("H1", page_size: "A4"))
+    assert_equal damaged, combined_stream.call("H2")
+  end
+
   def test_nothing_of_a_page_left_out_is_written_even_unreferenced
     literal = ->(text) { PDF::Core::LiteralString.new(text) }
     tagged = Prawn::Document.new do
