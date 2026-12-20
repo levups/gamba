@@ -192,6 +192,36 @@ class FormsTest < Minitest::Test
     refute_includes plain, "/StructParent"
   end
 
+  def test_choice_fields_store_the_export_value_and_draw_the_label
+    [true, false].each do |list|
+      source = Prawn::Document.new do
+        field = choice_field "country", at: [40, 500], width: 120, height: 45, list:, options: ["France", "Belgium"]
+        field.data[:Opt] = [["FR", "France"], ["BE", "Belgium"]].map { |pair| pair.map { PDF::Core::LiteralString.new(_1) } }
+      end.render
+      %w[Belgium BE].each do |choice|
+        objects = PdfObjects.new(Gamba.fill(source, "country" => choice))
+        widget = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+
+        assert_equal "u:BE", widget["/V"]
+        assert_includes objects.stream(widget["/AP"]["/N"]), "(Belgium)"
+      end
+    end
+  end
+
+  def test_a_list_highlights_only_the_chosen_export_when_labels_match
+    source = Prawn::Document.new do
+      field = choice_field "city", at: [40, 500], width: 120, height: 45, list: true, options: ["Paris", "Paris"]
+      field.data[:Opt] = %w[FR US].map { |code| [PDF::Core::LiteralString.new(code), PDF::Core::LiteralString.new("Paris")] }
+    end.render
+    objects = PdfObjects.new(Gamba.fill(source, "city" => "US"))
+    widget = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+    drawing = objects.stream(widget["/AP"]["/N"])
+
+    assert_equal "u:US", widget["/V"]
+    assert_equal 1, drawing.scan(/ re f$/).size
+    assert_operator drawing.index(" re f"), :>, drawing.index("(Paris)")
+  end
+
   def test_fill_sets_values_and_draws_them_with_new_appearances
     filled = Gamba.fill(blank_form, "name" => "Alice Martin", "notes" => "Two lines\nof notes", "agree" => true, "size" => "m", "country" => "Belgique")
     fields = acro_form_fields(filled).to_h { [_1["fullname"], _1["value"]] }
