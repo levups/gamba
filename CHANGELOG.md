@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [4.8.1] — 2026-12-20
+
+Gamba keeps artwork and field values intact when filling forms, and keeps links and page sizes aligned when combining PDFs.
+
+**Fixed**
+- Flattening a form keeps page artwork even when its resource name would also have been used for a field.
+- A choice field shows the label and saves its export value. You can fill it by label or by code.
+- A list keeps its selected row in sync with its value, including when two labels export the same code.
+- Filling a text field past its character limit raises `ArgumentError`, including for comb fields and flattened forms.
+- `radio_buttons` rejects the reserved value `Off` before adding any buttons. Lowercase `off` remains valid.
+- An explicit `page_size` is in points even when the source PDF uses a different unit.
+- Links and bookmarks with XYZ destinations follow the target page when it is resized or turned.
+- The clickable quadrilaterals of a link move with its rectangle.
+- Combining a tagged PDF can recover damaged marked content identifiers in small Flate streams when the parent tree and the original checksum confirm the repair.
+
 ## [4.8.0] — 2026-12-17
 
 Gamba's own tables take spans in their cells, so what users type prints as typed without escaping, and inline formatting keeps a `<` that opens no tag.
@@ -416,7 +431,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.8.0...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.8.1...HEAD
+[4.8.1]: https://github.com/levups/gamba/compare/v4.8.0...v4.8.1
 [4.8.0]: https://github.com/levups/gamba/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/levups/gamba/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/levups/gamba/compare/v4.6.0...v4.6.1
