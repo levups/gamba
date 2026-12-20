@@ -62,6 +62,22 @@ class CombineTest < Minitest::Test
     end
   end
 
+  def test_an_explicit_page_size_is_in_points_even_with_a_custom_user_unit
+    source = Prawn::Document.new(page_size: [400, 600]) do
+      min_version(1.7)
+      state.page.dictionary.data[:UserUnit] = 2
+      text "Alice"
+    end.render
+    [[200, 300], [400, 600]].each do |size|
+      objects = PdfObjects.new(Gamba.combine([source], page_size: size))
+      page = objects.value(objects.pages.first)
+
+      assert_equal size, page["/MediaBox"].last(2).map { |length| length * page.fetch("/UserUnit", 1) }
+    end
+    original = PdfObjects.new(Gamba.combine([source]))
+    assert_equal 2, original.value(original.pages.first)["/UserUnit"]
+  end
+
   def test_a_page_size_scales_each_page_from_its_lower_left_corner_keeping_its_proportions
     source = document("alice", page_size: "LETTER")
     scale = [LABEL[0].to_f / LETTER[0], LABEL[1].to_f / LETTER[1]].min.round(4)

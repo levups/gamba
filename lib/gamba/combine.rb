@@ -789,6 +789,8 @@ module Gamba
         matrix, *sizes = transformation(page)
         # A page of a damaged page tree may carry page tree keys: they and what they lead to are left out.
         copy.data = @copier.copy(matrix ? page.except(:Parent, :B, :Kids, :Count, *BOXES, :Rotate, :Contents) : page.except(:Parent, :B, :Kids, :Count))
+        # An explicit size is in points, even when the source's box already has those numbers in other units.
+        copy.data.delete(:UserUnit) if @page_size
         copy.data[:Type] = :Page
         copy.data[:Parent] = @pages_reference
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.
