@@ -785,8 +785,8 @@ module Gamba
         page = page.merge(Rotate: (rotation(page) + rotate) % 360) unless rotate.zero?
         [copy, page]
       end
-      @page_matrices = {}.compare_by_identity
-      @moved_destinations = Set.new.compare_by_identity
+      @matrix_by_page = nil
+      @moved_destinations = nil
       annotations_to_move = []
       pages.each do |copy, page|
         matrix, *sizes = transformation(page)
@@ -799,7 +799,7 @@ module Gamba
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.
         copy.data[:Resources] ||= {}
         if matrix
-          @page_matrices[copy] = matrix
+          (@matrix_by_page ||= {}.compare_by_identity)[copy] = matrix
           reshape(copy.data, page, matrix, *sizes)
           annotations_to_move << [copy.data[:Annots], matrix] if copy.data[:Annots]
         end
@@ -903,10 +903,11 @@ module Gamba
             dictionary[:Dest] = link_destination(dictionary[:Dest])
           elsif (action = value_of(dictionary[:A])).is_a?(Hash) && action[:S] == GO_TO
             # Identical indirect actions can be shared by files in which the same name means different pages.
-            if named?(value_of(action[:D]))
-              dictionary[:A] = action.merge(D: copied_destination(value_of(action[:D])))
+            target = value_of(action[:D])
+            if named?(target)
+              dictionary[:A] = action.merge(D: copied_destination(target))
             else
-              move_destination(value_of(action[:D]))
+              move_destination(target)
             end
           end
           if dictionary.key?(:A)
@@ -1087,11 +1088,15 @@ module Gamba
     # Links and bookmarks can share one XYZ array. Its position follows the target page, even when the
     # page carrying the link stayed put. A null coordinate keeps the viewer's position on that axis.
     def move_destination(destination, source = nil)
-      return unless destination.is_a?(Array) && destination.size == 5 && destination[1] == XYZ
-      return unless (matrix = @page_matrices[destination.first]) && @moved_destinations.add?(destination)
+      return unless @matrix_by_page && destination.is_a?(Array) && destination.size == 5 && destination[1] == XYZ
+      return unless (matrix = @matrix_by_page[destination.first])
+
+      @moved_destinations ||= Set.new.compare_by_identity
+      return unless @moved_destinations.add?(destination)
 
       # A freshly copied bookmark can still have pending references. Read its coordinates from the source.
-      x, y = source ? source[2, 2].map { number(_1) } : destination[2, 2].map { numeric(value_of(_1)) }
+      x = source ? number(source[2]) : numeric(value_of(destination[2]))
+      y = source ? number(source[3]) : numeric(value_of(destination[3]))
       a, b, c, d, e, f = matrix
       destination[2] = a.zero? ? y && c * y + e : x && a * x + e
       destination[3] = d.zero? ? x && b * x + f : y && d * y + f
@@ -1281,16 +1286,34 @@ module Gamba
         next if moved.key?(dictionary) || !dictionary.is_a?(Hash) || !(rectangle = plain_box(dictionary[:Rect]))
 
         moved[dictionary] = true
-        corners = [apply(matrix, rectangle[0], rectangle[1]), apply(matrix, rectangle[2], rectangle[3])]
-        xs, ys = corners.transpose
-        dictionary[:Rect] = [xs.min, ys.min, xs.max, ys.max]
-        points = value_of(dictionary[:QuadPoints])
-        if points.is_a?(Array) && points.size.modulo(8).zero?
-          coordinates = points.map { numeric(value_of(_1)) }
-          dictionary[:QuadPoints] = coordinates.each_slice(2).flat_map { |x, y| apply(matrix, x, y) } if coordinates.all?
-        end
+        x1, y1 = apply(matrix, rectangle[0], rectangle[1])
+        x2, y2 = apply(matrix, rectangle[2], rectangle[3])
+        x1, x2 = x2, x1 if x1 > x2
+        y1, y2 = y2, y1 if y1 > y2
+        dictionary[:Rect] = [x1, y1, x2, y2]
+        move_quadrilaterals(dictionary, matrix) if dictionary.key?(:QuadPoints)
         turn_appearances(dictionary, matrix) unless matrix[1].zero? && matrix[2].zero? && matrix[0].positive?
       end
+    end
+
+    # The points can be shared. Write one new array, preserving their order and any incomplete source unchanged.
+    def move_quadrilaterals(annotation, matrix)
+      points = value_of(annotation[:QuadPoints])
+      return unless points.is_a?(Array) && points.size.modulo(8).zero?
+
+      a, b, c, d, e, f = matrix
+      moved = Array.new(points.size)
+      index = 0
+      while index < points.size
+        x = numeric(value_of(points[index]))
+        y = numeric(value_of(points[index + 1]))
+        return unless x && y
+
+        moved[index] = a * x + c * y + e
+        moved[index + 1] = b * x + d * y + f
+        index += 2
+      end
+      annotation[:QuadPoints] = moved
     end
 
     # Viewers fit an appearance's box into its Rect without turning it: a turned page turns its appearances

@@ -362,24 +362,34 @@ module Gamba
 
     def fill_choice(field, value)
       # An option can pair an export value with the label the reader sees. Keep accepting labels.
-      options = []
-      labels = Array(value_of(field[:Opt])).map do |option|
-        pair = Array(value_of(option))
-        label = decode_leniently(value_of(pair.last).to_s)
-        options << ((pair.size == 2) ? decode_leniently(value_of(pair.first).to_s) : label)
+      exports = []
+      labels = Array(value_of(field[:Opt])).map do |entry|
+        option = value_of(entry)
+        if option.is_a?(Array)
+          label = decode_leniently(value_of(option.last).to_s)
+          exports << ((option.size == 2) ? decode_leniently(value_of(option.first).to_s) : label)
+        else
+          label = decode_leniently(option.to_s)
+          exports << label
+        end
         label
       end
-      index = labels.index(value.to_s) || options.index(value.to_s)
+      requested = value.to_s
+      index = labels.index(requested) || exports.index(requested)
       raise ArgumentError, "#{value.inspect} is none of the options, #{labels.inspect}" unless index
 
-      value = options[index]
-      field[:dictionary][:V] = @appearances.string(value)
+      # Two labels can export the same value. Keep the row we chose, not the first row exporting it.
+      field[:dictionary][:V] = @appearances.string(exports[index])
+      field[:dictionary][:I] = [index] if field[:dictionary].key?(:I) || exports.count(exports[index]) > 1
       combo = field[:Ff].to_i.anybits?(Forms::COMBO)
       each_widget(field) do |widget, width, height, size|
-        widget[:AP] = {N: combo ? @appearances.text(labels[index], width, height, size, multiline: false, cells: nil) : @appearances.list(labels, index, width, height, size)}
+        appearance = if combo
+          @appearances.text(labels[index], width, height, size, multiline: false, cells: nil)
+        else
+          @appearances.list(labels, index, width, height, size)
+        end
+        widget[:AP] = {N: appearance}
       end
-      # An existing selection index must agree with the new value, including when the first option is selected.
-      field[:dictionary][:I] = [options.index(value.to_s)] if field[:dictionary].key?(:I)
     end
 
     # Each widget, its size and font size; drawn in an embedded font, the widget's default appearance names it, and so
