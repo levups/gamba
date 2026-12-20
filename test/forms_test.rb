@@ -397,6 +397,18 @@ class FormsTest < Minitest::Test
     assert_equal 1, objects.stream(widget["/AP"]["/N"]).scan(/ re f$/).size
   end
 
+  def test_a_filled_list_does_not_keep_the_previous_selection_index
+    source = Prawn::Document.new do
+      field = choice_field "country", at: [40, 500], width: 120, height: 45, list: true, options: ["France", "Belgium"], value: "France"
+      field.data[:I] = [0]
+    end.render
+    objects = PdfObjects.new(Gamba.fill(source, "country" => "Belgium"))
+    widget = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+
+    assert_equal "u:Belgium", widget["/V"]
+    assert_equal [1], widget["/I"]
+  end
+
   def test_combined_forms_keep_their_fields_renamed_where_two_share_a_name
     alice = Prawn::Document.new { text_field "name", at: [0, 700], width: 100, height: 20, value: "Alice" }.render
     bob = Prawn::Document.new do

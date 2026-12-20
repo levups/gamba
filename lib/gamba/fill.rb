@@ -366,6 +366,8 @@ module Gamba
       each_widget(field) do |widget, width, height, size|
         widget[:AP] = {N: combo ? @appearances.text(value.to_s, width, height, size, multiline: false, cells: nil) : @appearances.list(options, value.to_s, width, height, size)}
       end
+      # An existing selection index must agree with the new value, including when the first option is selected.
+      field[:dictionary][:I] = [options.index(value.to_s)] if field[:dictionary].key?(:I)
     end
 
     # Each widget, its size and font size; drawn in an embedded font, the widget's default appearance names it, and so
