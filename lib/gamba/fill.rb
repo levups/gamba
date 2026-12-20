@@ -125,8 +125,9 @@ module Gamba
 
       # A list box shows every option the file gives: a character of another option that the font, Helvetica or
       # font:, cannot draw shows as "?", and only the value set, the caller's own, raises.
-      def list(options, value, width, height, size)
-        list_appearance(options, value, width, height, size, font: @font, drawn: options.map { (_1 == value) ? _1 : drawable(_1) })
+      def list(labels, selected, width, height, size)
+        drawn = labels.map.with_index { |label, index| (index == selected) ? label : drawable(label) }
+        list_appearance(labels.each_index, selected, width, height, size, font: @font, drawn:)
       end
 
       def drawable(text)
@@ -358,13 +359,22 @@ module Gamba
     end
 
     def fill_choice(field, value)
-      options = Array(value_of(field[:Opt])).map { decode_leniently(Array(value_of(_1)).last.to_s) }
-      raise ArgumentError, "#{value.inspect} is none of the options, #{options.inspect}" unless options.include?(value.to_s)
+      # An option can pair an export value with the label the reader sees. Keep accepting labels.
+      options = []
+      labels = Array(value_of(field[:Opt])).map do |option|
+        pair = Array(value_of(option))
+        label = decode_leniently(value_of(pair.last).to_s)
+        options << ((pair.size == 2) ? decode_leniently(value_of(pair.first).to_s) : label)
+        label
+      end
+      index = labels.index(value.to_s) || options.index(value.to_s)
+      raise ArgumentError, "#{value.inspect} is none of the options, #{labels.inspect}" unless index
 
-      field[:dictionary][:V] = @appearances.string(value.to_s)
+      value = options[index]
+      field[:dictionary][:V] = @appearances.string(value)
       combo = field[:Ff].to_i.anybits?(Forms::COMBO)
       each_widget(field) do |widget, width, height, size|
-        widget[:AP] = {N: combo ? @appearances.text(value.to_s, width, height, size, multiline: false, cells: nil) : @appearances.list(options, value.to_s, width, height, size)}
+        widget[:AP] = {N: combo ? @appearances.text(labels[index], width, height, size, multiline: false, cells: nil) : @appearances.list(labels, index, width, height, size)}
       end
     end
 
