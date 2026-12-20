@@ -156,6 +156,8 @@ module Gamba
       raise ArgumentError, "buttons is #{buttons.inspect}: give each value its top left corner, {\"yes\" => [x, y]}" unless buttons.is_a?(Hash) && !buttons.empty?
       raise ArgumentError, "selected is #{selected.inspect}: one of #{buttons.keys.inspect}" unless selected.nil? || buttons.key?(selected)
 
+      raise ArgumentError, 'value is "Off": it names the state of a button turned off, give another' if buttons.key?("Off") || buttons.key?(:Off)
+
       parent = radio_group(name, tooltip)
       parent.data[:V] = selected.to_s.to_sym if selected
       buttons.each { |value, corner| radio_widget(name, parent, value.to_s.to_sym, corner, size, value == selected) }

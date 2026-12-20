@@ -32,6 +32,16 @@ class FormsTest < Minitest::Test
     end
   end
 
+  def test_radio_buttons_refuse_the_reserved_off_state_before_adding_widgets
+    document = Prawn::Document.new
+    ["Off", :Off].each do |reserved|
+      assert_raises(ArgumentError) { document.radio_buttons "plan", buttons: {"Pro" => [60, 500], reserved => [20, 500]}, selected: reserved }
+    end
+    document.radio_buttons "plan", buttons: {"Pro" => [60, 500], "off" => [20, 500]}, selected: "off"
+
+    assert_equal ["/off"], acro_form_fields(document.render).map { _1["value"] }.uniq
+  end
+
   def test_a_check_box_and_radio_buttons_have_an_appearance_for_each_state
     objects = qpdf_objects(order_form)
     widgets = objects.values.filter_map { _1["value"] }.select { _1["/Subtype"] == "/Widget" }
