@@ -109,6 +109,19 @@ class CombineTest < Minitest::Test
     assert_glyphs_near glyphs(rotated), glyphs(combined)
   end
 
+  def test_turning_a_link_keeps_its_point_order_and_the_unspecified_xyz_axis
+    source = Prawn::Document.new(page_size: [400, 600]) do
+      min_version(1.7)
+      link_annotation [100, 400, 200, 440], QuadPoints: [100, 400, 200, 400, 200, 440, 100, 440], Dest: dest_xyz(nil, 440)
+    end.render
+    objects = PdfObjects.new(Gamba.combine([source], orientation: :landscape))
+    link = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+
+    assert_equal [160, 100, 200, 200], link["/Rect"]
+    assert_equal [200, 100, 200, 200, 160, 200, 160, 100], link["/QuadPoints"]
+    assert_equal [objects.pages.first, "/XYZ", 160, nil, nil], link["/Dest"]
+  end
+
   def test_a_links_quadrilaterals_move_with_its_rectangle
     source = Prawn::Document.new(page_size: [400, 600]) do
       min_version(1.7)

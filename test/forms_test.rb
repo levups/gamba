@@ -464,6 +464,19 @@ class FormsTest < Minitest::Test
     assert_equal 1, objects.stream(widget["/AP"]["/N"]).scan(/ re f$/).size
   end
 
+  def test_the_selected_index_distinguishes_labels_with_the_same_export
+    source = Prawn::Document.new do
+      field = choice_field "city", at: [40, 500], width: 120, height: 45, list: true, options: ["Paris", "Lyon"]
+      field.data[:Opt] = %w[Paris Lyon].map { |city| [PDF::Core::LiteralString.new("FR"), PDF::Core::LiteralString.new(city)] }
+      field.data[:V] = PDF::Core::LiteralString.new("FR")
+    end.render
+    objects = PdfObjects.new(Gamba.fill(source, "city" => "Lyon"))
+    widget = objects.value(objects.value(objects.pages.first)["/Annots"].first)
+
+    assert_equal "u:FR", widget["/V"]
+    assert_equal [1], widget["/I"]
+  end
+
   def test_a_filled_list_does_not_keep_the_previous_selection_index
     source = Prawn::Document.new do
       field = choice_field "country", at: [40, 500], width: 120, height: 45, list: true, options: ["France", "Belgium"], value: "France"
