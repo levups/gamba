@@ -1251,6 +1251,11 @@ module Gamba
         corners = [apply(matrix, rectangle[0], rectangle[1]), apply(matrix, rectangle[2], rectangle[3])]
         xs, ys = corners.transpose
         dictionary[:Rect] = [xs.min, ys.min, xs.max, ys.max]
+        points = value_of(dictionary[:QuadPoints])
+        if points.is_a?(Array) && points.size.modulo(8).zero?
+          coordinates = points.map { numeric(value_of(_1)) }
+          dictionary[:QuadPoints] = coordinates.each_slice(2).flat_map { |x, y| apply(matrix, x, y) } if coordinates.all?
+        end
         turn_appearances(dictionary, matrix) unless matrix[1].zero? && matrix[2].zero? && matrix[0].positive?
       end
     end
