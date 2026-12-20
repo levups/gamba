@@ -326,6 +326,9 @@ module Gamba
     def fill_text(field, value)
       flags = field[:Ff].to_i
       text = value.to_s
+      max_length = value_of(field[:MaxLen])
+      valid_length = max_length.is_a?(Integer) && max_length.positive?
+      Forms.check_text(text, comb: false, max_length:) if valid_length
       password = flags.anybits?(Forms::PASSWORD)
       # A password is drawn as asterisks and never stored (ISO 32000-1 §12.7.4.3, Table 228), as text_field does.
       if password
@@ -334,9 +337,8 @@ module Gamba
         field[:dictionary][:V] = @appearances.string(text)
       end
       shown = password ? "*" * text.length : text
-      max_length = value_of(field[:MaxLen])
-      # A crafted file's MaxLen may be anything: the value is then drawn on one line, not in cells.
-      cells = max_length if flags.anybits?(Forms::COMB) && max_length.is_a?(Integer) && max_length.positive?
+      # A malformed MaxLen gives no usable cell count.
+      cells = max_length if flags.anybits?(Forms::COMB) && valid_length
       each_widget(field) do |widget, width, height, size|
         widget[:AP] = {N: @appearances.text(shown, width, height, size, multiline: flags.anybits?(Forms::MULTILINE), cells:)}
       end

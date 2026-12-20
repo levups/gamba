@@ -338,6 +338,16 @@ class FormsTest < Minitest::Test
     assert_raises(Prawn::Errors::IncompatibleStringEncoding) { Gamba.fill(form, "name" => "Ελένη") }
   end
 
+  def test_fill_respects_the_maximum_number_of_characters
+    [true, false].each do |comb|
+      source = Prawn::Document.new { text_field "code", at: [20, 500], width: 120, height: 25, comb:, max_length: 4 }.render
+
+      assert_raises(ArgumentError) { Gamba.fill(source, "code" => "ABCDE") }
+      assert_raises(ArgumentError) { Gamba.fill(source, {"code" => "ABCDE"}, flatten: true) }
+      assert_equal "u:ABCD", acro_form_fields(Gamba.fill(source, "code" => "ABCD")).first["value"]
+    end
+  end
+
   def test_fill_draws_a_comb_with_an_unusable_max_length_on_one_line
     [0, 2.5, PDF::Core::LiteralString.new("5")].each do |max_length|
       form = Prawn::Document.new { text_field("code", at: [0, 700], width: 100, height: 20, comb: true, max_length: 4).data[:MaxLen] = max_length }.render
