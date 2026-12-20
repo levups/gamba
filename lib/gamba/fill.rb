@@ -484,21 +484,24 @@ module Gamba
 
         widgets.each { flattened[value_of(_1)] = true }
         drawing = +"Q\n"
-        xobjects = {}
-        widgets.each_with_index do |widget, index|
+        resources = value_of(page.data[:Resources]).dup || {}
+        xobjects = (value_of(resources[:XObject]) || {}).dup
+        index = 0
+        widgets.each do |widget|
           dictionary = value_of(widget)
           next if dictionary[:F].to_i.anybits?(HIDDEN)
 
           form = appearance(dictionary)
           next unless form
 
+          index += 1 while xobjects.key?(:"Flat#{index}")
           name = :"Flat#{index}"
+          index += 1
           xobjects[name] = form
           drawing << "q\n#{PDF::Core.real_params(placement(form, rectangle(dictionary)))} cm\n/#{name} Do\nQ\n"
         end
         others.empty? ? page.data.delete(:Annots) : page.data[:Annots] = others
-        resources = value_of(page.data[:Resources]).dup || {}
-        resources[:XObject] = (value_of(resources[:XObject]) || {}).merge(xobjects)
+        resources[:XObject] = xobjects
         page.data[:Resources] = resources
         opening = reference({}).tap { _1.stream = +"q\n" }
         closing = reference({}).tap { _1.stream = drawing }

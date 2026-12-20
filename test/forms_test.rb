@@ -201,6 +201,23 @@ class FormsTest < Minitest::Test
     ["Alice Martin", "of notes", "Belgique"].each { assert_includes text, _1 }
   end
 
+  def test_flattening_preserves_a_page_object_named_flat0
+    source = Prawn::Document.new do
+      logo = ref!(Type: :XObject, Subtype: :Form, BBox: [0, 0, 40, 40], Resources: {})
+      logo.stream = +"0 0 40 40 re f\n"
+      state.page.xobjects[:Flat0] = logo
+      add_content "q 1 0 0 1 10 10 cm /Flat0 Do Q"
+      text_field "name", at: [100, 500], width: 120, height: 24
+    end.render
+    objects = PdfObjects.new(Gamba.fill(source, {"name" => "Alice"}, flatten: true))
+    page = objects.value(objects.pages.first)
+    forms = objects.value(objects.value(page["/Resources"])["/XObject"])
+
+    assert_includes objects.stream(forms.fetch("/Flat0")), "0 0 40 40 re f"
+    assert_includes objects.content(objects.pages.first), "/Flat0 Do"
+    assert_equal 1, forms.values.count { objects.stream(_1).include?("(Alice)") }
+  end
+
   def test_a_flattened_form_draws_its_values_into_the_page_and_keeps_no_field
     values = {"name" => "Alice Martin", "agree" => true, "size" => "m", "country" => "Belgique"}
     filled = Gamba.fill(blank_form, values)
