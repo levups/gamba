@@ -303,6 +303,36 @@ d) Tj"
     assert_equal 2, mutool(combined, "outline").lines.size
   end
 
+  def test_xyz_links_follow_the_destination_pages_scale
+    source = Prawn::Document.new(page_size: [200, 300]) do
+      start_new_page(size: [400, 600])
+      target = dest_xyz(100, 440, 2)
+      add_dest "second", target
+      go_to_page(1)
+      link_annotation [0, 0, 40, 20], Dest: target
+      link_annotation [0, 30, 40, 50], A: {S: :GoTo, D: PDF::Core::LiteralString.new("second")}
+    end.render
+    objects = PdfObjects.new(Gamba.combine([source], page_size: [200, 300]))
+    direct, action = objects.value(objects.pages.first)["/Annots"].map { objects.value(_1) }
+
+    assert_equal [objects.pages.last, "/XYZ", 50, 220, 2], direct["/Dest"]
+    assert_equal direct["/Dest"], action["/A"]["/D"]
+  end
+
+  def test_identical_actions_resolve_a_name_in_their_own_source
+    sources = [100, 200].map do |left|
+      Prawn::Document.new(page_size: [400, 600]) do
+        add_dest "second", dest_xyz(ref!(left), 440, 2)
+        link_annotation [0, 30, 40, 50], A: ref!(S: :GoTo, D: PDF::Core::LiteralString.new("second"))
+      end.render
+    end
+    objects = PdfObjects.new(Gamba.combine(sources, page_size: [200, 300]))
+    objects.pages.zip([50, 100]).each do |page, left|
+      link = objects.value(objects.value(page)["/Annots"].first)
+      assert_equal [page, "/XYZ", left, 220, 2], objects.value(link["/A"])["/D"]
+    end
+  end
+
   def test_bookmarks_and_named_link_destinations_land_on_the_copies
     alice = Prawn::Document.new do
       text "alice 1"

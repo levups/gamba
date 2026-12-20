@@ -21,6 +21,7 @@ module Gamba
     MAX_OUTLINE_ITEMS = 100_000
     MAX_NAME_TREE_DEPTH = 64
     GO_TO = PDF::Core::Name.new(value: "GoTo")
+    XYZ = PDF::Core::Name.new(value: "XYZ")
     # A quarter turn counterclockwise, the way combine_pdf turns a page to the requested orientation.
     QUARTER_TURN = ROTATIONS.fetch(270)
     DUBLIN_CORE_NAMESPACE = "http://purl.org/dc/elements/1.1/"
@@ -784,6 +785,8 @@ module Gamba
         page = page.merge(Rotate: (rotation(page) + rotate) % 360) unless rotate.zero?
         [copy, page]
       end
+      @page_matrices = {}.compare_by_identity
+      @moved_destinations = Set.new.compare_by_identity
       annotations_to_move = []
       pages.each do |copy, page|
         matrix, *sizes = transformation(page)
@@ -794,6 +797,7 @@ module Gamba
         # A page names its resources even when it has none (ISO 32000-1 §7.7.3.3): qpdf 12.4 repairs a page without.
         copy.data[:Resources] ||= {}
         if matrix
+          @page_matrices[copy] = matrix
           reshape(copy.data, page, matrix, *sizes)
           annotations_to_move << [copy.data[:Annots], matrix] if copy.data[:Annots]
         end
@@ -893,10 +897,15 @@ module Gamba
           dictionary = annotation.is_a?(PDF::Core::Reference) ? annotation.data : annotation
           next unless dictionary.is_a?(Hash)
 
-          if named?(dictionary[:Dest])
-            dictionary[:Dest] = copied_destination(dictionary[:Dest])
-          elsif (action = dictionary[:A]).is_a?(Hash) && action[:S] == GO_TO && named?(action[:D])
-            dictionary[:A] = action.merge(D: copied_destination(action[:D]))
+          if dictionary.key?(:Dest)
+            dictionary[:Dest] = link_destination(dictionary[:Dest])
+          elsif (action = value_of(dictionary[:A])).is_a?(Hash) && action[:S] == GO_TO
+            # Identical indirect actions can be shared by files in which the same name means different pages.
+            if named?(value_of(action[:D]))
+              dictionary[:A] = action.merge(D: copied_destination(value_of(action[:D])))
+            else
+              move_destination(value_of(action[:D]))
+            end
           end
           if dictionary.key?(:A)
             action = acting_on_fields_kept(dictionary[:A])
@@ -1065,6 +1074,27 @@ module Gamba
       true
     end
 
+    def link_destination(destination)
+      resolved = value_of(destination)
+      return copied_destination(resolved) if named?(resolved)
+
+      move_destination(resolved)
+      destination
+    end
+
+    # Links and bookmarks can share one XYZ array. Its position follows the target page, even when the
+    # page carrying the link stayed put. A null coordinate keeps the viewer's position on that axis.
+    def move_destination(destination, source = nil)
+      return unless destination.is_a?(Array) && destination.size == 5 && destination[1] == XYZ
+      return unless (matrix = @page_matrices[destination.first]) && @moved_destinations.add?(destination)
+
+      # A freshly copied bookmark can still have pending references. Read its coordinates from the source.
+      x, y = source ? source[2, 2].map { number(_1) } : destination[2, 2].map { numeric(value_of(_1)) }
+      a, b, c, d, e, f = matrix
+      destination[2] = a.zero? ? y && c * y + e : x && a * x + e
+      destination[3] = d.zero? ? x && b * x + f : y && d * y + f
+    end
+
     def named?(destination)
       destination.is_a?(PDF::Core::ByteString) || destination.is_a?(String) || destination.is_a?(PDF::Core::Name)
     end
@@ -1078,6 +1108,7 @@ module Gamba
       return nil unless destination.is_a?(Array) && !destination.empty?
 
       copied = @copier.copy(destination)
+      move_destination(copied, destination)
       copied.first.nil? ? nil : copied
     end
 
