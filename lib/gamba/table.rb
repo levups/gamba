@@ -149,10 +149,13 @@ module Gamba
       protected
 
       def set_background_color(cell, started_new_page_at_row)
-        if @row_colors && (!@header || cell.row.positive?)
-          index = cell.row - [started_new_page_at_row, number_of_header_rows].max
-          cell.background_color ||= @row_colors[index % @row_colors.length]
-        end
+        return cell unless @row_colors
+
+        headers = number_of_header_rows
+        return cell if cell.row < headers
+
+        index = cell.row - [started_new_page_at_row, headers].max
+        cell.background_color ||= @row_colors[index % @row_colors.length]
         cell
       end
 
