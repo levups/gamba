@@ -40,8 +40,8 @@ module Gamba
       source = clone_element_source(referenced_element_source)
 
       if referenced_element_class == Prawn::SVG::Elements::Viewport
-        source.attributes["width"] = @width || "100%"
-        source.attributes["height"] = @height || "100%"
+        source.attributes["width"] = dimension(@width, source.attributes["width"])
+        source.attributes["height"] = dimension(@height, source.attributes["height"])
       end
 
       document.drawing_through_use(referenced_element_source) do
@@ -53,6 +53,13 @@ module Gamba
     end
 
     private
+
+    # SVG 2 §5.5: auto on use leaves the referenced dimension in place.
+    def dimension(override, original)
+      return override if override && !override.strip.casecmp?("auto")
+
+      (original && !original.strip.casecmp?("auto")) ? original : "100%"
+    end
 
     def resolve_local_reference(id)
       referenced_element = @document.elements_by_id[id]
