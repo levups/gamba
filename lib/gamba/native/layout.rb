@@ -2010,11 +2010,13 @@ module Gamba
       end
 
       def paint(prawn, left, top, width, stretched_height = nil)
-        decorate(prawn, left, top, width, @fixed_height || stretched_height || height(prawn, width))
+        box_height = box_height(prawn, width, stretched_height)
+        decorate(prawn, left, top, width, box_height || height(prawn, width))
         column_width = column_width(width)
         split(prawn, width).each_with_index do |children, index|
           child_left = left + @padding_left + (index * (column_width + @column_gap))
           child_top = top - @padding_top
+          child_top -= vertical_offset(box_height, column_height(prawn, width, children)) if aligned?(box_height)
           children.each do |child|
             child.paint_tagged(prawn, child_left, child_top, column_width)
             child_top -= child.height(prawn, column_width) + @gap

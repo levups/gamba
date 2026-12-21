@@ -32,6 +32,26 @@ class NativeColumnsTest < Minitest::Test
     end
   end
 
+  def test_each_column_aligns_like_a_stack_in_a_row
+    [{height: 150}, {min_height: 150}].product(%i[center bottom]).each do |size, valign|
+      options = {**size, valign:, padding: 8}
+      columns = Gamba.document do |document|
+        document.columns(count: 2, **options) do |column|
+          column.text "Alice"
+          column.text "Bob\nSmith"
+        end
+      end
+      expected = Gamba.document do |document|
+        document.row(**options) do |row|
+          row.stack { |stack| stack.text "Alice" }
+          row.stack { |stack| stack.text "Bob\nSmith" }
+        end
+      end
+
+      assert_empty Gamba::PdfCheck.page_differences(expected.to_s, columns.to_s), options.inspect
+    end
+  end
+
   def test_columns_move_whole_to_the_next_page
     document = Gamba.document(margin: 36) do |yielded|
       yielded.text "Above\n" * 45
