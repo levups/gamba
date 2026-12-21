@@ -106,9 +106,11 @@ module Gamba
       expanded_names = nil
       closed = false
       loop do
-        scanner.skip(SPACES)
+        separated = scanner.skip(SPACES)
         break if scanner.skip(">")
         break closed = true if scanner.skip("/>")
+        # REXML 3.5 rejects adjacent attributes that earlier versions accepted.
+        raise Unsupported unless separated
 
         attribute = scanner.scan(QNAME) or raise Unsupported
         prefix = scanner[1]
