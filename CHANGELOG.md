@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [4.8.2] — 2026-12-21
+
+Gamba aligns columns, measures ligatures and keeps table headers and reused SVGs consistent.
+
+**Fixed**
+- Columns respect vertical alignment when given a fixed or minimum height.
+- Character spacing accounts for ligatures in the requested font style.
+- Alternating table row colors start after all header rows on every page.
+- SVG `use` keeps each dimension of the referenced `svg` or `symbol` unless explicitly overridden.
+- SVG parsing follows the installed REXML version when attributes lack separating whitespace.
+
 ## [4.8.1] — 2026-12-20
 
 Gamba keeps artwork and field values intact when filling forms, and keeps links and page sizes aligned when combining PDFs.
@@ -431,7 +442,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.8.1...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.8.2...HEAD
+[4.8.2]: https://github.com/levups/gamba/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/levups/gamba/compare/v4.8.0...v4.8.1
 [4.8.0]: https://github.com/levups/gamba/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/levups/gamba/compare/v4.6.1...v4.7.0
