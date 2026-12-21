@@ -56,6 +56,7 @@ class SvgXmlParserTest < Minitest::Test
     "single quotes holding double ones" => %(#{SVG}<text font-family='"Alice"'>x</text></svg>),
     "spaces around equals" => %(#{SVG}<rect width = "1"\n\theight\t=\t'2' /></svg>),
     "form feed" => %(#{SVG}<rect\fwidth="1"/></svg>),
+    "adjacent single-quoted attributes" => "#{SVG}<rect x='1'y='2'></rect></svg>",
     "attributes without spaces" => %(#{SVG}<rect width="1"height="2"/></svg>),
     "undeclared prefix" => "#{SVG}<x:rect/></svg>",
     "undeclared attribute prefix" => %(#{SVG}<rect x:width="1"/></svg>),
