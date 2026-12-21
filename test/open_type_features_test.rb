@@ -18,6 +18,21 @@ class OpenTypeFeaturesTest < Minitest::Test
     assert_equal [["f".ord, "i".ord]], layout.shape("fi".codepoints).map(&:last)
   end
 
+  def test_character_spacing_counts_ligatures_in_the_requested_style
+    document = Prawn::Document.new
+    document.font_families["Post"] = {
+      normal: {file: FONT},
+      bold: {file: FONT, features: [:liga]}
+    }
+    document.font "Post"
+    document.character_spacing(5) do
+      styled = document.width_of("fi", style: :bold)
+      document.font "Post", style: :bold
+
+      assert_equal document.width_of("fi"), styled
+    end
+  end
+
   def test_text_with_ligatures_extracts_as_typed
     pdf = Prawn::Document.new {
       font FONT, features: %i[liga kern]

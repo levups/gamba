@@ -289,7 +289,7 @@ module Gamba
         # Without spacing the glyphs need no counting, which ligatures make a shaping pass.
         return width if character_spacing.zero?
 
-        character_count = @document.font.character_count(encoded_string)
+        character_count = font.character_count(encoded_string)
         character_count.positive? ? width + (character_spacing * (character_count - 1)) : width
       end
 
