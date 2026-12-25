@@ -926,6 +926,12 @@ Patterns ship for English (`"en"`, American spelling), French, German (reformed 
 
 Gamba’s own API hyphenates every text in its language when patterns ship for it: its `lang:` (a named style’s included), or else that of the nearest stack, row or grid around it that has one, the `:default` style’s, or the document’s: `hyphenate: false` keeps a text’s words whole, `hyphenate: "de"` names a language, and `hyphenate: true` raises when the text’s own `lang:` has no patterns, or when it has no language at all; a language it takes from around it without patterns leaves it whole. A table hyphenates its cells the same way, in its `lang:` or else its containers’, the `:default` style’s or the document’s, and so does `cells.hyphenate = true` in its block; `cell: {hyphenate: false}`, or the `:default` style’s, keeps them whole. A column is as wide as without hyphenation: it only changes how a cell’s text wraps in it.
 
+#### Hebrew, Arabic and Indic scripts
+
+Gamba does not lay out right-to-left or complex scripts, and draws them without raising when the font has their characters: check a page before you send it. Letters are placed from left to right in the order they are typed, so Hebrew and Arabic read backwards. Arabic letters are not joined, and Indic scripts, whose letters combine and change places, are not shaped.
+
+Prawn’s `text_direction = :rtl`, or `direction: :rtl` on a text, reverses the characters of each line and aligns it to the right. That is enough for a line all in Hebrew, but numbers and Latin words in it are reversed too: “123 abc” comes out as “cba 321”. Gamba’s own texts do not take it.
+
 ### Images
 
 JPEG images are embedded as they are; PNG images in every variant Prawn reads, alpha included, are decoded. The same image placed twice in a document is embedded once.
