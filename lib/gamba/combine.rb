@@ -210,11 +210,13 @@ module Gamba
       @copier.finish
       renames = merge_role_map(role_map)
       @pruned = false
-      kept = kids.select { prune_structure(_1, 0).first }
-      kept.each { rename_roles(_1, renames, 0) } unless renames.empty?
+      # For this source only, nil marks a visit and true a surviving element. Fill reuses its one source's index.
+      elements = @structure_elements = {}.compare_by_identity
+      kept = kids.select { prune_structure(value_of(_1), 0).first }
+      elements.compact!
+      elements.each_key { rename_role(_1, renames) } unless renames.empty?
       keep_language(kept, reader.resolve(reader.catalog[:Lang]))
       @structure[:kids].concat(kept)
-      elements = structure_elements(kept, {}.compare_by_identity, 0)
       forget_pruned_parents(first_entry, elements)
       types = {}
       !@pruned && kept.size == kids.size && !kept.empty? && (parents.keys - used).empty? && !tree.key?(:IDTree) &&
@@ -310,14 +312,9 @@ module Gamba
       renames
     end
 
-    # The structure types of an element and of those beneath it, renamed.
-    def rename_roles(element, renames, depth)
-      data = value_of(element)
-      return unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH && !content_reference?(data)
-
-      type = data[:S]
-      data[:S] = PDF::Core::Name.new(value: renames[type.value.to_sym].to_s) if type.is_a?(PDF::Core::Name) && renames.key?(type.value.to_sym)
-      Array(data[:K]).each { rename_roles(_1, renames, depth + 1) }
+    def rename_role(element, renames)
+      type = element[:S]
+      element[:S] = PDF::Core::Name.new(value: renames[type.value.to_sym].to_s) if type.is_a?(PDF::Core::Name) && renames.key?(type.value.to_sym)
     end
 
     # A source in another language than the document's keeps it on its top elements that name none: they inherited
@@ -329,11 +326,12 @@ module Gamba
     end
 
     # Each key of a number tree (ISO 32000-1 §7.9.7) with its value, as the source holds them.
-    def number_tree(node, values, depth)
+    def number_tree(node, values, depth, visited = Set.new.compare_by_identity)
       return values unless node.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+      raise Prawn::Errors::MalformedPDF, "Repeated node in the parent tree" unless visited.add?(node)
 
       Array(@reader.resolve(node[:Nums])).each_slice(2) { |key, value| values[key] = value if key.is_a?(Integer) }
-      Array(@reader.resolve(node[:Kids])).each { number_tree(@reader.resolve(_1), values, depth + 1) }
+      Array(@reader.resolve(node[:Kids])).each { number_tree(@reader.resolve(_1), values, depth + 1, visited) }
       values
     end
 
@@ -354,10 +352,14 @@ module Gamba
     # kept; one that loses content loses the text standing for all of it too. A page the source names as null is its
     # parent's.
     # Returns whether it keeps anything, and whether it lost content of a page left out, beneath it too.
-    def prune_structure(element, depth, parent_left_out = false)
-      data = value_of(element)
+    def prune_structure(data, depth, parent_left_out = false)
       return [false, false] unless data.is_a?(Hash) && depth < MAX_NAME_TREE_DEPTH
+      return [false, false] if depth.zero? && content_reference?(data)
 
+      # A structure element has one parent. Visiting it again could prune it under a different inherited page.
+      raise Prawn::Errors::MalformedPDF, "Repeated element in the structure tree" if @structure_elements.key?(data)
+
+      @structure_elements[data] = nil
       left_out = data[:Pg].nil? ? parent_left_out || @copier.led_nowhere?(data, :Pg) : false
       # An array of kids, inline or indirect, or a single kid.
       kids = value_of(data[:K])
@@ -376,6 +378,7 @@ module Gamba
       end
       data.delete(:Pg) if data[:Pg].nil?
       data[:K] = kept
+      @structure_elements[data] = true unless kept.empty?
       [!kept.empty?, lost]
     end
 
@@ -402,7 +405,7 @@ module Gamba
       case (content = value_of(kid))
       when Integer then [!left_out, left_out]
       when Hash
-        return prune_structure(kid, depth + 1, left_out) unless content_reference?(content)
+        return prune_structure(content, depth + 1, left_out) unless content_reference?(content)
 
         keep = kept_content?(content, left_out)
         [keep, !keep]
@@ -435,21 +438,6 @@ module Gamba
       root.data[:StructTreeRoot] = tree
       root.data[:MarkInfo] = {Marked: true}
       root.data[:Lang] = structure[:lang] if structure[:lang]
-    end
-
-    # The dictionaries of elements and of those beneath them, once pruned, as keys; each walked once, however many
-    # parents list it.
-    def structure_elements(elements, found, depth)
-      return found unless depth < MAX_NAME_TREE_DEPTH
-
-      elements.each do |element|
-        data = value_of(element)
-        next unless data.is_a?(Hash) && !content_reference?(data) && !found.key?(data)
-
-        found[data] = true
-        structure_elements(data[:K], found, depth + 1) if data[:K].is_a?(Array)
-      end
-      found
     end
 
     # A structure type as a Symbol, a custom one read through the role map as the standard type it stands for. types

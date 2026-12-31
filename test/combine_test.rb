@@ -514,6 +514,28 @@ d) Tj"
     assert_equal damaged, combined_stream.call("H2")
   end
 
+  def test_a_structure_element_must_belong_to_only_one_parent
+    source = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>",
+      6 => "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+      7 => "<< /Type /StructElem /S /Sect /P 6 0 R /K 9 0 R >>",
+      8 => "<< /Type /StructElem /S /Sect /P 6 0 R /K 9 0 R >>",
+      9 => "<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K 0 >>"
+    })
+
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([source]) }
+  end
+
+  def test_a_parent_tree_cannot_contain_itself
+    source = classic_pdf({
+      1 => "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>",
+      6 => "<< /Type /StructTreeRoot /ParentTree 7 0 R >>",
+      7 => "<< /Kids [7 0 R] >>"
+    })
+
+    assert_raises(Prawn::Errors::MalformedPDF) { Gamba.combine([source]) }
+  end
+
   def test_nothing_of_a_page_left_out_is_written_even_unreferenced
     literal = ->(text) { PDF::Core::LiteralString.new(text) }
     tagged = Prawn::Document.new do
