@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [4.8.3] — 2026-12-31
+
+Gamba merges tagged PDFs faster and rejects damaged tag trees when merging PDFs or filling forms.
+
+**Faster**
+- Merging ten tagged invoices took 3% less time on Ruby 4.0.10 and 6% less with YJIT, with identical output.
+
+**Fixed**
+- A repeated structure element or parent tree node now raises `Prawn::Errors::MalformedPDF`. This prevents repeated work and conflicting page assignments.
+
 ## [4.8.2] — 2026-12-21
 
 Gamba aligns columns, measures ligatures and keeps table headers and reused SVGs consistent.
@@ -442,7 +452,8 @@ speed. Same API and same pages as Prawn, pixel for pixel, in lighter files.
   place of combine_pdf.
 - `Gamba::VERSION` is the gem's; `Prawn::VERSION` stays 2.5.0, the API reproduced.
 
-[Unreleased]: https://github.com/levups/gamba/compare/v4.8.2...HEAD
+[Unreleased]: https://github.com/levups/gamba/compare/v4.8.3...HEAD
+[4.8.3]: https://github.com/levups/gamba/compare/v4.8.2...v4.8.3
 [4.8.2]: https://github.com/levups/gamba/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/levups/gamba/compare/v4.8.0...v4.8.1
 [4.8.0]: https://github.com/levups/gamba/compare/v4.7.0...v4.8.0
