@@ -554,16 +554,15 @@ module Gamba
     # A flattened widget leaves the structure tree too: an object reference to it would still write it, and its field's
     # value with it. An element it leaves empty goes, as does its parent tree key.
     def drop_object_references(widgets)
-      elements = structure_elements(@structure[:kids], {}.compare_by_identity, 0)
       emptied = {}.compare_by_identity
-      elements.each_key do |element|
+      @structure_elements.each_key do |element|
         kids = element[:K]
         next unless kids.is_a?(Array)
 
         element[:K] = kids.reject { |kid| (kid = value_of(kid)).is_a?(Hash) && content_reference?(kid) && widgets.key?(value_of(kid[:Obj])) }
         emptied[element] = true if element[:K].empty? && !kids.empty?
       end
-      drop_emptied_elements(elements, emptied)
+      drop_emptied_elements(emptied)
       keys = widgets.each_key.filter_map { _1[:StructParent] }.to_set
       nums = @structure[:nums]
       0.step(nums.size - 2, 2) { nums[_1 + 1] = nil if keys.include?(nums[_1]) }
@@ -571,10 +570,10 @@ module Gamba
     end
 
     # Elements left empty go from their parents, which go too when left empty in turn.
-    def drop_emptied_elements(elements, emptied)
+    def drop_emptied_elements(emptied)
       until emptied.empty?
         @structure[:kids].reject! { emptied.key?(value_of(_1)) }
-        emptied = elements.each_key.each_with_object({}.compare_by_identity) do |element, found|
+        emptied = @structure_elements.each_key.each_with_object({}.compare_by_identity) do |element, found|
           kids = element[:K]
           next unless kids.is_a?(Array) && !kids.empty?
 
