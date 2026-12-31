@@ -17,8 +17,7 @@ module Gamba
         WHITESPACE = /(?:[\x00\t\n\f\r ]+|%[^\r\n]*)*/n
         NAME_BODY = %r{[^\x00\t\n\f\r ()<>\[\]{}/%]*}n
         NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)/n
-        REFERENCE_TAIL = /[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+R(?![^\x00\t\n\f\r ()<>\[\]{}\/%])/n
-        REFERENCE_TAIL_ZERO = /[\x00\t\n\f\r ]+0[\x00\t\n\f\r ]+R(?![^\x00\t\n\f\r ()<>\[\]{}\/%])/n
+        REFERENCE_TAIL = /[\x00\t\n\f\r ]+(?:0|(\d+))[\x00\t\n\f\r ]+R(?![^\x00\t\n\f\r ()<>\[\]{}\/%])/n
         OBJECT_HEADER = /[\x00\t\n\f\r ]*(\d+)[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+obj/n
         # Bytes a keyword ends before (ISO 32000-1 §7.2.2): whitespace and delimiters.
         WHITESPACE_BYTES = "\x00\t\n\f\r ".bytes.freeze
@@ -590,11 +589,13 @@ module Gamba
           string = @scanner.string
           start = position = @scanner.pos
           integer = 0
-          while DIGIT_BYTES.cover?(byte = string.getbyte(position)) && position - start < MAX_INTEGER_DIGITS
+          while (byte = string.getbyte(position)) && byte >= 48 && byte <= 57
+            return parse_number_token if position - start == MAX_INTEGER_DIGITS
+
             integer = (integer * 10) + byte - 48
             position += 1
           end
-          return parse_number_token if position == start || byte == 46 || DIGIT_BYTES.cover?(byte)
+          return parse_number_token if position == start || byte == 46
 
           @scanner.pos = position
           reference_or_integer(integer)
@@ -610,10 +611,11 @@ module Gamba
 
         # A reference of generation 0, nearly all of them, is the same Ref every time.
         def reference_or_integer(integer)
-          return (@references[integer] ||= Ref.new(number: integer, generation: 0)) if @scanner.skip(REFERENCE_TAIL_ZERO)
-          return Ref.new(number: integer, generation: @scanner[1].to_i) if @scanner.skip(REFERENCE_TAIL)
+          return integer unless @scanner.skip(REFERENCE_TAIL)
+          generation = @scanner[1]
+          return Ref.new(number: integer, generation: generation.to_i) if generation
 
-          integer
+          @references[integer] ||= Ref.new(number: integer, generation: 0)
         end
 
         def parse_keyword

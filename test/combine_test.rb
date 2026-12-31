@@ -169,6 +169,26 @@ class CombineTest < Minitest::Test
     assert_equal [[0, 0, 432, 288]], media_boxes(Gamba.combine([document("alice")], page_size: [432, 288]))
   end
 
+  def test_pdf_numbers_and_references_keep_their_values
+    random = Random.new(42)
+    samples = Array.new(3_000) do
+      digits = random.rand(10**random.rand(1..22)).to_s
+      case random.rand(4)
+      when 0 then [digits, digits.to_i]
+      when 1 then ["-#{digits}", -digits.to_i]
+      when 2
+        decimal = digits.dup.insert(random.rand(0..digits.size), ".")
+        [decimal, PDF::Core::Real.new(source: decimal)]
+      else
+        generation = ["0", "00", random.rand(1..65_535).to_s].sample(random:)
+        ["#{digits}\t#{generation}\nR", PDF::Core::Reader::Ref.new(number: digits.to_i, generation: generation.to_i)]
+      end
+    end
+    source = classic_pdf({6 => "[#{samples.map(&:first).join(" ")}]"})
+
+    assert_equal samples.map(&:last), PDF::Core::Reader.new(source).object(6)
+  end
+
   def test_names_that_read_alike_once_escaped_differ_stay_apart
     sources = ["[/F#201]", "[/F 1]"].map do |array|
       classic_pdf({3 => PAGE.sub(/>>\z/, "/Mark 6 0 R >>"), 4 => stream("BT /F1 24 Tf 72 700 Td (alice) Tj ET"), 6 => array})
